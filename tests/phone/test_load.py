@@ -173,3 +173,46 @@ def test_a_hidden_page_closes_its_stream_and_catches_up_when_shown(phone):
         ".some((e) => e.textContent === 'written while hidden')",
         what="the item written while hidden",
     )
+
+
+def test_a_drag_past_the_top_does_not_reload(phone):
+    """A touch drag down past the top of the content, and one from the dock,
+    leave the page as it was, and the document takes no overscroll action:
+    the root's overscroll behaviour is none, so Chrome's pull to refresh,
+    which reloads the app, cannot start. Rejects a drag that chains to the
+    document. Headless Chromium has no pull to refresh, so the drags alone
+    pass either way; the root's style is what stops it on a phone."""
+    p = phone()
+    p.browser.call(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": 412, "height": 915, "deviceScaleFactor": 3.5, "mobile": True},
+    )
+    p.browser.call(
+        "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}
+    )
+    p.open()
+    p.browser.evaluate("window.__marker = 'kept'")
+    touch = "Input.dispatchTouchEvent"
+    for start in (200, 860):
+        p.browser.call(
+            touch, {"type": "touchStart", "touchPoints": [{"x": 206, "y": start}]}
+        )
+        for step in range(1, 13):
+            point = {"x": 206, "y": min(start + 40 * step, 910)}
+            p.browser.call(touch, {"type": "touchMove", "touchPoints": [point]})
+            time.sleep(1 / 60)
+        p.browser.call(touch, {"type": "touchEnd", "touchPoints": []})
+        time.sleep(0.5)
+        assert p.browser.evaluate("window.__marker") == "kept"
+    assert (
+        p.browser.evaluate(
+            "getComputedStyle(document.documentElement).overscrollBehaviorY"
+        )
+        == "none"
+    )
+    assert (
+        p.browser.evaluate(
+            "getComputedStyle(document.getElementById('scroller')).overscrollBehaviorY"
+        )
+        == "contain"
+    )

@@ -33,6 +33,14 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* A drag that reaches the document, past the scroller's top or from the
+   dock, which is fixed to the viewport, ends there: Chrome's pull to
+   refresh would reload the app, and cut off a recording. The scroller keeps
+   its own edge glow. */
+html {
+  overscroll-behavior: none;
+}
+
 #scroller {
   position: fixed;
   inset: 0;
