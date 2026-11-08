@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
+from .config import defaults
 from .item import MAX_BODY, first_line, id_time, iso_time, valid_id
 from .store import ConflictError
 from .transcribe import Transcriber, Worker, log
@@ -152,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise HTTPError(404, "PUT takes /items/<ID> with a valid item ID")
             if url.path == "/items":
                 self.recent(url.query)
+            elif url.path == "/settings":
+                self.send_json(200, self.server.phone_settings)
             else:
                 self.static(url.path)
         except HTTPError as error:
@@ -301,11 +304,25 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address, store, allowed_logins, static_dir=None, worker=None, log=log
+        self,
+        address,
+        store,
+        allowed_logins,
+        static_dir=None,
+        worker=None,
+        log=log,
+        config=None,
     ):
+        """config supplies what the phone app reads from GET /settings."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.store = store
         self.allowed_logins = frozenset(allowed_logins)
+        config = config or defaults()
+        self.phone_settings = {
+            "schema": "tray-phone-settings/1",
+            "bitrate": config["bitrate"],
+            "destinations": list(config["destinations"]),
+        }
         self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker
         self.log = log
@@ -329,6 +346,7 @@ def serve(store, config, static_dir=None):
         config["allowed_logins"],
         static_dir=static_dir,
         worker=worker,
+        config=config,
     )
     if not config["allowed_logins"]:
         log("warning: allowed_logins is empty, so every request but /readyz is refused")

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from tray.config import defaults
 from tray.service import Server
 from tray.store import Store
 
@@ -73,7 +74,7 @@ def service(tmp_path):
     """Start a server on an ephemeral loopback port; return (store, port, log)."""
     servers = []
 
-    def start(allowed=(LOGIN,), static_dir=PHONE, worker=None):
+    def start(allowed=(LOGIN,), static_dir=PHONE, worker=None, config=None):
         store = Store(tmp_path / "data")
         lines = []
         server = Server(
@@ -83,6 +84,7 @@ def service(tmp_path):
             static_dir=static_dir,
             worker=worker,
             log=lines.append,
+            config=config,
         )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
@@ -102,6 +104,7 @@ ROUTES = [
     ("GET", "/missing.css"),
     ("GET", "/items"),
     ("GET", "/items?recent=5"),
+    ("GET", "/settings"),
     ("PUT", f"/items/{ID}"),
     ("PUT", "/items/not-an-id"),
 ]
@@ -309,6 +312,25 @@ def test_recent_items_are_newest_first_without_bodies_or_paths(service, tmp_path
     assert len(everything) == 5
     for bad in ("0", "101", "x", "5&recent=6", ""):
         assert request(port, "GET", f"/items?recent={bad}")[0] == 400, bad
+
+
+def test_settings_give_the_phone_its_bitrate_and_destinations(service):
+    """GET /settings answers the configured bitrate and destinations, never
+    cached, and only to an allowed login. Rejects a phone that records at a
+    rate of its own or offers hints the configuration does not name."""
+    config = {**defaults(), "bitrate": 16000, "destinations": ["arc", "été"]}
+    _, port, _ = service(config=config)
+    status, response, data = request(port, "GET", "/settings")
+    assert (status, response["Cache-Control"]) == (200, "no-store")
+    assert response["Content-Type"] == "application/json"
+    assert json.loads(data) == {
+        "schema": "tray-phone-settings/1",
+        "bitrate": 16000,
+        "destinations": ["arc", "été"],
+    }
+    assert request(port, "GET", "/settings", login=None)[0] == 403
+    _, plain, _ = service()
+    assert json.loads(request(plain, "GET", "/settings")[2])["bitrate"] == 24000
 
 
 def test_static_files_types_and_headers(service, tmp_path):

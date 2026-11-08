@@ -79,6 +79,8 @@ every such request is refused, and `tray serve` warns on start.
 - `GET /items?recent=N`: the N newest items, 1 to 100 (default 20), as `tray-recent/1`. Each
   has `id`, `created`, `source`, `hint`, `state`, `targets`, `note`, `transcript`,
   `duration` and `first_line`, and never a body or a file path.
+- `GET /settings`: what the phone app needs from the configuration, as
+  `tray-phone-settings/1`: `bitrate` and `destinations`.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
