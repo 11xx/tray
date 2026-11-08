@@ -350,9 +350,16 @@ async function fetchJSON(path) {
 // The newest items, as many as are shown, and one more to learn whether
 // older ones follow.
 async function fetchRecent() {
-  const want = Math.min(Math.max(app.recent?.length ?? 0, PAGE), RECENT);
+  const wanted = () => Math.min(Math.max(app.recent?.length ?? 0, PAGE), RECENT);
+  const want = wanted();
   try {
     const {items} = await fetchJSON(`/items?recent=${Math.min(want + 1, MOST)}`);
+    // Older rows shown while this was fetched: fetch them too, rather
+    // than show fewer.
+    if (wanted() > want) {
+      fetchAgain = true;
+      return;
+    }
     app.recent = items.slice(0, want);
     app.more = items.length > want || items.length === MOST;
     app.offline = false;

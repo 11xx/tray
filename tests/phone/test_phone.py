@@ -544,3 +544,38 @@ def test_a_recent_row_opens_to_its_whole_text_and_older_pages_load(phone):
     p.browser.wait_for(f"{rows} === 25", what="the older page")
     p.browser.wait_for(f"!{control('Show older items')}", what="the control to go")
     assert p.browser.evaluate(f"!!{control('older note 0')}")
+
+
+def test_a_refresh_fetched_before_older_rows_were_shown_keeps_them(phone):
+    """A refresh of the recent list that set out before Show older items
+    brought in older rows, and answers after it, does not take those rows
+    away: the list ends as long as it had grown. Rejects a late answer
+    replacing a longer list with the page it asked for."""
+    p = phone()
+    for n in range(40):
+        p.note(f"older note {n}")
+    # Holds each refresh of the newest page (not a page of older ones) for
+    # a second.
+    p.inject(
+        """(() => {
+             const fetch = window.fetch;
+             window.fetch = function (input, ...rest) {
+               const url = String(input instanceof Request ? input.url : input);
+               const held = url.includes('/items?recent=') && !url.includes('before=');
+               return held && window.__hold
+                 ? new Promise((done) => setTimeout(done, 1000)).then(() => fetch.call(this, input, ...rest))
+                 : fetch.call(this, input, ...rest);
+             };
+           })()"""
+    )
+    p.open()
+    rows = "document.querySelectorAll('#tree li').length"
+    p.browser.wait_for(f"{rows} === 20", what="the first page")
+    time.sleep(0.5)
+    p.browser.evaluate("window.__hold = true")
+    p.note("written during the refresh")
+    time.sleep(0.3)
+    p.press("Show older items")
+    p.browser.wait_for(f"{rows} >= 40", what="the older page")
+    time.sleep(2)
+    assert p.browser.evaluate(rows) >= 40
