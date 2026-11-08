@@ -147,7 +147,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let laid = {width: 0, density: 0, header: {count: 0, height: 0, background: 0, generation: 0, at: 0},
               keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, key}
-  let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows
+  let drawn = {look: "", hashes: new Uint32Array(0), commands: []}; // what the dock's canvas shows
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
   let tallest = {width: 0, height: 0};
@@ -276,6 +276,32 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     return {keys, blank};
   }
 
+  // The part of the dock that differs between what WAS drawn and COMMANDS
+  // with HASHES: the boxes of the commands that are new, and of those that
+  // are gone; null for all of it when a clip is among them. A command the
+  // same before and after is the same wherever it falls in the order, as
+  // the dock does not reorder what it draws.
+  function changed(was, commands, hashes) {
+    const before = new Map();
+    was.hashes.forEach((hash, i) => before.set(hash, [...(before.get(hash) ?? []), was.commands[i]]));
+    const boxes = [];
+    hashes.forEach((hash, i) => {
+      const same = before.get(hash);
+      if (same?.length) same.pop();
+      else boxes.push(commands[i]);
+    });
+    for (const gone of before.values()) boxes.push(...gone);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of boxes) {
+      if (c.kind === CLIP || c.kind === UNCLIP) return null;
+      x0 = Math.min(x0, c.x);
+      y0 = Math.min(y0, c.y);
+      x1 = Math.max(x1, c.x + c.w);
+      y1 = Math.max(y1, c.y + c.h);
+    }
+    return x1 > x0 ? {x: x0, y: y0, w: x1 - x0, h: y1 - y0} : {x: 0, y: 0, w: 0, h: 0};
+  }
+
   // The mirror follows the tree when it changed: a layout that moves
   // nothing, or only what the canvases draw, leaves the DOM alone.
   function showTree() {
@@ -295,11 +321,12 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const hashes = readHashes(memory, header);
     const look = `${laid.width} ${laid.density} ${header.background} ${header.height}`;
     if (look !== drawn.look || !same(hashes, drawn.hashes)) {
-      drawn = {look, hashes};
       const frame = readFrame(memory, at);
       const height = `${frame.height}px`;
       if (dock.style.height !== height) dock.style.height = height;
-      draw(dock, frame.commands, frame.background, 0, laid.width, frame.height, laid.density);
+      const dirty = look === drawn.look ? changed(drawn, frame.commands, hashes) : null;
+      draw(dock, frame.commands, frame.background, 0, laid.width, frame.height, laid.density, dirty);
+      drawn = {look, hashes, commands: frame.commands};
     }
     const wake = kit.kit_wake();
     if (wake === 0) request(DOCK);

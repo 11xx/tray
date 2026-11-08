@@ -43,7 +43,8 @@ PROBE = r"""
     canvas[name] = function (...args) {
       count("draw");
       const where = this.canvas.id || `tile ${this.canvas.style.top}`;
-      if (name === "fillRect" && args[0] === 0 && args[1] === 0) probe.drawn.push(where);
+      // A draw clears its canvas, or the part it draws again, once.
+      if (name === "fillRect") probe.drawn.push(where);
       return fn.apply(this, args);
     };
   }
@@ -244,6 +245,33 @@ def test_at_rest_nothing_draws_and_recording_draws_only_the_dock(phone):
     drawn = seen["drawn"]
     assert drawn and set(drawn) == {"dock"}, set(drawn)
     assert len(drawn) <= count + 1
+
+
+def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
+    """While recording, after its first frame, a display frame draws on the
+    dock again only what changed under the timer and the meter: the
+    destinations' names are not drawn again. Rejects the whole dock
+    redrawn every frame."""
+    p = open_phone(phone, items=2, destinations=["arc", "karst", "garden"])
+    p.browser.evaluate(
+        """(() => {
+             const texts = window.__dockTexts = [];
+             const fillText = CanvasRenderingContext2D.prototype.fillText;
+             CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+               if (this.canvas.id === 'dock') texts.push(text);
+               return fillText.call(this, text, ...rest);
+             };
+           })()"""
+    )
+    p.press("Start recording")
+    p.browser.wait_for("document.body.dataset.recording === 'true'")
+    time.sleep(0.5)
+    p.browser.evaluate("window.__dockTexts.length = 0")
+    time.sleep(1)
+    texts = p.browser.evaluate("window.__dockTexts")
+    p.press("Stop recording")
+    assert texts, "the timer is drawn as it changes"
+    assert not {"arc", "karst", "garden"} & set(texts), texts
 
 
 def test_the_tiles_hold_a_bounded_number_of_pixels(phone):

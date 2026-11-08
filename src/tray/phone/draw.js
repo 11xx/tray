@@ -93,8 +93,9 @@ export function drawer(family) {
 
   /** Draws COMMANDS on CANVAS, which shows the band of their plane from y
    *  TOP that is WIDTH by HEIGHT, at DENSITY device pixels a CSS pixel, over
-   *  BACKGROUND. The canvas is opaque. */
-  return function draw(canvas, commands, background, top, width, height, density) {
+   *  BACKGROUND. The canvas is opaque. With DIRTY, {x, y, w, h} in the
+   *  plane, only that part is drawn again, the rest left as it was. */
+  return function draw(canvas, commands, background, top, width, height, density, dirty = null) {
     const w = Math.round(width * density), h = Math.round(height * density);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -107,17 +108,44 @@ export function drawer(family) {
     }
     const grid = (v) => Math.round(v * density) / density;
     ctx.setTransform(density, 0, 0, density, 0, 0);
+    ctx.save();
     ctx.fillStyle = css(background);
-    ctx.fillRect(0, 0, width, height);
-    ctx.translate(0, -top);
+    if (dirty === null) {
+      ctx.fillRect(0, 0, width, height);
+      ctx.translate(0, -top);
+    } else {
+      ctx.translate(0, -top);
+      // Whole device pixels, so the edge of what is drawn again blends
+      // with nothing left from before.
+      const x = Math.floor(dirty.x * density) / density, y = Math.floor(dirty.y * density) / density;
+      dirty = {x, y, w: Math.ceil((dirty.x + dirty.w) * density) / density - x,
+               h: Math.ceil((dirty.y + dirty.h) * density) / density - y};
+      ctx.beginPath();
+      ctx.rect(dirty.x, dirty.y, dirty.w, dirty.h);
+      ctx.clip();
+      ctx.fillRect(dirty.x, dirty.y, dirty.w, dirty.h);
+    }
+    const away = (c) => dirty !== null && (c.x > dirty.x + dirty.w || c.x + c.w < dirty.x ||
+                                           c.y > dirty.y + dirty.h || c.y + c.h < dirty.y);
+    // Opaque rects of one colour in a row fill as one path.
+    let filling = null;
+    const fill = () => {
+      if (filling !== null) ctx.fill();
+      filling = null;
+    };
     let clips = 0;
     for (const c of commands) {
+      if (c.kind !== RECT) fill();
+      if (c.kind !== CLIP && c.kind !== UNCLIP && away(c)) continue;
       switch (c.kind) {
         case RECT:
-          ctx.fillStyle = css(c.color);
-          ctx.beginPath();
+          if (filling !== c.color || (c.color & 255) !== 255) {
+            fill();
+            ctx.fillStyle = css(c.color);
+            ctx.beginPath();
+            filling = c.color;
+          }
           ctx.roundRect(c.x, c.y, c.w, c.h, Math.min(c.radius, c.w / 2, c.h / 2));
-          ctx.fill();
           break;
         case BORDER: {
           const half = c.size / 2;
@@ -152,6 +180,8 @@ export function drawer(family) {
           break;
       }
     }
+    fill();
     while (clips-- > 0) ctx.restore();
+    ctx.restore();
   };
 }
