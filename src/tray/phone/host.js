@@ -136,6 +136,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let written = null; // the state as last written
   let writtenSize = 0;
   let mirrored = null; // the hash of the tree the mirror shows
+  let docked = null; // where the module lays the dock out (kit_dock)
   let colors = "";
   let wanted = 0;
   let raf = null;
@@ -313,10 +314,9 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     mirrorTree(memory, at);
   }
 
-  function drawDock() {
-    const sample = level();
-    if (sample !== null) kit.kit_level(sample);
-    const at = kit.kit_dock();
+  // Draws the dock: laid out again, or as the layout this frame left it.
+  function drawDock(laidOut) {
+    const at = laidOut && docked !== null ? docked : (docked = kit.kit_dock());
     const header = readHeader(memory, at);
     const hashes = readHashes(memory, header);
     const look = `${laid.width} ${laid.density} ${header.background} ${header.height}`;
@@ -341,9 +341,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       viewed = false;
       if (write()) parts |= CONTENT;
     }
+    if (parts & (CONTENT | DOCK)) {
+      const sample = level();
+      if (sample !== null) kit.kit_level(sample);
+    }
     if (parts & CONTENT) layout();
     else if (parts & TILES) placeTiles();
-    if (parts & (CONTENT | DOCK)) drawDock();
+    if (parts & (CONTENT | DOCK)) drawDock((parts & CONTENT) !== 0);
   }
 
   function request(parts) {

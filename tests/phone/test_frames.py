@@ -303,6 +303,20 @@ def test_show_older_items_adds_a_few_rows_a_frame(phone):
     assert max(steps) <= 4, steps
 
 
+def test_a_frame_that_lays_the_content_out_lays_the_dock_out_once(phone):
+    """Opening Settings lays the content out once, and the dock with it:
+    the frame draws the dock as that layout left it, with no layout of the
+    dock alone. Rejects laying the dock out twice in one frame."""
+    p = open_phone(phone, items=4)
+    p.browser.evaluate(RESET)
+    p.press("Settings")
+    p.browser.wait_for("window.__probe.calls.kit_layout >= 1")
+    frames(p, 3)
+    calls = module_calls(p.browser.evaluate(SEEN)["calls"])
+    assert calls.get("kit_layout") == 1, calls
+    assert "kit_dock" not in calls, calls
+
+
 def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
     """Scrolled from top to bottom of a page many viewports long, at a
     device pixel ratio of 3.5, the tiles' backing stores never hold more

@@ -69,7 +69,9 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   Lays the dock alone out again, at the last layout's width and for the
  *   clock now, and answers its commands; the header's height is the dock's.
  *   It leaves the content, the tree and the field rects as they are. The
- *   answer stays valid until the next call of either.
+ *   answer is at the same address every time, and kit_layout lays the dock
+ *   out there too, so a frame that lays the content out needs no kit_dock.
+ *   The answer stays valid until the next call of either.
  *
  * kit_tree() -> kit_tree_header *
  *   The accessibility tree of the last layout: the content's nodes, with
