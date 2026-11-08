@@ -257,7 +257,7 @@ The comparison ignores case."
 \\{tray-list-mode-map}"
   (setq tabulated-list-format
         [("Date" 16 t)
-         ("Source" 8 t)
+         ("Source" 11 t)
          ("State" 10 t)
          ("Voice" 6 nil)
          ("Text" 0 nil)])
