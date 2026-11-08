@@ -277,13 +277,16 @@ def button(name):
 def show(phone, rows, opened):
     """Pages the recent list back to ROWS rows and opens the long note."""
     browser = phone.browser
-    count = "document.querySelectorAll('#tree li').length - 3"
+    count = "document.querySelectorAll('#tree ul[aria-label=Recent] > li').length"
     browser.wait_for(f"{count} >= {min(rows, 20)}", what="the first page")
+    # A page's rows arrive a few a frame, so the last page can still be
+    # coming in when the button is gone for good.
     while browser.evaluate(count) < rows:
         # Clicked once it is there: it reads Loading older items while a
         # page comes in.
         browser.wait_for(
-            f"(() => {{ const b = {button('Show older items')}; b?.click(); return !!b; }})()",
+            f"(() => {{ const b = {button('Show older items')}; b?.click();"
+            f" return !!b || {count} >= {rows}; }})()",
             what="Show older items",
         )
         browser.wait_for(f"!{button('Loading older items')}", what="older rows")
