@@ -27,7 +27,7 @@ import pytest
 
 from tray.config import defaults
 from tray.service import Server
-from tray.store import Store
+from tray.store import NOTE_SCHEMA, Store
 
 LOGIN = "user@example.com"
 HERE = Path(__file__).parent
@@ -352,6 +352,11 @@ class Phone:
 
     def items(self):
         return self.store.scan()
+
+    def note(self, text, source="phone"):
+        """Stores a text note, as a client would."""
+        manifest = {"schema": NOTE_SCHEMA, "source": source, "text": text, "parts": []}
+        return self.store.create(manifest)
 
     def wait_items(self, count, timeout=20):
         deadline = time.monotonic() + timeout

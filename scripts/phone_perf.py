@@ -1,0 +1,342 @@
+"""Measure how the phone app scrolls: flings on an emulated phone, with the
+main thread's work per frame, what a scroll frame calls, and dropped frames.
+
+    uv run python scripts/phone_perf.py OUT.json [--rates 4 6]
+
+runs the app against the real service, as the browser tests do
+(tests/phone/conftest.py), in a headless Chromium-family browser emulating a
+412 by 915 phone at a device pixel ratio of 3.5 with touch. The page holds 20
+recent items with long texts, three queue entries and three destinations.
+For each CPU throttling rate it drives fast and slow flings, down and up,
+with touch events, and records:
+
+- the main thread's busy time per display frame, from a CPU profile sampled
+  every 100 microseconds, split by where it ran: the module (wasm), the
+  drawing (draw.js), the mirror (tree.js), the host (host.js), the rest of
+  the page's script, and the browser's own work (style, layout, paint);
+- per frame, the calls into the module's exports, its measure_text imports,
+  canvas drawing calls and style writes, from wrappers the script injects
+  into the page before it loads;
+- display frames, from requestAnimationFrame, and those that came late.
+
+It writes the numbers to OUT.json and prints a summary. Timings vary from
+run to run and machine to machine; compare runs made on one machine.
+"""
+
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests" / "phone"))
+
+import itertools
+
+from conftest import Phone, find_browser
+
+from tray.config import defaults
+
+WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
+FRAME_MS = 1000 / 60
+WORDS = (
+    "we went over the garden plan again and decided the beans go along the "
+    "south fence where the light stays longest in the afternoon "
+)
+
+# Counters and timers the page's own code cannot see: the module's exports
+# and imports, canvas drawing calls and style writes, and display frames.
+PROBE = r"""
+(() => {
+  const probe = window.__probe = {calls: {}, time: {}, frames: [], recording: false};
+  const count = (name, ms = 0) => {
+    probe.calls[name] = (probe.calls[name] ?? 0) + 1;
+    probe.time[name] = (probe.time[name] ?? 0) + ms;
+  };
+  const timed = (name, fn) => function (...args) {
+    const start = performance.now();
+    try { return fn.apply(this, args); } finally { count(name, performance.now() - start); }
+  };
+  const wrapImports = (imports) => {
+    const kit = imports?.kit;
+    if (!kit) return imports;
+    const wrapped = {};
+    for (const [name, fn] of Object.entries(kit)) wrapped[name] = timed(`import ${name}`, fn);
+    return {...imports, kit: wrapped};
+  };
+  const wrapInstance = (instance) => {
+    const exports = {};
+    for (const [name, value] of Object.entries(instance.exports)) {
+      exports[name] = typeof value === "function" ? timed(`export ${name}`, value) : value;
+    }
+    return {exports};
+  };
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async function (source, imports) {
+    const result = await instantiate.call(this, source, wrapImports(imports));
+    if (result instanceof WebAssembly.Instance) return wrapInstance(result);
+    return {module: result.module, instance: wrapInstance(result.instance)};
+  };
+  const streaming = WebAssembly.instantiateStreaming;
+  WebAssembly.instantiateStreaming = async function (source, imports) {
+    const result = await streaming.call(this, source, wrapImports(imports));
+    return {module: result.module, instance: wrapInstance(result.instance)};
+  };
+  const canvas = CanvasRenderingContext2D.prototype;
+  for (const name of ["fillRect", "clearRect", "fill", "stroke", "fillText", "drawImage"]) {
+    canvas[name] = timed(`canvas ${name}`, canvas[name]);
+  }
+  const style = CSSStyleDeclaration.prototype;
+  for (const name of ["cssText", "clipPath", "height", "transform", "top"]) {
+    const descriptor = Object.getOwnPropertyDescriptor(style, name);
+    if (!descriptor?.set) continue;
+    Object.defineProperty(style, name, {...descriptor, set(value) {
+      count(`style ${name}`);
+      descriptor.set.call(this, value);
+    }});
+  }
+  const setProperty = style.setProperty;
+  style.setProperty = function (...args) { count("style setProperty"); return setProperty.apply(this, args); };
+  const tick = (now) => {
+    if (probe.recording) probe.frames.push(now);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})();
+"""
+
+START = """
+(() => { const p = window.__probe; p.calls = {}; p.time = {}; p.frames = []; p.recording = true; })()
+"""
+STOP = """
+(() => { const p = window.__probe; p.recording = false;
+         return {calls: p.calls, time: p.time, frames: p.frames,
+                 scroll: document.getElementById('scroller').scrollTop}; })()
+"""
+
+# A name, how far the finger moves up the screen (negative: down), and how
+# far each display frame. Moving the finger up scrolls the content down.
+GESTURES = [
+    ("fast down", 540, 60),
+    ("fast up", -540, 60),
+    ("slow down", 400, 8),
+    ("slow up", -400, 8),
+]
+
+
+def kind_of(frame):
+    url, name = frame["url"], frame["functionName"]
+    if url.startswith("wasm://") or name.startswith("$"):
+        return "module"
+    for file, kind in (("draw.js", "draw"), ("tree.js", "mirror"), ("host.js", "host")):
+        if url.endswith(file):
+            return kind
+    if name in ("(idle)",):
+        return "idle"
+    if name in ("(program)", "(garbage collector)"):
+        return "browser"
+    if name == "(root)":
+        return "browser"
+    return "script"
+
+
+def busy(profile):
+    """Busy milliseconds by kind, and the busy time of each display frame's
+    interval, from a CPU profile."""
+    kinds = {node["id"]: kind_of(node["callFrame"]) for node in profile["nodes"]}
+    by_kind = {}
+    buckets = {}
+    at = profile["startTime"]
+    for sample, delta in zip(profile["samples"], profile["timeDeltas"], strict=True):
+        at += delta
+        kind = kinds[sample]
+        ms = delta / 1000
+        by_kind[kind] = by_kind.get(kind, 0) + ms
+        if kind != "idle":
+            bucket = int((at - profile["startTime"]) / 1000 / FRAME_MS)
+            buckets[bucket] = buckets.get(bucket, 0) + ms
+    span = (profile["endTime"] - profile["startTime"]) / 1000
+    count = max(1, int(span / FRAME_MS))
+    per_frame = [buckets.get(i, 0) for i in range(count)]
+    return by_kind, per_frame
+
+
+def drag(browser, distance, step):
+    """A finger dragged DISTANCE pixels up (negative: down) the screen, STEP
+    pixels a display frame, and lifted while still moving, so the browser
+    flings on. Synthesized scroll gestures of touch type do not scroll in
+    headless Chromium; touch events do."""
+    x, y = WIDTH / 2, 680 if distance > 0 else 120
+    sign = -1 if distance > 0 else 1
+    browser.call(
+        "Input.dispatchTouchEvent",
+        {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]},
+    )
+    for _ in range(int(abs(distance) / step)):
+        y += sign * step
+        browser.call(
+            "Input.dispatchTouchEvent",
+            {"type": "touchMove", "touchPoints": [{"x": x, "y": y}]},
+        )
+        time.sleep(FRAME_MS / 1000)
+    browser.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def gesture(phone, name, distance, step):
+    browser = phone.browser
+    browser.evaluate(
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    )
+    browser.call("Profiler.enable")
+    browser.call("Profiler.setSamplingInterval", {"interval": 100})
+    browser.call("Profiler.start")
+    browser.evaluate(START)
+    drag(browser, distance, step)
+    # The fling ends when the offset holds still for a while.
+    last, still = None, 0
+    while still < 4:
+        time.sleep(0.1)
+        offset = browser.evaluate("document.getElementById('scroller').scrollTop")
+        still = still + 1 if offset == last else 0
+        last = offset
+    seen = browser.evaluate(STOP)
+    profile = browser.call("Profiler.stop")["profile"]
+    by_kind, per_frame = busy(profile)
+    frames = seen["frames"]
+    intervals = [b - a for a, b in itertools.pairwise(frames)]
+    moving = len(intervals) or 1
+    late = sum(1 for gap in intervals if gap > 1.5 * FRAME_MS)
+    dropped = sum(max(0, round(gap / FRAME_MS) - 1) for gap in intervals)
+    active = [ms for ms in per_frame if ms > 0.05]
+    return {
+        "gesture": name,
+        "distance": distance,
+        "step": step,
+        "scroll_end": seen["scroll"],
+        "frames": len(frames),
+        "late_frames": late,
+        "dropped_frames": dropped,
+        "busy_ms_by_kind": {k: round(v, 2) for k, v in sorted(by_kind.items())},
+        "busy_ms_per_frame": {
+            "mean": round(sum(per_frame) / len(per_frame), 3),
+            "p95": round(sorted(per_frame)[int(0.95 * (len(per_frame) - 1))], 3),
+            "max": round(max(per_frame), 3),
+            "frames_with_work": len(active),
+        },
+        "calls": seen["calls"],
+        "calls_per_frame": {k: round(v / moving, 2) for k, v in seen["calls"].items()},
+        "time_ms": {k: round(v, 2) for k, v in seen["time"].items()},
+    }
+
+
+def populate(phone):
+    for n in range(20):
+        body = f"Note {n}: " + WORDS * 6 + "\n\n" + WORDS * 4
+        phone.note(body)
+    phone.proxy.fail_puts = True
+    phone.open()
+    phone.browser.evaluate(
+        """import('/queue.js').then(async (q) => {
+             const at = '2026-11-08T12:00:00Z';
+             await q.addText({id: '20261108T120000Z-wait', text: 'pick up the seed order',
+                              hint: 'arc', created: at});
+             await q.addText({id: '20261108T120001Z-refd', text: 'too long for the service',
+                              hint: null, created: at});
+             await q.update('20261108T120001Z-refd', {state: 'refused', error: 'too large'});
+             await q.addText({id: '20261108T120002Z-conf', text: 'sent twice from two phones',
+                              hint: 'karst', created: at});
+             await q.update('20261108T120002Z-conf', {state: 'conflict',
+                                                       error: 'a different body'});
+           })"""
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--rates", type=float, nargs="+", default=[4, 6])
+    args = parser.parse_args()
+    browser = find_browser()
+    if browser is None:
+        sys.exit("no Chromium-family browser found ($CHROMIUM or helium-browser)")
+    with tempfile.TemporaryDirectory() as scratch:
+        tmp = Path(scratch)
+        tone = tmp / "silence.wav"
+        with wave.open(str(tone), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(48000)
+            out.writeframes(bytes(96000))
+        config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
+        phone = Phone(tmp, (browser, shutil.which("node")), tone, config)
+        try:
+            phone.inject(PROBE)
+            phone.browser.call(
+                "Emulation.setDeviceMetricsOverride",
+                {
+                    "width": WIDTH,
+                    "height": HEIGHT,
+                    "deviceScaleFactor": DENSITY,
+                    "mobile": True,
+                },
+            )
+            phone.browser.call(
+                "Emulation.setTouchEmulationEnabled",
+                {"enabled": True, "maxTouchPoints": 5},
+            )
+            populate(phone)
+            phone.browser.reload()
+            phone.browser.wait_for(
+                "[...document.querySelectorAll('#tree li')].length >= 23",
+                what="the queue and recent rows",
+            )
+            content = phone.browser.evaluate(
+                "document.getElementById('content').offsetHeight"
+            )
+            runs = []
+            for rate in args.rates:
+                phone.browser.call("Emulation.setCPUThrottlingRate", {"rate": rate})
+                phone.browser.evaluate(
+                    "document.getElementById('scroller').scrollTo(0, 0)"
+                )
+                for name, distance, step in GESTURES:
+                    run = gesture(phone, name, distance, step)
+                    run["cpu_throttling"] = rate
+                    runs.append(run)
+                    print(summary(run))
+            phone.browser.call("Emulation.setCPUThrottlingRate", {"rate": 1})
+            idle = phone.browser.evaluate(
+                f"""(async () => {{ {START.strip()};
+                     await new Promise((done) => setTimeout(done, 2000));
+                     return {STOP.strip()}; }})()"""
+            )
+        finally:
+            phone.close()
+    result = {
+        "viewport": [WIDTH, HEIGHT, DENSITY],
+        "content_height": content,
+        "runs": runs,
+        "at_rest_2s_calls": idle["calls"],
+    }
+    args.out.write_text(json.dumps(result, indent=2) + "\n")
+    print("at rest for 2 s:", idle["calls"] or "no calls")
+
+
+def summary(run):
+    frame = run["busy_ms_per_frame"]
+    calls = ", ".join(f"{k} {v}" for k, v in sorted(run["calls_per_frame"].items()))
+    return (
+        f"{run['cpu_throttling']:g}x {run['gesture']:<9} frames {run['frames']:>3}"
+        f" dropped {run['dropped_frames']:>3}  busy/frame mean {frame['mean']:.2f} ms"
+        f" p95 {frame['p95']:.2f} max {frame['max']:.2f}"
+        f"  [{', '.join(f'{k} {v:.0f}' for k, v in run['busy_ms_by_kind'].items())}]"
+        f"\n    per frame: {calls or 'nothing'}"
+    )
+
+
+if __name__ == "__main__":
+    main()
