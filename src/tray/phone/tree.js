@@ -60,7 +60,7 @@ export function mirror(root, activate, press, fields) {
       shown.set(key, e);
     } else if (e === undefined) {
       e = document.createElement(TAGS[node.role] ?? "div");
-      e.className = "node";
+      e.className = node.flags & OVER ? "node dock" : "node";
       if (node.role === GROUP) e.setAttribute("role", "group");
       if (node.role === BUTTON || node.role === TOGGLE) {
         e.type = "button";

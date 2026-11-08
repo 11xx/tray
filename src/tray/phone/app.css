@@ -75,6 +75,12 @@ html, body {
   pointer-events: none;
 }
 
+/* While the keyboard is up for the note field, the dock gives way. */
+body[data-keyboard] #dock,
+body[data-keyboard] #tree .dock {
+  display: none;
+}
+
 #tree, #tree * {
   margin: 0;
   padding: 0;

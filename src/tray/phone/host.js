@@ -18,7 +18,8 @@
 // The dock is drawn on a canvas of its own, fixed to the bottom of the
 // viewport over the content, under the dock's mirror node, which takes its
 // taps. While a recording runs it alone redraws, at most once a display
-// frame.
+// frame. While the software keyboard is up for the note field the dock and
+// its controls are hidden: typing needs the room.
 //
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
@@ -32,6 +33,9 @@ const FONT = {url: "/cantarell.woff2", weight: "100 800"};
 const COLORS = ["paper", "slip", "ink", "quiet", "steel", "on-steel", "tally", "on-tally", "amber",
                 "canary", "rule", "focus"];
 export const TILE = 256, AHEAD = 256, KEEP = 512;
+// The keyboard is up when the visual viewport is less than this share of
+// the tallest it has been at this width.
+const KEYBOARD = 0.8;
 const CONTENT = 1, DOCK = 2, TILES = 4; // kit_press's answer, and the parts to draw
 // How long a pointer rests on a control before it is drawn pressed: a touch
 // that starts a scroll is cancelled sooner, and so costs no layout.
@@ -104,6 +108,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const draw = drawer(family);
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const note = fields[0];
   let view = {};
   let written = null;
   let colors = "";
@@ -117,6 +122,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let dockKey = "";
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
+  let tallest = {width: 0, height: 0};
+  let keyboard = false;
 
   const width = () => document.documentElement.clientWidth;
   const density = () => window.devicePixelRatio || 1;
@@ -253,7 +260,21 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     raf ??= requestAnimationFrame(frame);
   }
 
+  // The keyboard is up while the note field has focus and the visual
+  // viewport is well short of its height without it.
+  function checkKeyboard() {
+    const height = window.visualViewport?.height ?? window.innerHeight;
+    if (tallest.width !== width()) tallest = {width: width(), height: 0};
+    tallest.height = Math.max(tallest.height, height);
+    const up = document.activeElement === note && height < tallest.height * KEYBOARD;
+    if (up === keyboard) return;
+    keyboard = up;
+    if (up) document.body.dataset.keyboard = "up";
+    else delete document.body.dataset.keyboard;
+  }
+
   function resized() {
+    checkKeyboard();
     if (width() !== laid.width || density() !== laid.density) request(CONTENT);
     else placeTiles();
   }
@@ -261,6 +282,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   scroller.addEventListener("scroll", placeTiles, {passive: true});
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
+  note.addEventListener("focus", checkKeyboard);
+  note.addEventListener("blur", checkKeyboard);
   for (const query of [dark, still]) {
     query.addEventListener("change", () => {
       write();

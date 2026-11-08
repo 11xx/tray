@@ -1,6 +1,6 @@
 """The phone app's frame paths, driven in a headless browser emulating a
 phone: what a scroll, a fling, rest and a recording cost the main thread,
-and what the tiles hold.
+what the tiles hold, and the dock under the keyboard.
 
 The module's exports and imports and the canvas drawing calls are counted by
 wrappers the test injects before the page loads, never by the page."""
@@ -8,7 +8,10 @@ wrappers the test injects before the page loads, never by the page."""
 import math
 import time
 
+from conftest import control
+
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
+KEYBOARD_HEIGHT = 400  # the viewport left above an emulated keyboard
 
 PROBE = r"""
 (() => {
@@ -264,3 +267,46 @@ def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
     assert max(held) <= bound, (max(held), bound)
     assert min(held) > 0
     assert len(p.browser.evaluate(LIVE_TILES)) < math.ceil(content / tile)
+
+
+def dock_shown(phone):
+    """Whether the dock's canvas and its controls are rendered, and the
+    names of the buttons in the accessibility tree."""
+    shown = phone.browser.evaluate(
+        f"""[document.getElementById('dock').checkVisibility(),
+             {control("Start recording")}?.checkVisibility() ?? false]"""
+    )
+    nodes = phone.browser.call("Accessibility.getFullAXTree")["nodes"]
+    buttons = {
+        node.get("name", {}).get("value")
+        for node in nodes
+        if not node.get("ignored") and node.get("role", {}).get("value") == "button"
+    }
+    return shown, buttons
+
+
+def test_the_dock_gives_way_to_the_keyboard(phone):
+    """With the note field focused and the viewport shrunk by a keyboard,
+    the dock's canvas and its controls are hidden and absent from the
+    accessibility tree; when the keyboard goes they come back. Rejects a
+    dock that keeps the room typing needs."""
+    p = open_phone(phone)
+    shown, buttons = dock_shown(p)
+    assert shown == [True, True] and {"Start recording", "arc", "karst"} <= buttons
+    p.browser.evaluate("document.getElementById('text').focus()")
+    emulate(p, KEYBOARD_HEIGHT)
+    p.browser.wait_for(
+        "document.body.dataset.keyboard !== undefined", what="the keyboard"
+    )
+    frames(p)
+    shown, buttons = dock_shown(p)
+    assert shown == [False, False]
+    assert not {"Start recording", "arc", "karst"} & buttons
+    assert "Send" in buttons
+    emulate(p)
+    p.browser.wait_for(
+        "document.body.dataset.keyboard === undefined", what="no keyboard"
+    )
+    frames(p)
+    shown, buttons = dock_shown(p)
+    assert shown == [True, True] and {"Start recording", "arc", "karst"} <= buttons
