@@ -48,7 +48,7 @@ given with `tray --config PATH`. Every key is optional:
   when the service's `PATH` does not include it.
 - `allowed_logins`: the tailnet logins the service accepts, default none.
 - `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
-- `bitrate`: the phone's recording bitrate, `16000` (default) or `24000`.
+- `bitrate`: the phone's recording bitrate, `16000` or `24000` (default).
 
 ## Service
 

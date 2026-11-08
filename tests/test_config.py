@@ -21,7 +21,7 @@ def test_a_missing_config_means_defaults(tmp_path, config_file):
         "audio_keep_days": 30,
         "destinations": ["arc", "karst"],
         "transcriber": "ai-transcribe",
-        "bitrate": 16000,
+        "bitrate": 24000,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
     }
@@ -32,13 +32,13 @@ def test_config_values_override_defaults(config_file, monkeypatch, tmp_path):
     config file that is read but ignored."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config_file.write_text(
-        'format = "org"\ndata_dir = "~/tray"\nbitrate = 24000\n'
+        'format = "org"\ndata_dir = "~/tray"\nbitrate = 16000\n'
         'listen = "[::1]:9000"\nallowed_logins = ["someone@example.com"]\n'
     )
     config = load()
     assert config["format"] == "org"
     assert config["data_dir"] == str(tmp_path / "home" / "tray")
-    assert config["bitrate"] == 24000
+    assert config["bitrate"] == 16000
     assert config["listen"] == "[::1]:9000"
     assert config["allowed_logins"] == ["someone@example.com"]
 

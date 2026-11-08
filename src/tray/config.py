@@ -30,7 +30,7 @@ def defaults():
         "audio_keep_days": 30,
         "destinations": ["arc", "karst"],
         "transcriber": "ai-transcribe",
-        "bitrate": 16000,
+        "bitrate": 24000,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
     }
