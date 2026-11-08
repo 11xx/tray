@@ -49,6 +49,7 @@ static struct {
     Clay_ElementId lines[MAX_LINES]; /* the boxes of the frame's scene_line texts */
     uint32_t line_count;
     int16_t layer; /* the zIndex of floating elements being declared */
+    float cover;   /* scene_cover's content y, or none */
 } scene;
 
 static void fail(uint32_t code) {
@@ -298,6 +299,8 @@ void scene_layer(int16_t z) { scene.layer = z; }
 
 uint32_t scene_pressed(void) { return scene.pressed; }
 
+void scene_cover(float y) { scene.cover = y; }
+
 /* The emitter -------------------------------------------------------------- */
 
 static uint32_t rgba(Clay_Color c) {
@@ -464,6 +467,7 @@ KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float heigh
     scene.used = 0;
     scene.line_count = 0;
     scene.layer = 0;
+    scene.cover = LAYOUT_HEIGHT;
     scene.tree.header.count = 0;
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         scene.field_shown[f] = false;
@@ -478,6 +482,7 @@ KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float heigh
     Clay_ElementData screen = Clay_GetElementData(CLAY_ID("screen"));
     h->content_height = screen.found ? screen.boundingBox.height : height;
     h->background = ui_palette(&state)[KIT_PAPER];
+    h->cover = scene.cover - scroll < height ? scene.cover - scroll : height;
     for (uint32_t n = 0; n < scene.tree.header.count; n++) {
         Clay_BoundingBox b = Clay_GetElementData(scene.node_ids[n]).boundingBox;
         kit_node *node = &scene.tree.nodes[n];

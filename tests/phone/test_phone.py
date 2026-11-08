@@ -426,3 +426,31 @@ def test_the_service_worker_precaches_every_app_file():
     listed = {name.strip().strip('"/') for name in shell.split(",") if name.strip()}
     shipped = {path.name for path in PHONE.iterdir() if path.name != "sw.js"}
     assert listed == shipped
+
+
+def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
+    """With the content scrolled under the dock, the point at the middle of
+    the record bar and of each destination belongs to that control's own
+    element, not to a list item or a field beneath it. Rejects a dock whose
+    taps land on the content it covers."""
+    p = phone()
+    for n in range(12):
+        p.store.create("phone-text", body_text=f"note number {n}")
+    p.open()
+    p.browser.wait_for(f"{mirrored_text()}.filter(Boolean).length > 12")
+    p.press("Settings")
+    for scroll in (0, 400, 99999):
+        p.browser.evaluate(f"document.getElementById('scroller').scrollTo(0, {scroll})")
+        p.browser.evaluate(
+            "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+        )
+        hits = p.browser.evaluate(
+            """['Start recording', 'arc', 'karst'].map((name) => {
+                 const e = [...document.querySelectorAll('#tree button')]
+                   .find((b) => b.textContent === name);
+                 const box = e.getBoundingClientRect();
+                 return document.elementFromPoint(box.x + box.width / 2,
+                                                  box.y + box.height / 2) === e;
+               })"""
+        )
+        assert hits == [True, True, True], scroll

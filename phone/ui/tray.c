@@ -233,12 +233,12 @@ static packing pack(float room) {
     return p;
 }
 
-static void destinations(const packing *p) {
+static void destinations(const packing *p, int32_t parent) {
     if (destination_count() == 0) {
         return;
     }
     Clay_ElementId id = CLAY_ID("destinations");
-    int32_t group = scene_node(KIT_ROLE_GROUP, 0, -1, 0, CLAY_STRING("Destination"), id);
+    int32_t group = scene_node(KIT_ROLE_GROUP, 0, parent, 0, CLAY_STRING("Destination"), id);
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = CHIP_GAP,
                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         for (uint32_t r = 0; r < p->rows; r++) {
@@ -310,7 +310,7 @@ static void recording_face(float inner) {
     }
 }
 
-static void record_bar(float inner) {
+static void record_bar(float inner, int32_t parent) {
     bool recording = has(KIT_RECORDING), saving = has(KIT_SAVING) && !recording;
     uint32_t action = KIT_ACTION(KIT_DO_RECORD, 0);
     bool pressed = scene_pressed() == action;
@@ -319,7 +319,7 @@ static void record_bar(float inner) {
     Clay_String name = recording ? CLAY_STRING("Stop recording")
                        : saving  ? CLAY_STRING("Saving the recording")
                                  : CLAY_STRING("Start recording");
-    scene_node(KIT_ROLE_BUTTON, saving ? KIT_DISABLED : 0, -1, saving ? 0 : action, name, id);
+    scene_node(KIT_ROLE_BUTTON, saving ? KIT_DISABLED : 0, parent, saving ? 0 : action, name, id);
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BAR)}, .padding = {24, 24, 0, 0},
                      .childGap = 20, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
@@ -365,19 +365,25 @@ static float dock_height(const packing *p) {
 }
 
 static void dock(float width, float height, float scroll, const packing *p) {
-    float tall = dock_height(p);
+    float tall = dock_height(p), top = scroll + height - tall;
+    Clay_ElementId id = CLAY_ID("dock");
+    int32_t group = scene_node(KIT_ROLE_GROUP, KIT_OVER, -1, 0, CLAY_STRING("Capture"), id);
+    scene_cover(top);
     scene_layer(DOCK_LAYER);
-    CLAY({.id = CLAY_ID("dock"),
+    CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(tall)},
                      .padding = {PAD, PAD, DOCK_TOP, DOCK_BOTTOM}, .childGap = DOCK_GAP,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM},
           .backgroundColor = tone(KIT_PAPER),
-          .floating = {.attachTo = CLAY_ATTACH_TO_ROOT, .offset = {0, scroll + height - tall},
-                       .zIndex = DOCK_LAYER}}) {
+          .floating = {.attachTo = CLAY_ATTACH_TO_ROOT, .offset = {0, top}, .zIndex = DOCK_LAYER}}) {
+        /* Its edge: a floating element is placed after the elements of
+         * lower layers, so it takes the dock's layer to see where the dock
+         * is this frame. */
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(1)}},
-              .backgroundColor = tone(KIT_RULE), .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {}
-        destinations(p);
-        record_bar(width - 2 * PAD);
+              .backgroundColor = tone(KIT_RULE),
+              .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .zIndex = DOCK_LAYER}}) {}
+        destinations(p, group);
+        record_bar(width - 2 * PAD, group);
     }
     scene_layer(0);
 }

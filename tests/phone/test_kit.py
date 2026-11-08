@@ -189,6 +189,37 @@ def test_every_control_has_a_named_node(node):
     assert frame["fields"][1][2] > 0  # the microphone picker is shown
 
 
+def test_record_stays_at_the_bottom_whatever_the_scroll(node):
+    """The record bar and the destinations stay at the bottom of the
+    viewport as long content scrolls, drawn over it, and the frame says
+    where that cover starts so native fields are cut there. Rejects a
+    record control that scrolls out of reach."""
+    recent = [
+        {"text": f"note {i}", "when": "12:00", "source": "text", "state": "open"}
+        for i in range(20)
+    ]
+    steps = [{"state": state(recent=recent)}]
+    steps += [{"frame": [WIDTH, HEIGHT, scroll]} for scroll in (0, 700)]
+    top, scrolled = run(node, steps)
+    assert top["contentHeight"] > HEIGHT + 700
+    places = []
+    for frame, scroll in ((top, 0), (scrolled, 700)):
+        bar = node_named(frame, "Start recording")
+        assert bar["y"] - scroll + bar["h"] <= HEIGHT
+        places.append((bar["x"], bar["y"] - scroll, bar["w"], bar["h"]))
+        dock = node_named(frame, "Capture")
+        assert frame["cover"] == dock["y"] - scroll
+        drawn_bar = [
+            c
+            for c in frame["commands"]
+            if c["kind"] == 1 and (c["x"], c["y"], c["w"], c["h"]) == places[-1]
+        ]
+        assert drawn_bar
+        later = frame["commands"][frame["commands"].index(drawn_bar[0]) :]
+        assert not [c for c in later if c["kind"] == 3 and c["text"].startswith("note")]
+    assert places[0] == places[1]
+
+
 def simulate(node, fps, until):
     """A recording run at FPS frames a second until UNTIL ms after its start,
     the level changing every 400 ms; its last frame, drawn at UNTIL."""

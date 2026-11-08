@@ -120,7 +120,9 @@ typedef struct kit_frame_header { /* 16 bytes, then count commands */
     uint32_t count;               /*  0 */
     float content_height;         /*  4: the whole content's height */
     uint32_t background;          /*  8: the colour to clear the canvas to */
-    uint32_t reserved;            /* 12 */
+    float cover;                  /* 12: the viewport y from which a layer the canvas
+                                           draws over the content covers it, or the
+                                           viewport's height; native fields are cut there */
 } kit_frame_header;
 
 /* The accessibility tree ------------------------------------------------ */
@@ -141,6 +143,7 @@ enum kit_node_flags {
     KIT_EXPANDED = 2,     /* a disclosure button that is open */
     KIT_COLLAPSED = 4,    /* a disclosure button that is closed */
     KIT_DISABLED = 8,
+    KIT_OVER = 16,        /* lies over the content, as the canvas draws it */
 };
 
 typedef struct kit_node {      /* 40 bytes */
@@ -294,6 +297,9 @@ void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementI
 void scene_layer(int16_t z);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
+/* A layer the canvas draws over the content covers it from content y Y
+ * down, this frame. */
+void scene_cover(float y);
 
 /* Per-frame strings, kept until the frame is drawn: begin one, append to
  * it, and end it to get the Clay_String. */

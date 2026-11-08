@@ -2,16 +2,16 @@
 //
 //   node kit.mjs WASM < PROGRAM
 //
-// PROGRAM is JSON: {"measure": "fixed", "steps": [...]}, each step one of
+// PROGRAM is JSON: {"steps": [...]}, each step one of
 //   {"state": VIEW}             writes VIEW with the app's state.js writer
 //   {"clock": MS}               sets what now_ms answers
 //   {"level": X}                kit_level(X)
 //   {"activate": NAME}          kit_activate on the first node named NAME
 //   {"frame": [W, H, SCROLL]}   kit_frame, recording the frame
 // and the answer, on stdout, is the frames recorded: {commands,
-// contentHeight, tree, fields, wake, error}. Text measures as 0.55 of its
-// size per character and a line as 1.2 times its size, so layout is the
-// same on every machine.
+// contentHeight, cover, tree, fields, wake, error}. Text measures as 0.55
+// of its size per character and a line as 1.2 times its size, so layout is
+// the same on every machine.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -54,6 +54,7 @@ for (const step of program.steps) {
     frames.push({
       commands: frame.commands,
       contentHeight: frame.contentHeight,
+      cover: frame.cover,
       tree: readTree(memory, kit.kit_tree()),
       fields: [0, 1].map((field) => [...new Float32Array(memory.buffer, kit.kit_field_rect(field), 4)]),
       wake: kit.kit_wake(),

@@ -115,10 +115,6 @@ html, body {
   outline-offset: 2px;
 }
 
-#text:focus {
-  border-color: var(--ink);
-}
-
 #status {
   position: absolute;
   width: 1px;

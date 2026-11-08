@@ -8,7 +8,7 @@
 // what differs from the page is written.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
-const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8;
+const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16;
 const NODE = 40, HEADER = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
@@ -100,7 +100,8 @@ export function mirror(root, activate, press, fields) {
       attribute(e, "aria-disabled", node.flags & DISABLED ? "true" : null);
       const outer = node.parent >= 0 ? boxes[node.parent] : {x: 0, y: 0};
       boxes[index] = node;
-      const place = `left:${node.x - outer.x}px;top:${node.y - outer.y}px;width:${node.w}px;height:${node.h}px`;
+      const layer = node.flags & OVER ? ";z-index:1" : "";
+      const place = `left:${node.x - outer.x}px;top:${node.y - outer.y}px;width:${node.w}px;height:${node.h}px${layer}`;
       if (e.dataset.place !== place) {
         e.dataset.place = place;
         e.style.cssText = place;

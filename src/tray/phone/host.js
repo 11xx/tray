@@ -88,6 +88,15 @@ export async function startHost({canvas, scroller, content, tree, fields}, onAct
     if (kit.kit_pointer(event.clientX - box.left, event.clientY - box.top, down ? 1 : 0)) request();
   }, fields);
 
+  // A native field draws over the canvas, so the part of it a layer the
+  // canvas draws over the content would cover is cut away, taps and all.
+  const cut = (element, address, cover) => {
+    const [, y, , h] = new Float32Array(memory.buffer, address, 4);
+    const hidden = Math.max(0, Math.min(h, y - scroller.scrollTop + h - cover));
+    const clip = hidden > 0 ? `inset(0 0 ${hidden}px 0)` : "";
+    if (element.style.clipPath !== clip) element.style.clipPath = clip;
+  };
+
   const paint = () => {
     const palette = new Uint32Array(memory.buffer, kit.kit_palette(), COLORS.length);
     const key = palette.join(",");
@@ -109,6 +118,7 @@ export async function startHost({canvas, scroller, content, tree, fields}, onAct
     content.style.height = `${result.contentHeight}px`;
     draw(result, width, height, window.devicePixelRatio || 1);
     show(readTree(memory, kit.kit_tree()));
+    fields.forEach((element, i) => cut(element, kit.kit_field_rect(i), result.cover));
     paint();
     const wake = kit.kit_wake();
     if (wake === 0) request();

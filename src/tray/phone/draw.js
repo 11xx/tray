@@ -11,7 +11,7 @@ export const css = (rgba) =>
   `rgba(${rgba >>> 24},${(rgba >>> 16) & 255},${(rgba >>> 8) & 255},${(rgba & 255) / 255})`;
 
 /** The commands of the frame header at ADDRESS in MEMORY:
- *  {contentHeight, background, commands: [{kind, x, y, w, h, color,
+ *  {contentHeight, background, cover, commands: [{kind, x, y, w, h, color,
  *  radius, size, weight, text}]}. */
 export function readFrame(memory, address) {
   const view = new DataView(memory.buffer);
@@ -33,6 +33,7 @@ export function readFrame(memory, address) {
   return {
     contentHeight: view.getFloat32(address + 4, true),
     background: view.getUint32(address + 8, true),
+    cover: view.getFloat32(address + 12, true),
     commands,
   };
 }
