@@ -1,12 +1,14 @@
 """Measure how the phone app scrolls: flings on an emulated phone, with the
 main thread's work per frame, what a scroll frame calls, and dropped frames.
 
-    uv run python scripts/phone_perf.py OUT.json [--rates 4 6]
+    uv run python scripts/phone_perf.py OUT.json [--rates 4 6] [--rows N] [--open BYTES]
 
 runs the app against the real service, as the browser tests do
 (tests/phone/conftest.py), in a headless Chromium-family browser emulating a
 412 by 915 phone at a device pixel ratio of 3.5 with touch. The page holds 20
-recent items with long texts, three queue entries and three destinations.
+recent items with long texts (or --rows of them, paged in with Show older
+items), three queue entries and three destinations, and with --open a note
+of that many bytes opened to its whole text.
 For each CPU throttling rate it drives fast and slow flings, down and up,
 with touch events, and records:
 
@@ -17,7 +19,8 @@ with touch events, and records:
 - per frame, the calls into the module's exports, its measure_text imports,
   canvas drawing calls and style writes, from wrappers the script injects
   into the page before it loads;
-- display frames, from requestAnimationFrame, and those that came late.
+- display frames, from requestAnimationFrame, and those that came late;
+- what a layout that moves costs: Settings opened and closed.
 
 The browser composites on SwiftShader's software GPU, as a phone does on
 its own, unless given --software. It writes the numbers to OUT.json and
@@ -44,6 +47,7 @@ from conftest import Phone, find_browser
 from tray.config import defaults
 
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
+OPENED = "The opened note: "
 # A phone composites and draws canvases on its GPU. Headless Chromium
 # composites in software unless given a GPU, and then copies every canvas's
 # pixels at each commit, which a phone does not; SwiftShader stands in.
@@ -239,10 +243,12 @@ def gesture(phone, name, distance, step):
     }
 
 
-def populate(phone):
-    for n in range(20):
+def populate(phone, rows, opened):
+    for n in range(rows - (1 if opened else 0)):
         body = f"Note {n}: " + WORDS * 6 + "\n\n" + WORDS * 4
         phone.note(body)
+    if opened:
+        phone.note(OPENED + (WORDS * 200)[: opened - len(OPENED)])
     phone.proxy.fail_puts = True
     phone.open()
     phone.browser.evaluate(
@@ -261,10 +267,60 @@ def populate(phone):
     )
 
 
+def button(name):
+    return (
+        "[...document.querySelectorAll('#tree button')]"
+        f".find((e) => e.textContent.startsWith({json.dumps(name)}))"
+    )
+
+
+def show(phone, rows, opened):
+    """Pages the recent list back to ROWS rows and opens the long note."""
+    browser = phone.browser
+    count = "document.querySelectorAll('#tree li').length - 3"
+    while browser.evaluate(count) < rows:
+        shown = browser.evaluate(count)
+        browser.wait_for(f"!!{button('Show older items')}", what="Show older items")
+        browser.evaluate(f"{button('Show older items')}.click()")
+        browser.wait_for(f"{count} > {shown}", what="older rows")
+    if opened:
+        browser.wait_for(f"!!{button(OPENED)}", what="the long note")
+        browser.evaluate(f"{button(OPENED)}.click()")
+        browser.wait_for(
+            "![...document.querySelectorAll('#tree p')].some((e) => e.textContent === '(loading)')",
+            what="the opened note",
+        )
+    time.sleep(1)
+
+
+def update(phone):
+    """What opening and closing Settings, a state change that moves the
+    layout, costs."""
+    browser = phone.browser
+    browser.evaluate(START)
+    took = browser.evaluate(
+        f"""(async () => {{
+              const frame = () => new Promise((done) => requestAnimationFrame(done));
+              const start = performance.now();
+              for (let i = 0; i < 2; i++) {{ {button("Settings")}.click(); await frame(); await frame(); }}
+              return performance.now() - start; }})()"""
+    )
+    seen = browser.evaluate(STOP)
+    return {
+        "wall_ms_two_toggles": round(took, 1),
+        "calls": seen["calls"],
+        "time_ms": {k: round(v, 2) for k, v in seen["time"].items()},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out", type=Path)
     parser.add_argument("--rates", type=float, nargs="+", default=[4, 6])
+    parser.add_argument("--rows", type=int, default=20, help="recent rows shown")
+    parser.add_argument(
+        "--open", type=int, default=0, metavar="BYTES", help="open a note this long"
+    )
     parser.add_argument(
         "--software",
         action="store_true",
@@ -300,16 +356,17 @@ def main():
                 "Emulation.setTouchEmulationEnabled",
                 {"enabled": True, "maxTouchPoints": 5},
             )
-            populate(phone)
+            populate(phone, args.rows, args.open)
             phone.browser.reload()
             phone.browser.wait_for(
                 "[...document.querySelectorAll('#tree li')].length >= 23",
                 what="the queue and recent rows",
             )
+            show(phone, args.rows, args.open)
             content = phone.browser.evaluate(
                 "document.getElementById('content').offsetHeight"
             )
-            runs = []
+            runs, updates = [], []
             for rate in args.rates:
                 phone.browser.call("Emulation.setCPUThrottlingRate", {"rate": rate})
                 phone.browser.evaluate(
@@ -320,6 +377,10 @@ def main():
                     run["cpu_throttling"] = rate
                     runs.append(run)
                     print(summary(run))
+                changed = update(phone)
+                changed["cpu_throttling"] = rate
+                updates.append(changed)
+                print(f"{rate:g}x a layout that moves: {changed['time_ms']}")
             phone.browser.call("Emulation.setCPUThrottlingRate", {"rate": 1})
             idle = phone.browser.evaluate(
                 f"""(async () => {{ {START.strip()};
@@ -332,7 +393,10 @@ def main():
         "viewport": [WIDTH, HEIGHT, DENSITY],
         "compositing": "software" if args.software else "gpu (swiftshader)",
         "content_height": content,
+        "rows": args.rows,
+        "opened_note_bytes": args.open,
         "runs": runs,
+        "updates": updates,
         "at_rest_2s_calls": idle["calls"],
     }
     args.out.write_text(json.dumps(result, indent=2) + "\n")
