@@ -915,8 +915,16 @@ double ui_wake(const tray_state *state) {
     return state->flags & KIT_REDUCED_MOTION ? 100 : 0;
 }
 
-void ui_activated(uint32_t action) {
+bool ui_activated(uint32_t action) {
     if (action >> 8 == KIT_DO_SETTINGS) {
         settings_open = !settings_open;
+        return true;
     }
+    return false;
+}
+
+void ui_dock_only(tray_state *state) {
+    state->picked = -1;
+    state->started = 0;
+    state->flags &= ~(uint32_t)(KIT_RECORDING | KIT_SAVING);
 }

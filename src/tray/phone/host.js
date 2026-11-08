@@ -7,6 +7,9 @@
 // native fields. The browser scrolls them all together on its compositor,
 // with its own momentum, so a scroll lays nothing out, redraws no tile and
 // writes no style, and what is drawn cannot drift from the native fields.
+// The host keeps the scroll position and the viewport's size as their
+// events report them, and never asks the page for its layout, which would
+// make the browser lay it out before the frame does.
 // Only tiles within AHEAD of the viewport are drawn: those in view at once,
 // the rest as they come near, one a display frame, the nearest first, so a
 // fast fling does not draw several in one frame. Those further than KEEP
@@ -25,7 +28,7 @@
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
-import {CLIP, UNCLIP, drawer, keyOf, readFrame, same} from "./draw.js";
+import {CLIP, UNCLIP, drawer, readCommand, readFrame, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, STATE_SIZE, writeState} from "./state.js";
 import {mirror, readTree} from "./tree.js";
 
@@ -52,21 +55,25 @@ async function loadFont() {
   }
 }
 
-/** The commands that draw in each tile, in their order: a clip's commands
- *  only where the clip reaches, and each clip's end with it. */
-function tileCommands(commands) {
+/** The indices of HEADER's commands that draw in each tile, in their
+ *  order, read in place from MEMORY: a clip's commands only where the clip
+ *  reaches, and each clip's end with it. */
+function tileCommands(memory, header) {
   const tiles = [];
   const clips = [];
-  for (const c of commands) {
+  const words = new Uint32Array(memory.buffer, header.at, header.count * 12);
+  const floats = new Float32Array(memory.buffer, header.at, header.count * 12);
+  for (let c = 0; c < header.count; c++) {
+    const kind = words[c * 12], y = floats[c * 12 + 2], h = floats[c * 12 + 4];
     let first, last;
-    if (c.kind === UNCLIP) {
+    if (kind === UNCLIP) {
       [first, last] = clips.pop() ?? [0, -1];
     } else {
-      first = Math.max(0, Math.floor(c.y / TILE));
-      last = Math.max(first, Math.ceil((c.y + c.h) / TILE) - 1);
+      first = Math.max(0, Math.floor(y / TILE));
+      last = Math.max(first, Math.ceil((y + h) / TILE) - 1);
       const inside = clips.at(-1);
       if (inside) [first, last] = [Math.max(first, inside[0]), Math.min(last, inside[1])];
-      if (c.kind === CLIP) clips.push([first, last]);
+      if (kind === CLIP) clips.push([first, last]);
     }
     for (let i = first; i <= last; i++) (tiles[i] ??= []).push(c);
   }
@@ -114,22 +121,31 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const note = fields[0];
   let view = {};
-  let written = null;
+  let viewed = false; // a view waits to be written
+  let written = null; // the state as last written
+  let mirrored = null; // the hash of the tree the mirror shows
   let colors = "";
   let wanted = 0;
   let raf = null;
   let timer = null;
-  // The last layout: its width, density, content, and each tile's commands
-  // and a key that is the same for tiles that draw the same.
-  let laid = {width: 0, density: 0, height: 0, background: 0, tiles: [], keys: [], blank: ""};
+  // The last layout: its width, density and content's header, and each
+  // tile's commands and a key that is the same for tiles that draw the
+  // same. The content's commands are read where the module left them,
+  // which holds because the state is written only right before a layout.
+  let laid = {width: 0, density: 0, header: {count: 0, height: 0, background: 0, generation: 0, at: 0},
+              tiles: [], keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, key}
-  let drawn = {look: "", commands: []}; // what the dock's canvas shows
+  let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
   let tallest = {width: 0, height: 0};
   let keyboard = false;
 
-  const width = () => document.documentElement.clientWidth;
+  // The viewport's width and height and the scroll position, as last
+  // reported.
+  let viewport = {width: document.documentElement.clientWidth, height: scroller.clientHeight};
+  let scrolled = scroller.scrollTop;
+  const width = () => viewport.width;
   const density = () => window.devicePixelRatio || 1;
 
   // Writes the state, and says whether it differs from what was written last.
@@ -137,12 +153,14 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const flags = (view.flags ?? 0) | (dark.matches ? FLAGS.dark : 0) | (still.matches ? FLAGS.reducedMotion : 0);
     writeState(memory, kit.kit_state(), {...view, flags});
     const now = new Uint32Array(memory.buffer, kit.kit_state(), STATE_SIZE / 4);
-    if (written !== null && now.every((word, i) => word === written[i])) return false;
-    written = now.slice();
+    let i = 0;
+    if (written !== null) while (i < now.length && now[i] === written[i]) i++;
+    if (i === now.length) return false;
+    (written ??= new Uint32Array(now.length)).set(now);
     return true;
   };
 
-  const show = mirror(tree, (index) => {
+  const mirrorTree = mirror(tree, (index) => {
     const action = kit.kit_activate(index);
     request(CONTENT);
     if (action !== 0) onAction(action);
@@ -173,8 +191,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // Draws the tiles in view that do not show what they should, and the
   // nearest such tile near it, and lets the far ones go.
   function placeTiles() {
-    const top = scroller.scrollTop, bottom = top + scroller.clientHeight;
-    const count = Math.ceil(laid.height / TILE);
+    const top = scrolled, bottom = top + viewport.height;
+    const count = Math.ceil(laid.header.height / TILE);
     for (const [i, tile] of live) {
       if (i >= count || (i + 1) * TILE < top - KEEP || i * TILE > bottom + KEEP) {
         tile.canvas.width = tile.canvas.height = 0;
@@ -205,37 +223,63 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       tile = {canvas, key: ""};
       live.set(i, tile);
     }
-    draw(tile.canvas, laid.tiles[i] ?? [], laid.background, i * TILE, laid.width, TILE, laid.density);
+    const commands = (laid.tiles[i] ?? []).map((c) => readCommand(memory, laid.header, c));
+    draw(tile.canvas, commands, laid.header.background, i * TILE, laid.width, TILE, laid.density);
     tile.key = key;
   }
 
   function layout() {
-    const frame = readFrame(memory, kit.kit_layout(width()));
-    const commands = tileCommands(frame.commands);
-    const blank = `${width()} ${density()} ${frame.background}`;
-    laid = {
-      width: width(),
-      density: density(),
-      height: frame.height,
-      background: frame.background,
-      tiles: commands,
-      keys: Array.from(commands, (list) => `${blank}\n${(list ?? []).map(keyOf).join("\n")}`),
-      blank,
-    };
-    const height = `${frame.height}px`;
-    if (content.style.height !== height) content.style.height = height;
-    show(readTree(memory, kit.kit_tree()));
-    paint();
-    placeTiles();
+    const header = readHeader(memory, kit.kit_layout(width()));
+    if (header.generation !== laid.header.generation || width() !== laid.width || density() !== laid.density) {
+      laid = {width: width(), density: density(), header, ...tileKeys(header)};
+      const height = `${header.height}px`;
+      if (content.style.height !== height) content.style.height = height;
+      // Where the browser will hold the scroll in content this tall.
+      scrolled = Math.max(0, Math.min(scrolled, header.height - viewport.height));
+      paint();
+      placeTiles();
+    }
+    showTree();
+  }
+
+  // Each tile's commands, and a key from the width, the density, the
+  // background and the hashes of its commands.
+  function tileKeys(header) {
+    const tiled = tileCommands(memory, header);
+    const hashes = readHashes(memory, header);
+    const blank = `${width()} ${density()} ${header.background}`;
+    const keys = Array.from(tiled, (list) => {
+      let a = 2166136261, b = 0x9e3779b9;
+      for (const c of list ?? []) {
+        a = Math.imul(a ^ hashes[c], 16777619);
+        b = Math.imul(b ^ hashes[c], 2246822519) ^ (b >>> 15);
+      }
+      return `${blank} ${a >>> 0}:${b >>> 0}:${list?.length ?? 0}`;
+    });
+    return {tiles: tiled, keys, blank};
+  }
+
+  // The mirror follows the tree when it changed: a layout that moves
+  // nothing, or only what the canvases draw, leaves the DOM alone.
+  function showTree() {
+    const at = kit.kit_tree();
+    const [count, hash] = new Uint32Array(memory.buffer, at, 2);
+    const seen = `${count}:${hash}`;
+    if (seen === mirrored) return;
+    mirrored = seen;
+    mirrorTree(readTree(memory, at));
   }
 
   function drawDock() {
     const sample = level();
     if (sample !== null) kit.kit_level(sample);
-    const frame = readFrame(memory, kit.kit_dock());
-    const look = `${laid.width} ${laid.density} ${frame.background} ${frame.height}`;
-    if (look !== drawn.look || !same(frame.commands, drawn.commands)) {
-      drawn = {look, commands: frame.commands};
+    const at = kit.kit_dock();
+    const header = readHeader(memory, at);
+    const hashes = readHashes(memory, header);
+    const look = `${laid.width} ${laid.density} ${header.background} ${header.height}`;
+    if (look !== drawn.look || !same(hashes, drawn.hashes)) {
+      drawn = {look, hashes};
+      const frame = readFrame(memory, at);
       const height = `${frame.height}px`;
       if (dock.style.height !== height) dock.style.height = height;
       draw(dock, frame.commands, frame.background, 0, laid.width, frame.height, laid.density);
@@ -247,8 +291,12 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
 
   function frame() {
     raf = null;
-    const parts = wanted;
+    let parts = wanted;
     wanted = 0;
+    if (viewed) {
+      viewed = false;
+      if (write()) parts |= CONTENT;
+    }
     if (parts & CONTENT) layout();
     else if (parts & TILES) placeTiles();
     if (parts & (CONTENT | DOCK)) drawDock();
@@ -282,19 +330,24 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   }
 
   function resized() {
+    viewport = {width: document.documentElement.clientWidth, height: scroller.clientHeight};
+    scrolled = scroller.scrollTop;
     checkKeyboard();
     if (width() !== laid.width || density() !== laid.density) request(CONTENT);
     else placeTiles();
   }
 
-  scroller.addEventListener("scroll", placeTiles, {passive: true});
+  scroller.addEventListener("scroll", () => {
+    scrolled = scroller.scrollTop;
+    placeTiles();
+  }, {passive: true});
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   note.addEventListener("focus", checkKeyboard);
   note.addEventListener("blur", checkKeyboard);
   for (const query of [dark, still]) {
     query.addEventListener("change", () => {
-      write();
+      viewed = true;
       request(CONTENT);
     });
   }
@@ -303,7 +356,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     /** Shows VIEW, the state.js description of the screen. */
     update(next) {
       view = next;
-      if (write()) request(CONTENT);
+      viewed = true;
+      request(0);
     },
     /** Lays out and draws now. */
     frame() {

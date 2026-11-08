@@ -58,7 +58,10 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   commands, for its whole height. The tree and the field rects follow
  *   it. Only the state, the width and kit_activate's and kit_press's
  *   effects change a layout, so the host lays out again only after them.
- *   The answer stays valid until the next call.
+ *   The content is laid out again only when what it shows changed: a
+ *   change only the dock shows (ui_dock_only) leaves its commands, and
+ *   its generation, as they were. The answer stays valid until the next
+ *   call.
  *
  * kit_dock() -> kit_frame_header *
  *   Lays the dock alone out again, at the last layout's width and for the
@@ -133,14 +136,16 @@ typedef struct kit_command {   /* 48 bytes */
     uint32_t weight;           /* 32: KIT_TEXT font weight */
     uint32_t text;             /* 36: KIT_TEXT address of its UTF-8 bytes */
     uint32_t length;           /* 40: KIT_TEXT byte length */
-    uint32_t reserved;         /* 44 */
+    uint32_t hash;             /* 44: of the rest, the text's bytes for its address;
+                                      the same for commands that draw the same */
 } kit_command;
 
 typedef struct kit_frame_header { /* 16 bytes, then count commands */
     uint32_t count;               /*  0 */
     float height;                 /*  4: the content's height, or the dock's */
     uint32_t background;          /*  8: the colour to clear a canvas to */
-    uint32_t reserved;            /* 12 */
+    uint32_t generation;          /* 12: counts the part's layouts; the same
+                                         generation has the same commands */
 } kit_frame_header;
 
 /* kit_press's answer: the parts to draw again. */
@@ -180,7 +185,8 @@ typedef struct kit_node {      /* 40 bytes */
 
 typedef struct kit_tree_header { /* 8 bytes, then count nodes, parents first */
     uint32_t count;
-    uint32_t reserved;
+    uint32_t hash;               /* of the nodes, their names' bytes for their
+                                    addresses; the same for trees that read the same */
 } kit_tree_header;
 
 /* Native fields, by kit_field_rect's argument. */
@@ -322,9 +328,15 @@ void ui_content(const tray_state *state, float width);
 /* The dock for a viewport WIDTH wide, declared into a layout of its own. Its
  * outermost element has the id "dock", as tall as the dock. */
 void ui_dock(const tray_state *state, float width);
-/* The screen's answer to kit_wake, and its own effect of an activation. */
+/* The screen's answer to kit_wake. */
 double ui_wake(const tray_state *state);
-void ui_activated(uint32_t action);
+/* The screen's own effect of an activation: whether it changed the
+ * content. */
+bool ui_activated(uint32_t action);
+/* Sets to fixed values, in STATE, a copy, the fields only the dock shows,
+ * so that two states the content shows alike compare equal. The dock's
+ * height is compared apart. */
+void ui_dock_only(tray_state *state);
 /* The screen's palette for the theme state asks for. */
 const uint32_t *ui_palette(const tray_state *state);
 

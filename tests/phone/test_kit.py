@@ -307,6 +307,42 @@ def test_a_press_redraws_only_its_part(node):
     assert shown == [2, 2, 2, 2, 1, 1, 1, 1, 0]
 
 
+def test_a_change_only_the_dock_shows_leaves_the_content(node):
+    """Picking a destination and starting a recording change the dock and
+    leave the content's commands and generation as they were; a recent
+    row's text, Settings and a press on Send lay the content out again.
+    The content laid out with the destination picked from the start is the
+    same. Rejects laying the content out again for a change it does not
+    show, and keeping content a change it shows."""
+    recent = [{"text": "a note", "when": "12:00", "source": "voice", "state": "open"}]
+    view = state(recent=recent)
+    records = run(
+        node,
+        [{"state": view}, {"layout": WIDTH}]
+        + [{"state": {**view, "picked": 1}}, {"layout": WIDTH}]
+        + [
+            {"state": {**view, "picked": 1, "flags": 4, "started": 1.0}},
+            {"layout": WIDTH},
+        ]
+        + [
+            {"state": {**view, "recent": [{**recent[0], "text": "another"}]}},
+            {"layout": WIDTH},
+        ]
+        + [{"activate": "Settings"}, {"layout": WIDTH}]
+        + [{"press": ["Send", True]}, {"layout": WIDTH}],
+    )
+    first, picked, recording, edited, settings, _, pressed = records
+    generations = [r["content"]["generation"] for r in (first, picked, recording)]
+    assert generations == [first["content"]["generation"]] * 3
+    assert picked["dock"]["commands"] != first["dock"]["commands"]
+    assert recording["dock"]["commands"] != picked["dock"]["commands"]
+    assert edited["content"]["generation"] > recording["content"]["generation"]
+    assert settings["content"]["generation"] > edited["content"]["generation"]
+    assert pressed["content"]["generation"] > settings["content"]["generation"]
+    [fresh] = run(node, [{"state": state(recent=recent, picked=1)}, {"layout": WIDTH}])
+    assert fresh["content"]["commands"] == first["content"]["commands"]
+
+
 def simulate(node, fps, until):
     """A recording run at FPS frames a second until UNTIL ms after its start,
     the level changing every 400 ms, the dock laid out alone each frame; its

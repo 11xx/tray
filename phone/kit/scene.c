@@ -29,6 +29,9 @@ enum {
 };
 
 static tray_state state;
+/* The state as the content was last laid out from, less what only the dock
+ * shows (ui_dock_only), and the state now, likewise. */
+static tray_state content_state, state_now;
 
 /* Clay's memory for each layout; start checks it is enough. */
 static _Alignas(16) uint8_t arena[ARENA];
@@ -50,6 +53,7 @@ typedef struct part {
     uint32_t *actions;
     uint32_t max_nodes;
     uint32_t count;
+    uint32_t layouts; /* the header's generation */
 } part;
 
 static struct {
@@ -93,6 +97,9 @@ static struct {
     bool field_shown[KIT_FIELDS];
     float fields[KIT_FIELDS][4];
     uint32_t pressed;
+    bool content_stale;   /* the content shows what a press or an activation changed */
+    float content_width;  /* the content's last layout's width, and its dock's height */
+    float content_dock;
     Clay_ElementId lines[MAX_LINES]; /* the boxes of the layout's scene_line texts */
     uint32_t line_count;
 } scene;
@@ -371,6 +378,20 @@ static void tree_merge(void) {
         n++;
     }
     scene.tree.header.count = n;
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++) {
+        const kit_node *node = &scene.tree.nodes[i];
+        const uint32_t *words = (const uint32_t *)node;
+        for (uint32_t w = 0; w < 8; w++) {
+            h = (h ^ words[w]) * 16777619u;
+        }
+        h = (h ^ node->length) * 16777619u;
+        const uint8_t *bytes = (const uint8_t *)(uintptr_t)node->name;
+        for (uint32_t b = 0; b < node->length; b++) {
+            h = (h ^ bytes[b]) * 16777619u;
+        }
+    }
+    scene.tree.header.hash = h;
 }
 
 /* The emitter -------------------------------------------------------------- */
@@ -495,6 +516,25 @@ static void emit_all(Clay_RenderCommandArray commands) {
     }
 }
 
+/* Gives each of P's commands its hash: of its words but the text's
+ * address, and of the text's bytes. */
+static void seal(part *p) {
+    for (uint32_t n = 0; n < p->header->count; n++) {
+        kit_command *c = &p->commands[n];
+        const uint32_t *words = (const uint32_t *)c;
+        uint32_t h = 2166136261u;
+        for (uint32_t w = 0; w < 9; w++) {
+            h = (h ^ words[w]) * 16777619u;
+        }
+        h = (h ^ c->length) * 16777619u;
+        const uint8_t *bytes = (const uint8_t *)(uintptr_t)c->text;
+        for (uint32_t i = 0; c->kind == KIT_TEXT && i < c->length; i++) {
+            h = (h ^ bytes[i]) * 16777619u;
+        }
+        c->hash = h;
+    }
+}
+
 /* Exports ------------------------------------------------------------------ */
 
 KIT_EXPORT(kit_state) tray_state *kit_state(void) { return &state; }
@@ -557,6 +597,8 @@ static void end(Clay_ElementId root) {
         p->nodes[n].h = b.height;
     }
     emit_all(commands);
+    seal(p);
+    p->header->generation = ++p->layouts;
 }
 
 /* Lays the dock out. Its strings from kit_layout's layout of it stay, for
@@ -573,13 +615,31 @@ static void lay_dock(bool tree) {
     }
 }
 
-KIT_EXPORT(kit_layout) const kit_frame_header *kit_layout(float width) {
-    if (!scene.ready && !(scene.ready = start())) {
-        content.header->count = 0;
-        return content.header;
+static bool same_state(const tray_state *a, const tray_state *b) {
+    const uint64_t *x = (const uint64_t *)a, *y = (const uint64_t *)b;
+    for (uint32_t i = 0; i < sizeof(tray_state) / 8; i++) {
+        if (x[i] != y[i]) {
+            return false;
+        }
     }
+    return true;
+}
+
+/* Lays the content out unless nothing it shows changed since its last
+ * layout: the state less what only the dock shows, the width, the dock's
+ * height it leaves room for, and the screen's own state. */
+static void lay_content(float width) {
+    __builtin_memcpy(&state_now, &state, sizeof state);
+    ui_dock_only(&state_now);
+    if (!scene.content_stale && content.layouts > 0 && width == scene.content_width &&
+        dock.header->height == scene.content_dock && same_state(&state_now, &content_state)) {
+        return;
+    }
+    __builtin_memcpy(&content_state, &state_now, sizeof state);
+    scene.content_stale = false;
+    scene.content_width = width;
+    scene.content_dock = dock.header->height;
     measures_begin();
-    scene.width = width;
     scene.dock_at = 0;
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         scene.field_shown[f] = false;
@@ -595,7 +655,16 @@ KIT_EXPORT(kit_layout) const kit_frame_header *kit_layout(float width) {
         scene.fields[f][2] = b.width;
         scene.fields[f][3] = b.height;
     }
+}
+
+KIT_EXPORT(kit_layout) const kit_frame_header *kit_layout(float width) {
+    if (!scene.ready && !(scene.ready = start())) {
+        content.header->count = 0;
+        return content.header;
+    }
+    scene.width = width;
     lay_dock(true);
+    lay_content(width);
     tree_merge();
     return content.header;
 }
@@ -621,8 +690,8 @@ KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
         return 0;
     }
     uint32_t action = scene.actions[node];
-    if (action != 0) {
-        ui_activated(action);
+    if (action != 0 && ui_activated(action)) {
+        scene.content_stale = true;
     }
     return action;
 }
@@ -645,6 +714,9 @@ KIT_EXPORT(kit_press) uint32_t kit_press(uint32_t node, uint32_t down) {
     }
     uint32_t changed = shown_in(scene.pressed) | shown_in(pressed);
     scene.pressed = pressed;
+    if (changed & KIT_SHOWN_CONTENT) {
+        scene.content_stale = true;
+    }
     return changed;
 }
 

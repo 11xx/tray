@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 
 const phone = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "tray", "phone");
 const { writeState } = await import(join(phone, "state.js"));
-const { readFrame } = await import(join(phone, "draw.js"));
+const { readFrame, readHeader } = await import(join(phone, "draw.js"));
 const { readTree } = await import(join(phone, "tree.js"));
 
 const [wasm] = process.argv.slice(2);
@@ -47,7 +47,10 @@ const { instance } = await WebAssembly.instantiate(readFileSync(wasm), imports);
 const kit = instance.exports;
 memory = kit.memory;
 
-const part = (frame) => ({ commands: frame.commands, height: frame.height });
+const part = (address) => {
+  const { commands, height } = readFrame(memory, address);
+  return { commands, height, generation: readHeader(memory, address).generation };
+};
 const named = (name) => readTree(memory, kit.kit_tree()).findIndex((node) => node.name === name);
 const records = [];
 const record = (content, dock, shown = 0) => {
@@ -73,9 +76,9 @@ for (const step of program.steps) {
     record(null, null, kit.kit_press(named(name), down ? 1 : 0));
   }
   if ("layout" in step) {
-    const content = part(readFrame(memory, kit.kit_layout(step.layout)));
-    record(content, part(readFrame(memory, kit.kit_dock())));
+    const content = part(kit.kit_layout(step.layout));
+    record(content, part(kit.kit_dock()));
   }
-  if ("dock" in step) record(null, part(readFrame(memory, kit.kit_dock())));
+  if ("dock" in step) record(null, part(kit.kit_dock()));
 }
 process.stdout.write(JSON.stringify(records));

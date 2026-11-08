@@ -21,44 +21,55 @@ export const css = (rgba) => {
 
 const decoder = new TextDecoder();
 
-/** The commands of the frame header at ADDRESS in MEMORY: {height,
- *  background, commands: [{kind, x, y, w, h, color, radius, size, weight,
- *  text}]}. */
-export function readFrame(memory, address) {
+/** The frame header at ADDRESS in MEMORY, its commands left in place:
+ *  {count, height, background, generation, at}, at the address of the
+ *  first command. The commands, and the text they name, stay valid until
+ *  the module's next layout of that part or the host's next write of the
+ *  state. */
+export function readHeader(memory, address) {
   const view = new DataView(memory.buffer);
-  const bytes = new Uint8Array(memory.buffer);
-  const count = view.getUint32(address, true);
-  const commands = [];
-  for (let i = 0; i < count; i++) {
-    const at = address + HEADER + COMMAND * i;
-    const f = (o) => view.getFloat32(at + o, true);
-    const u = (o) => view.getUint32(at + o, true);
-    const kind = u(0);
-    commands.push({
-      kind, x: f(4), y: f(8), w: f(12), h: f(16), color: u(20), radius: f(24), size: f(28),
-      weight: u(32),
-      text: kind === TEXT ? decoder.decode(bytes.subarray(u(36), u(36) + u(40))) : "",
-    });
-  }
   return {
+    count: view.getUint32(address, true),
     height: view.getFloat32(address + 4, true),
     background: view.getUint32(address + 8, true),
-    commands,
+    generation: view.getUint32(address + 12, true),
+    at: address + HEADER,
   };
 }
 
-/** A string that is the same for commands C that draw the same. */
-export const keyOf = (c) => `${c.kind} ${c.x} ${c.y} ${c.w} ${c.h} ${c.color} ${c.radius} ${c.size} ${c.weight} ${c.text}`;
+/** The hashes of HEADER's commands (kit_command's hash), in order. */
+export function readHashes(memory, header) {
+  const words = new Uint32Array(memory.buffer, header.at, header.count * (COMMAND / 4));
+  const hashes = new Uint32Array(header.count);
+  for (let i = 0; i < header.count; i++) hashes[i] = words[i * (COMMAND / 4) + 11];
+  return hashes;
+}
 
-/** Whether command lists A and B draw the same. */
+/** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
+ *  size, weight, text}. */
+export function readCommand(memory, header, i) {
+  const view = new DataView(memory.buffer, header.at + COMMAND * i, COMMAND);
+  const f = (o) => view.getFloat32(o, true);
+  const u = (o) => view.getUint32(o, true);
+  const kind = u(0);
+  const text = kind === TEXT ? decoder.decode(new Uint8Array(memory.buffer, u(36), u(40))) : "";
+  return {kind, x: f(4), y: f(8), w: f(12), h: f(16), color: u(20), radius: f(24), size: f(28),
+          weight: u(32), text};
+}
+
+/** The commands of the frame header at ADDRESS in MEMORY: {height,
+ *  background, commands: [readCommand's]}. */
+export function readFrame(memory, address) {
+  const header = readHeader(memory, address);
+  const commands = [];
+  for (let i = 0; i < header.count; i++) commands.push(readCommand(memory, header, i));
+  return {height: header.height, background: header.background, commands};
+}
+
+/** Whether the hash lists A and B (readHashes) are the same. */
 export function same(a, b) {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const p = a[i], q = b[i];
-    if (p.kind !== q.kind || p.x !== q.x || p.y !== q.y || p.w !== q.w || p.h !== q.h
-        || p.color !== q.color || p.radius !== q.radius || p.size !== q.size
-        || p.weight !== q.weight || p.text !== q.text) return false;
-  }
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
 
