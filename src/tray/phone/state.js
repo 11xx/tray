@@ -23,6 +23,10 @@ const AT = {
 };
 const QUEUE_ROW = 48, RECENT_ROW = 72;
 export const STATE_SIZE = AT.pool + POOL;
+// The most of one long text the pool takes, in bytes: more than a line or
+// two of the screen shows, and few enough that a full page of rows fits.
+const LONG = 160;
+const RECENT_FREE = new Set(["text", "targets", "note"]);
 
 const encoder = new TextEncoder();
 
@@ -30,17 +34,22 @@ const encoder = new TextEncoder();
  *  {flags, picked, started, bitrate, destinations, status, statusError,
  *   queue: [{what, when, hint, error, voice, state, duration}],
  *   recent: [{text, when, source, duration, hint, state, targets, note,
- *             transcript}]}; text the pool cannot hold is cut short. */
+ *             transcript}]}. Free text (a row's words, error, targets and
+ *  note) is cut to LONG bytes and written after every short detail, so it
+ *  is free text the pool cuts short when it fills. */
 export function writeState(memory, address, view) {
   const data = new DataView(memory.buffer, address, STATE_SIZE);
   const pool = new Uint8Array(memory.buffer, address + AT.pool, POOL);
   let used = 0;
-  const text = (offset, value) => {
-    const {written} = encoder.encodeInto(String(value ?? ""), pool.subarray(used));
+  const free = [];
+  const put = (offset, value, room) => {
+    const {written} = encoder.encodeInto(String(value ?? ""), pool.subarray(used, used + room));
     data.setUint32(offset, used, true);
     data.setUint32(offset + 4, written, true);
     used += written;
   };
+  const text = (offset, value) => put(offset, value, POOL);
+  const long = (offset, value) => free.push([offset, value]);
   data.setUint32(AT.flags, view.flags ?? 0, true);
   data.setInt32(AT.picked, view.picked ?? -1, true);
   data.setFloat64(AT.started, view.started ?? 0, true);
@@ -54,10 +63,10 @@ export function writeState(memory, address, view) {
   data.setUint32(AT.queueCount, queue.length, true);
   queue.forEach((row, i) => {
     const at = AT.queue + QUEUE_ROW * i;
-    text(at, row.what);
+    long(at, row.what);
     text(at + 8, row.when);
     text(at + 16, row.hint);
-    text(at + 24, row.error);
+    long(at + 24, row.error);
     data.setUint32(at + 32, row.voice ? 1 : 0, true);
     data.setUint32(at + 36, QUEUE_STATES[row.state] ?? QUEUE_STATES.ready, true);
     data.setInt32(at + 40, row.duration ?? -1, true);
@@ -67,7 +76,8 @@ export function writeState(memory, address, view) {
   recent.forEach((row, i) => {
     const at = AT.recent + RECENT_ROW * i;
     ["text", "when", "source", "duration", "hint", "state", "targets", "note"]
-      .forEach((key, k) => text(at + 8 * k, row[key]));
+      .forEach((key, k) => (RECENT_FREE.has(key) ? long : text)(at + 8 * k, row[key]));
     data.setUint32(at + 64, TRANSCRIPT[row.transcript] ?? 0, true);
   });
+  for (const [offset, value] of free) put(offset, value, LONG);
 }

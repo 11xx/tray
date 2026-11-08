@@ -189,6 +189,33 @@ def test_every_control_has_a_named_node(node):
     assert frame["fields"][1][2] > 0  # the microphone picker is shown
 
 
+def test_every_recent_row_keeps_its_details_under_long_transcripts(node):
+    """A full page of recent voice notes whose transcripts are each one long
+    line still shows every row's time, source and state. Rejects long first
+    lines using up the text the module is given, which leaves later rows
+    with empty details."""
+    transcript = "and then we talked about the garden " * 60
+    recent = [
+        {
+            "text": transcript,
+            "when": f"12:{i:02d}",
+            "source": "phone-voice",
+            "duration": "1:35",
+            "state": "filed",
+            "targets": "arc:tray:" + "x" * 300,
+            "note": transcript,
+        }
+        for i in range(20)
+    ]
+    [frame] = run(
+        node, [{"state": state(recent=recent)}, {"frame": [WIDTH, HEIGHT, 0]}]
+    )
+    rows = [n["name"] for n in frame["tree"] if n["role"] == 6 and "12:" in n["name"]]
+    assert len(rows) == 20
+    for i, name in enumerate(rows):
+        assert f"12:{i:02d}, phone-voice, 1:35, filed" in name, name[-120:]
+
+
 def test_record_stays_at_the_bottom_whatever_the_scroll(node):
     """The record bar and the destinations stay at the bottom of the
     viewport as long content scrolls, drawn over it, and the frame says
