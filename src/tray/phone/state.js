@@ -40,11 +40,19 @@ const RECENT_WHOLE = new Set(["targets", "note"]);
 
 const encoder = new TextEncoder();
 
+/** A nonzero 32-bit hash of an item's ID, or 0 for none. */
+function itemHash(id) {
+  if (!id) return 0;
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return (h >>> 0) || 1;
+}
+
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
  *  {flags, picked, started, bitrate, destinations, status, statusError,
  *   queue: [{what, when, hint, error, voice, state, duration}],
- *   recent: [{text, when, source, duration, hint, state, targets, note,
- *             transcript}],
+ *   recent: [{id, text, when, source, duration, hint, state, targets,
+ *             note, transcript}],
  *   expanded, the recent row shown whole or -1, and for it body, stamp and
  *   bodyState ("shown", "loading" or "failed")}. Every short detail is
  *  written first. The expanded row's targets and note, up to WHOLE bytes
@@ -99,6 +107,7 @@ export function writeState(memory, address, view) {
       else (RECENT_FREE.has(key) ? long : text)(at + 8 * k, row[key]);
     });
     data.setUint32(at + 64, TRANSCRIPT[row.transcript] ?? 0, true);
+    data.setUint32(at + 68, itemHash(row.id), true);
   });
   text(AT.stamp, shown >= 0 ? view.stamp : "");
   const allowance = used + BODY;

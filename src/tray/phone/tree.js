@@ -11,7 +11,7 @@
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16;
-const NODE = 40, HEADER = 8;
+const NODE = 48, HEADER = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
 

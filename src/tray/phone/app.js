@@ -141,6 +141,7 @@ function view() {
     recent: recent.map((item) => {
       const audio = item.parts.find((part) => part.kind === "audio");
       return {
+        id: item.id,
         text: item.first_line,
         when: when(item.created),
         source: item.source === "phone" ? (audio ? "voice" : "text") : item.source,

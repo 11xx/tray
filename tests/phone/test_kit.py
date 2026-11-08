@@ -307,6 +307,57 @@ def test_a_press_redraws_only_its_part(node):
     assert shown == [2, 2, 2, 2, 1, 1, 1, 1, 0]
 
 
+def drawn_and_mirrored(record):
+    """A layout's content and tree, as the host draws and mirrors them."""
+    content = record["content"]
+    return content["commands"], content["height"], record["tree"], record["fields"]
+
+
+def test_kept_sections_lay_out_as_a_fresh_module_does(node):
+    """Each state of a sequence, laid out after the ones before it, so that
+    most sections are kept and moved, draws and mirrors exactly as the same
+    state laid out by a module that never saw another: rows added above,
+    removed, opened, loaded and folded, a queue appearing, the status, the
+    theme, the width and the paging changing. Rejects a section kept when
+    something it shows changed, and one moved to the wrong place or row."""
+    long = "and then we talked about the garden " * 30
+
+    def row(n, **changes):
+        return {
+            "id": f"item-{n}",
+            "text": f"note {n}",
+            "when": f"12:{n:02d}",
+            "source": "voice",
+            "state": "open",
+            **changes,
+        }
+
+    rows = [row(n) for n in range(6)]
+    queue = [{"what": "waiting", "when": "12:30", "state": "ready"}]
+    states = [
+        state(recent=rows),
+        state(recent=[row(9)] + rows),
+        state(recent=[row(9)] + rows, expanded=3, bodyState="loading"),
+        state(recent=[row(9)] + rows, expanded=3, body=long, stamp="Sun 12:03"),
+        state(recent=[row(9)] + rows, expanded=3, body=long.upper(), stamp="Sun 12:03"),
+        state(
+            recent=[row(9)] + rows[:2] + rows[3:], expanded=2, body=long, stamp="Sun"
+        ),
+        state(recent=[row(9)] + rows, queue=queue, status="Sent"),
+        state(recent=[row(9)] + rows, queue=queue, flags=1 | 128),
+        state(recent=[row(9, text="note 9, edited")] + rows, flags=128 | 256),
+        state(recent=rows[::-1], picked=1),
+        state(recent=[]),
+    ]
+    steps = []
+    for n, s in enumerate(states):
+        steps += [{"state": s}, {"layout": WIDTH if n != 7 else WIDTH - 40}]
+    kept = run(node, steps)
+    for n, s in enumerate(states):
+        [fresh] = run(node, [{"state": s}, {"layout": WIDTH if n != 7 else WIDTH - 40}])
+        assert drawn_and_mirrored(kept[n]) == drawn_and_mirrored(fresh), n
+
+
 def test_a_change_only_the_dock_shows_leaves_the_content(node):
     """Picking a destination and starting a recording change the dock and
     leave the content's commands and generation as they were; a recent

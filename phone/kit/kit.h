@@ -58,10 +58,12 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   commands, for its whole height. The tree and the field rects follow
  *   it. Only the state, the width and kit_activate's and kit_press's
  *   effects change a layout, so the host lays out again only after them.
- *   The content is laid out again only when what it shows changed: a
- *   change only the dock shows (ui_dock_only) leaves its commands, and
- *   its generation, as they were. The answer stays valid until the next
- *   call.
+ *   The content is a column of sections (ui_sections), each laid out on
+ *   its own and kept while its key stays the same, so a layout lays out
+ *   again only the sections whose look changed, and moves the rest. When
+ *   no section changed or moved, as for a change only the dock shows, the
+ *   commands and their generation stay as they were. The answer stays
+ *   valid until the next call.
  *
  * kit_dock() -> kit_frame_header *
  *   Lays the dock alone out again, at the last layout's width and for the
@@ -173,7 +175,7 @@ enum kit_node_flags {
                              content; it and the nodes in it are in dock coordinates */
 };
 
-typedef struct kit_node {      /* 40 bytes */
+typedef struct kit_node {      /* 48 bytes */
     uint32_t role;             /*  0 */
     uint32_t flags;            /*  4 */
     int32_t parent;            /*  8: the node it lies in, or -1 */
@@ -181,6 +183,9 @@ typedef struct kit_node {      /* 40 bytes */
     float x, y, w, h;          /* 16: content coordinates */
     uint32_t name;             /* 32: address of its accessible name, UTF-8 */
     uint32_t length;           /* 36 */
+    uint32_t hash;             /* 40: of its role, flags, key and name's bytes: the
+                                      same for nodes the mirror shows alike, wherever */
+    uint32_t reserved;         /* 44 */
 } kit_node;
 
 typedef struct kit_tree_header { /* 8 bytes, then count nodes, parents first */
@@ -270,7 +275,8 @@ typedef struct kit_recent_row { /* 72 bytes */
     kit_text targets;           /* 48: comma-separated; whole on the expanded row */
     kit_text note;              /* 56: whole on the expanded row */
     uint32_t transcript;        /* 64: kit_transcript, when text is empty */
-    uint32_t reserved;          /* 68 */
+    uint32_t item;              /* 68: a hash of the item's id, the same for as
+                                       long as the row shows the same item */
 } kit_recent_row;
 
 typedef struct tray_state {
@@ -308,7 +314,7 @@ KIT_CHECK(body_state, 8480);
 KIT_CHECK(pool, 8488);
 _Static_assert(sizeof(tray_state) == 106792, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
-_Static_assert(sizeof(kit_node) == 40, "kit_node size");
+_Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");
 _Static_assert(sizeof(kit_recent_row) == 72, "kit_recent_row size");
 
@@ -320,31 +326,44 @@ _Static_assert(sizeof(kit_recent_row) == 72, "kit_recent_row size");
 enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
 
 
-/* The content for a viewport WIDTH wide, declared into the layout Clay has
- * open. Its outermost element has the id "screen", as tall as the content,
- * and it calls scene_dock where the dock's controls come in the reading
- * order. */
-void ui_content(const tray_state *state, float width);
+/* The content for a viewport WIDTH wide is a column of sections, top to
+ * bottom, each the viewport's width and as tall as it is. ui_sections
+ * answers how many there are for STATE, which the next calls describe.
+ * A section's key is the same for any two states that show it alike, the
+ * width and the theme aside, which the kit adds: a section whose key is
+ * one of the last layout's is moved there instead of laid out again. Its
+ * row is the recent row its actions name in their low byte, or KIT_NO_ROW;
+ * a section moved to another row has its actions renamed to match. Each
+ * section is declared into a layout Clay has open, as one element with the
+ * id "section". The section that calls scene_dock is the one the dock's
+ * controls follow in the reading order. */
+enum { KIT_NO_ROW = 0xffffffffu };
+typedef struct kit_section { uint64_t key; uint32_t row; } kit_section;
+uint32_t ui_sections(const tray_state *state, float width);
+kit_section ui_section_key(uint32_t i);
+void ui_section(uint32_t i);
 /* The dock for a viewport WIDTH wide, declared into a layout of its own. Its
  * outermost element has the id "dock", as tall as the dock. */
 void ui_dock(const tray_state *state, float width);
 /* The screen's answer to kit_wake. */
 double ui_wake(const tray_state *state);
-/* The screen's own effect of an activation: whether it changed the
- * content. */
-bool ui_activated(uint32_t action);
-/* Sets to fixed values, in STATE, a copy, the fields only the dock shows,
- * so that two states the content shows alike compare equal. The dock's
- * height is compared apart. */
-void ui_dock_only(tray_state *state);
+/* The screen's own effect of an activation. */
+void ui_activated(uint32_t action);
 /* The screen's palette for the theme state asks for. */
 const uint32_t *ui_palette(const tray_state *state);
 
 /* A tree node for the element ID, placed once layout has run; answers its
  * index for children to name as parent. ACTION is what activating it does,
- * or 0. */
+ * or 0. PARENT is a node of the same section, -1 for none, or KIT_SPAN. */
 int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
                    Clay_ElementId id);
+/* A node, keyed by ID, that holds nodes of the sections after its own:
+ * those that name KIT_SPAN as their parent, up to the next span. Its box
+ * is the smallest that holds theirs. */
+enum { KIT_SPAN = -2 };
+void scene_span(uint32_t role, Clay_String name, Clay_ElementId id);
+/* KEY with LENGTH bytes at BYTES folded into it, for a section's key. */
+uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length);
 /* The native field FIELD, labelled NAME, is at element ID of the content: a
  * tree node, so it takes its place in the reading and focus order, and
  * kit_field_rect's answer. */
