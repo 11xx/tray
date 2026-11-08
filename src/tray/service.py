@@ -41,6 +41,8 @@ STATIC_TYPES = {
     ".png": "image/png",
     ".svg": "image/svg+xml",
     ".wasm": "application/wasm",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
     ".json": "application/json",
 }
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}

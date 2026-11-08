@@ -279,6 +279,20 @@ class Browser:
         self.log.close()
 
 
+def control(name):
+    """An expression for the accessibility mirror's control named NAME, or
+    undefined while there is none."""
+    return (
+        "[...document.querySelectorAll('#tree button')]"
+        f".find((e) => e.textContent === {json.dumps(name)})"
+    )
+
+
+def mirrored_text():
+    """An expression for the mirror's static texts and list items."""
+    return "[...document.querySelectorAll('#tree p, #tree li')].map((e) => e.firstChild?.data)"
+
+
 class Phone:
     """The service, the proxy in front of it and a browser on the page."""
 
@@ -335,12 +349,18 @@ class Phone:
     def click(self, selector):
         self.browser.evaluate(f"document.querySelector({json.dumps(selector)}).click()")
 
+    def press(self, name):
+        """Activates the control named NAME through the accessibility
+        mirror, as a tap or a screen reader does."""
+        self.browser.wait_for(f"!!{control(name)}", what=f"the control {name!r}")
+        self.browser.evaluate(f"{control(name)}.click()")
+
     def record(self, seconds):
-        """Records for SECONDS with the microphone button."""
-        self.click("#mic")
+        """Records for SECONDS with the record control."""
+        self.press("Start recording")
         self.browser.wait_for("document.body.dataset.recording === 'true'")
         time.sleep(seconds)
-        self.click("#mic")
+        self.press("Stop recording")
         self.browser.wait_for("document.body.dataset.recording === 'false'")
 
     def close(self):

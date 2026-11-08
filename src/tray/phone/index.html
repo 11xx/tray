@@ -2,50 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#2c5a9e" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#16233a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f0f3ef" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#13201b" media="(prefers-color-scheme: dark)">
 <title>Tray</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="preload" href="/cantarell.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<main>
-  <div id="destinations" class="destinations" role="group" aria-label="Destination"></div>
-
-  <button id="mic" class="mic" type="button" aria-label="Start recording">
-    <span id="mic-label" class="mic-label">Record</span>
-    <span id="mic-time" class="mic-time">0:00</span>
-    <span class="meter" aria-hidden="true"><span id="meter-fill" class="meter-fill"></span></span>
-  </button>
-
-  <form id="compose" class="compose">
-    <label for="text" class="hidden-label">Note</label>
-    <textarea id="text" rows="3" placeholder="Type a note" autocomplete="off"></textarea>
-    <button id="send" type="submit">Send</button>
-  </form>
-
-  <p id="status" class="status" role="status" aria-live="polite"></p>
-
-  <section class="panel" aria-labelledby="queue-title">
-    <h2 id="queue-title">Waiting to upload: <span id="queue-count">0</span></h2>
-    <ul id="queue" class="rows"></ul>
-  </section>
-
-  <section class="panel" aria-labelledby="recent-title">
-    <h2 id="recent-title">Recent</h2>
-    <ul id="recent" class="rows"></ul>
-  </section>
-
-  <details id="settings" class="panel">
-    <summary>Settings</summary>
-    <label for="mic-choice">Microphone</label>
-    <select id="mic-choice"></select>
-    <p>Bitrate: <span id="bitrate"></span></p>
-  </details>
+<canvas id="screen" aria-hidden="true"></canvas>
+<main id="scroller">
+  <div id="content">
+    <div id="tree"></div>
+    <textarea id="text" aria-label="Note" placeholder="Type a note" autocomplete="off" hidden></textarea>
+    <select id="mic-choice" aria-label="Microphone" hidden></select>
+  </div>
 </main>
+<p id="status" role="status" aria-live="polite"></p>
 </body>
 </html>

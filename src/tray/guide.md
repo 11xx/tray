@@ -106,16 +106,31 @@ install it ("Install app"); Chrome makes it a real app. Long-pressing its icon o
 **Record**, which starts recording at once, and **Type**, which opens the text box. Text and
 links shared from other apps through the share sheet become items.
 
-The screen, top to bottom:
+The first screen is for capture, top to bottom:
 
-- **Destinations**: one button per `destinations` entry, none picked at first. The picked one
-  is the hint of whatever is recorded or typed next; tapping it again clears it.
-- **Record**: starts and stops a voice note, showing the elapsed time and the input level.
-- **The text box** and **Send**: a typed note.
-- **Waiting to upload**: captures not yet received by the service, each with its state.
+- **What is waiting**: "Nothing waiting", or how many captures wait to upload or need a
+  decision.
+- **The text box** and **Send**: a typed note. The line beside Send says what just happened.
+- **For**: one button per `destinations` entry, none picked at first. The picked one is the
+  hint of whatever is recorded or typed next; tapping it again clears it.
+- **Record**, at the bottom within reach of a thumb: starts and stops a voice note, showing
+  the elapsed time and the input level.
+
+Below it:
+
+- **Waiting to upload**, while anything is: each capture not yet received by the service,
+  with its state, and Retry and Discard for one the service refused or holds differently.
 - **Recent**: the 20 newest items with their time, source, duration, first line or
   "(transcribing)", state and targets.
 - **Settings**: the microphone and the bitrate in use.
+
+The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
+`phone/build.sh`) that lays it out and draws it on a canvas. The text box and the microphone
+picker are the browser's own, placed where the module leaves room, and every control has an
+invisible element of its own for the keyboard and screen readers. Light and dark follow the
+phone's setting, and the recording meter holds still when the phone asks for reduced motion.
+The typeface is Cantarell, under the SIL Open Font License (`cantarell-OFL.txt`, served beside
+the app).
 
 **Microphone.** Dictation records with echo cancellation off, because it opens the microphone
 on the call path, and noise suppression and automatic gain on. Chrome on Android may resolve

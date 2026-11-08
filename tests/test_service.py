@@ -355,6 +355,26 @@ def test_static_files_types_and_headers(service, tmp_path):
     assert request(empty, "GET", "/")[0] == 404
 
 
+@pytest.mark.parametrize(
+    ("name", "media"),
+    [
+        ("tray.wasm", "application/wasm"),
+        ("cantarell.woff2", "font/woff2"),
+        ("cantarell-OFL.txt", "text/plain; charset=utf-8"),
+    ],
+)
+def test_the_screen_module_font_and_licence_get_their_types(service, name, media):
+    """The screen module, the typeface and its licence are served with
+    their own content types: application/wasm, which WebAssembly streaming
+    needs, font/woff2 and text/plain. Rejects application/octet-stream,
+    which nosniff then keeps a browser from using."""
+    app = Path(__file__).parents[1] / "src" / "tray" / "phone"
+    _, port, _ = service(static_dir=app)
+    status, response, data = request(port, "GET", f"/{name}")
+    assert (status, response["Content-Type"]) == (200, media)
+    assert data == (app / name).read_bytes()
+
+
 def test_static_paths_cannot_escape_or_follow_symlinks(service, tmp_path):
     """Dot segments, plain or percent-encoded, and symlinks inside the static
     directory are refused. Rejects serving files outside it."""

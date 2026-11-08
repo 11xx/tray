@@ -6,8 +6,11 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import control, mirrored_text
 
-PHONE = Path(__file__).parents[2] / "src" / "tray" / "phone"
+ROOT = Path(__file__).parents[2]
+PHONE = ROOT / "src" / "tray" / "phone"
+KIT = ROOT / "phone"
 DASHES = ("\u2013", "\u2014")  # en dash, em dash
 ONLINE = "window.dispatchEvent(new Event('online'))"
 EBML = [0x1A, 0x45, 0xDF, 0xA3]
@@ -34,7 +37,7 @@ def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
     p = phone(destinations=["arc", "été"])
     p.proxy.fail_puts = True
     p.open()
-    p.click("#destinations button:nth-child(2)")
+    p.press("été")
     p.record(3)
     [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a failed upload")
     blob = p.browser.evaluate(
@@ -97,7 +100,7 @@ def test_drains_at_the_same_time_send_an_entry_once(phone):
     p.open()
     p.proxy.fail_puts = True
     p.browser.evaluate("document.getElementById('text').value = 'once'")
-    p.click("#send")
+    p.press("Send")
     [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a queued entry")
     p.proxy.fail_puts = False
     p.browser.evaluate(
@@ -114,7 +117,7 @@ def test_a_receipt_with_another_digest_keeps_the_entry(phone):
     p.proxy.tamper = True
     p.open()
     p.browser.evaluate("document.getElementById('text').value = 'buy oat milk'")
-    p.click("#send")
+    p.press("Send")
     [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a refused receipt")
     assert p.queue()[0]["error"] == "the receipt does not match what was sent"
     assert p.queue()[0]["state"] == "ready"
@@ -155,7 +158,7 @@ def test_a_share_or_a_launch_action_runs_once(phone):
     assert p.browser.evaluate("location.pathname + location.search") == "/"
     assert p.browser.evaluate("document.body.dataset.recording") == "true"
     assert p.browser.evaluate("window.__starts") == 1
-    p.click("#mic")
+    p.press("Stop recording")
     p.browser.wait_for("document.body.dataset.recording === 'false'")
     p.browser.reload()
     time.sleep(1)
@@ -169,7 +172,7 @@ def test_a_recording_cut_off_by_a_reload_is_kept(phone):
     Rejects chunks held in memory until stop."""
     p = phone()
     p.open()
-    p.click("#mic")
+    p.press("Start recording")
     p.browser.wait_for("document.body.dataset.recording === 'true'")
     time.sleep(2.5)
     p.browser.reload()
@@ -275,14 +278,14 @@ def test_the_wake_lock_is_asked_again_each_time_the_page_is_visible(phone):
             "document.dispatchEvent(new Event('visibilitychange'))"
         )
 
-    p.click("#mic")
+    p.press("Start recording")
     p.browser.wait_for("document.body.dataset.recording === 'true'")
     assert p.browser.evaluate("window.__wake") == {"requests": 1, "released": 0}
     show("hidden")
     assert p.browser.evaluate("window.__wake.requests") == 1
     show("visible")
     p.browser.wait_for("window.__wake.requests === 2")
-    p.click("#mic")
+    p.press("Stop recording")
     p.browser.wait_for("document.body.dataset.recording === 'false'")
     assert p.browser.evaluate("window.__wake") == {"requests": 2, "released": 2}
     show("visible")
@@ -307,30 +310,35 @@ def test_the_recorder_uses_the_bitrate_from_the_service(phone):
     p = phone(bitrate=16000)
     p.inject(RECORDER_BITRATES)
     p.open()
-    assert (
-        p.browser.evaluate("document.getElementById('bitrate').textContent")
-        == "16 kbps"
+    p.press("Settings")
+    p.browser.wait_for(
+        f"{mirrored_text()}.includes('Bitrate 16 kbps')", what="the bitrate shown"
     )
     p.record(0.5)
     assert p.browser.evaluate("window.__bitrates") == [16000]
 
 
 def interface_files():
-    return sorted(
+    app = (
         path
         for path in PHONE.iterdir()
         if path.suffix in (".html", ".js", ".css", ".webmanifest")
     )
+    kit = (path for path in KIT.rglob("*") if path.suffix in (".c", ".h"))
+    return sorted([*app, *kit])
 
 
 def test_interface_text_has_no_en_or_em_dashes():
-    """No HTML, JS, CSS or manifest file of the app holds an en or em dash.
-    Rejects dashes in interface strings."""
+    """No HTML, JS, CSS or manifest file of the app, and no C source or
+    header of its screen module, holds an en or em dash. Rejects dashes in
+    interface strings, wherever the screen draws them from."""
     assert {path.suffix for path in interface_files()} == {
         ".html",
         ".js",
         ".css",
         ".webmanifest",
+        ".c",
+        ".h",
     }
     for path in interface_files():
         text = path.read_text(encoding="utf-8")
@@ -348,9 +356,11 @@ INTERACTIVE = {
 
 
 def test_every_control_has_an_accessible_name(phone):
-    """Every button, text box, picker and disclosure in the accessibility
-    tree has a name, including the queue's per-entry actions. Rejects
-    controls a screen reader cannot announce."""
+    """Every control in the accessibility tree has a role and a name: each
+    destination, the record control, the note field, Send, the queue's
+    per-entry actions, the settings disclosure and the microphone picker.
+    Rejects controls a screen reader cannot find or announce, such as one
+    drawn on the canvas alone."""
     p = phone()
     p.open()
     p.browser.evaluate(
@@ -360,19 +370,39 @@ def test_every_control_has_an_accessible_name(phone):
              await q.update(id, {state: 'refused', error: 'refused for the test'});
            })"""
     )
-    p.browser.wait_for("!!document.querySelector('#queue [data-state=refused] button')")
-    p.browser.evaluate("document.getElementById('settings').open = true")
+    p.browser.wait_for(f"!!{control('Retry x')}", what="the refused entry's Retry")
+    p.press("Settings")
+    p.browser.wait_for("!!document.querySelector('#tree [aria-expanded=true]')")
+    p.browser.wait_for("!document.getElementById('mic-choice').hidden")
     nodes = p.browser.call("Accessibility.getFullAXTree")["nodes"]
-    controls = [
-        (node["role"]["value"], node.get("name", {}).get("value", ""))
+    shown = [
+        node
         for node in nodes
         if not node.get("ignored") and node.get("role", {}).get("value") in INTERACTIVE
     ]
-    roles = [role for role, _ in controls]
-    for role in ("button", "textbox", "combobox", "DisclosureTriangle"):
-        assert role in roles
-    assert roles.count("button") >= 6
+    controls = [
+        (node["role"]["value"], node.get("name", {}).get("value", "")) for node in shown
+    ]
     assert all(name.strip() for _, name in controls), controls
+    for expected in [
+        ("button", "arc"),
+        ("button", "karst"),
+        ("button", "Start recording"),
+        ("textbox", "Note"),
+        ("button", "Send"),
+        ("button", "Retry x"),
+        ("button", "Discard x"),
+        ("button", "Settings"),
+        ("combobox", "Microphone"),
+    ]:
+        assert expected in controls, (expected, controls)
+    [settings] = [
+        node for node in shown if node.get("name", {}).get("value") == "Settings"
+    ]
+    properties = {
+        prop["name"]: prop["value"]["value"] for prop in settings["properties"]
+    }
+    assert properties.get("expanded") is True
 
 
 @pytest.mark.parametrize("path", ["/", "/share?text=x"])
@@ -385,9 +415,7 @@ def test_the_shell_is_served_offline(phone, path):
     p.browser.wait_for("navigator.serviceWorker.controller !== null")
     p.proxy.stop()
     p.open(path)
-    assert p.browser.evaluate(
-        "document.getElementById('mic').getAttribute('aria-label')"
-    )
+    p.browser.wait_for(f"!!{control('Start recording')}", what="the record control")
 
 
 def test_the_service_worker_precaches_every_app_file():

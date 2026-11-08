@@ -35,3 +35,18 @@ systemctl --user daemon-reload
 systemctl --user enable --now tray.service tray-purge.timer
 tailscale serve --bg --https=8443 http://127.0.0.1:8740
 ```
+
+## The phone app's screen
+
+The phone app's screen is a C module laid out by [Clay](https://github.com/nicbarker/clay) and
+drawn on a canvas; JavaScript keeps the data and does the recording and uploads. The C sources
+are in `phone/` (`phone/kit/kit.h` describes the contract with the page), and the built module
+is committed as `src/tray/phone/tray.wasm`. After changing them, rebuild it with clang and
+wasm-ld 23.1.1, which reproduce the committed bytes:
+
+```sh
+phone/build.sh
+```
+
+The typeface is Cantarell, under the SIL Open Font License (`src/tray/phone/cantarell-OFL.txt`),
+subset by `scripts/phone_font.py` from `Cantarell-VF.otf`.

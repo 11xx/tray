@@ -12,8 +12,8 @@ const VERSION = 2;
 const CACHE = `tray-shell-${VERSION}`;
 const SHELL = [
   "/index.html", "/app.css", "/app.js", "/record.js", "/queue.js", "/upload.js", "/id.js",
-  "/draw.js", "/tree.js", "/state.js", "/tray.wasm",
-  "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
+  "/host.js", "/draw.js", "/tree.js", "/state.js", "/tray.wasm", "/cantarell.woff2",
+  "/cantarell-OFL.txt", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
   "/icon-maskable-192.png", "/icon-maskable-512.png",
 ];
 // The page's own addresses, all served by index.html.

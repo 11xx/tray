@@ -1,14 +1,19 @@
-// The page: the destination row, the microphone button, the text box, the
-// queue, recent items and the settings.
+// The app: the data and every effect behind the screen. The screen itself
+// is the kit's module (host.js), which this file tells what to show and
+// which tells it what a person activated: a destination, Record, Send, a
+// queue entry's Retry or Discard, or Settings.
 
+import {startHost} from "./host.js";
 import {mintId} from "./id.js";
 import * as queue from "./queue.js";
 import {Recording, inputs, saveMic, savedMic} from "./record.js";
+import {FLAGS} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, destinations: []};
+const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5;
 const $ = (id) => document.getElementById(id);
 
 // A launch's action and shared text are taken once: the address goes back
@@ -26,19 +31,14 @@ const app = {
   settings: JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") ?? FALLBACK_SETTINGS,
   hint: null,
   recording: null,
+  saving: false,
   busy: false,
+  status: {text: "", error: false},
+  entries: [],
+  recent: null,
+  offline: false,
+  host: null,
 };
-
-function say(text, tone = "") {
-  $("status").textContent = text;
-  $("status").dataset.tone = tone;
-}
-
-function element(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter((child) => child !== null && child !== undefined));
-  return node;
-}
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
@@ -48,6 +48,69 @@ function when(iso) {
   return date.toDateString() === new Date().toDateString()
     ? time
     : `${date.toLocaleDateString([], {month: "short", day: "numeric"})} ${time}`;
+}
+
+// The screen
+
+function firstLine(text) {
+  return text.split("\n").find((line) => line.trim()) ?? "";
+}
+
+function view() {
+  const {destinations, bitrate} = app.settings;
+  let flags = 0;
+  if (app.recording) flags |= FLAGS.recording;
+  if (app.saving) flags |= FLAGS.saving;
+  if ($("text").value.trim()) flags |= FLAGS.hasNote;
+  if (app.recent !== null) flags |= FLAGS.recentLoaded;
+  if (app.offline) flags |= FLAGS.offline;
+  return {
+    flags,
+    picked: destinations.indexOf(app.hint),
+    started: app.recording ? performance.now() - app.recording.elapsed() : 0,
+    bitrate,
+    destinations,
+    status: app.status.text,
+    statusError: app.status.error,
+    queue: app.entries.map((entry) => ({
+      what: entry.kind === "voice" ? "" : firstLine(entry.text),
+      when: when(entry.created),
+      hint: entry.hint,
+      error: entry.error,
+      voice: entry.kind === "voice",
+      state: entry.state,
+      duration: entry.duration,
+    })),
+    recent: (app.recent ?? []).map((item) => ({
+      text: item.first_line,
+      when: when(item.created),
+      source: item.source.replace(/^phone-/, ""),
+      duration: item.duration,
+      hint: item.hint,
+      state: item.state,
+      targets: item.targets.join(", "),
+      note: item.note,
+      transcript: item.transcript,
+    })),
+  };
+}
+
+function render() {
+  app.host?.update(view());
+}
+
+function say(text, tone = "") {
+  app.status = {text, error: tone === "error"};
+  $("status").textContent = text;
+  render();
+}
+
+// The meter spans -60 dB to 0 dB of full scale, where speech sits near its
+// upper third.
+function meterLevel() {
+  if (!app.recording) return null;
+  const decibels = 20 * Math.log10(Math.max(app.recording.level(), 1e-6));
+  return Math.min(1, Math.max(0, (decibels + 60) / 60));
 }
 
 // Settings
@@ -63,21 +126,8 @@ async function refreshSettings() {
   } catch {
     // Offline: the last settings seen stay in use.
   }
-  renderDestinations();
-  $("bitrate").textContent = `${app.settings.bitrate / 1000} kbps`;
-}
-
-function renderDestinations() {
   if (!app.settings.destinations.includes(app.hint)) app.hint = null;
-  $("destinations").replaceChildren(...app.settings.destinations.map((name) => {
-    const button = element("button", {type: "button", textContent: name});
-    button.setAttribute("aria-pressed", String(name === app.hint));
-    button.addEventListener("click", () => {
-      app.hint = app.hint === name ? null : name;
-      renderDestinations();
-    });
-    return button;
-  }));
+  render();
 }
 
 async function renderMics() {
@@ -106,7 +156,7 @@ function requestSync() {
 async function upload() {
   try {
     const waiting = await drain();
-    if (waiting === 0 && $("status").dataset.tone === "error") say("");
+    if (waiting === 0 && app.status.error) say("");
   } catch (error) {
     say(`Upload failed: ${error.message}`, "error");
   }
@@ -128,27 +178,23 @@ async function startRecording() {
   });
   app.recording = recording;
   document.body.dataset.recording = "true";
-  $("mic").setAttribute("aria-label", "Stop recording");
-  $("mic-label").textContent = "Stop";
   say("Recording");
   renderMics();
-  tick();
 }
 
 async function stopRecording() {
   const recording = app.recording;
   app.recording = null;
+  app.saving = true;
   document.body.dataset.recording = "saving";
-  $("mic").setAttribute("aria-label", "Saving the recording");
-  $("mic-label").textContent = "Saving";
-  $("meter-fill").style.transform = "scaleX(0)";
+  render();
   let entry;
   try {
     entry = await recording.stop();
   } finally {
+    app.saving = false;
     document.body.dataset.recording = "false";
-    $("mic").setAttribute("aria-label", "Start recording");
-    $("mic-label").textContent = "Record";
+    render();
   }
   say(entry ? `Recorded ${clock(entry.duration)}` : "Nothing was recorded");
   // The upload runs on its own, so the next recording need not wait for it.
@@ -168,57 +214,31 @@ async function toggleRecording() {
   }
 }
 
-function tick() {
-  const recording = app.recording;
-  if (!recording) return;
-  $("mic-time").textContent = clock(Math.floor(recording.elapsed() / 1000));
-  // The meter spans -60 dB to 0 dB of full scale, where speech sits near
-  // its upper third.
-  const decibels = 20 * Math.log10(Math.max(recording.level(), 1e-6));
-  const level = Math.min(1, Math.max(0, (decibels + 60) / 60));
-  $("meter-fill").style.transform = `scaleX(${level.toFixed(3)})`;
-  requestAnimationFrame(tick);
-}
-
 async function sendText(text) {
   const created = new Date();
   await queue.addText({id: mintId(created), text, hint: app.hint, created: created.toISOString()});
   await captured();
 }
 
-// The queue and recent items
-
-const STATES = {
-  recording: "recording",
-  ready: "waiting",
-  conflict: "conflict",
-  refused: "refused",
-};
-
-function queueRow(entry) {
-  const what = entry.kind === "voice"
-    ? `Voice${entry.duration === null ? "" : ` ${clock(entry.duration)}`}`
-    : entry.text.split("\n").find((line) => line.trim()) ?? "";
-  const meta = [when(entry.created), "phone", entry.hint, STATES[entry.state]].filter(Boolean);
-  const row = element("li", {}, element("div", {className: "text", textContent: what}),
-                      element("div", {className: "meta", textContent: meta.join(" | ")}));
-  if (entry.error) row.append(element("div", {className: "problem", textContent: entry.error}));
-  if (entry.state === "conflict" || entry.state === "refused") {
-    const retry = element("button", {type: "button", textContent: "Retry"});
-    retry.setAttribute("aria-label", `Retry ${entry.id}`);
-    retry.addEventListener("click", async () => {
-      await queue.update(entry.id, {state: "ready", error: null});
-      await upload();
-    });
-    const discard = element("button", {type: "button", textContent: "Discard"});
-    discard.setAttribute("aria-label", `Discard ${entry.id}`);
-    discard.addEventListener("click", () => queue.remove(entry.id));
-    row.append(element("div", {className: "actions"}, retry, discard));
+async function sendNote() {
+  const field = $("text");
+  const text = field.value;
+  if (!text.trim()) {
+    field.focus();
+    return;
   }
-  row.dataset.id = entry.id;
-  row.dataset.state = entry.state;
-  return row;
+  field.value = "";
+  render();
+  try {
+    await sendText(text);
+    say("Queued");
+  } catch (error) {
+    field.value = text;
+    say(`Could not queue: ${error.message}`, "error");
+  }
 }
+
+// The queue and recent items
 
 let queued = 0;
 
@@ -228,67 +248,54 @@ async function renderQueue() {
   // page or the service worker.
   if (entries.length < queued) renderRecent();
   queued = entries.length;
-  $("queue-count").textContent = String(entries.length);
-  $("queue").replaceChildren(...(entries.length
-    ? entries.map(queueRow)
-    : [element("li", {className: "empty", textContent: "Nothing waiting"})]));
-}
-
-function recentText(item) {
-  if (item.first_line) return item.first_line;
-  if (item.transcript === "pending") return "(transcribing)";
-  if (item.transcript === "failed") return "(transcription failed)";
-  return "(empty)";
-}
-
-function recentRow(item) {
-  const source = item.source.replace(/^phone-/, "");
-  const meta = [when(item.created), source, item.duration, item.hint, item.state]
-    .filter(Boolean).join(" | ");
-  const row = element("li", {}, element("div", {className: "text", textContent: recentText(item)}),
-                      element("div", {className: "meta", textContent: meta}));
-  if (item.targets.length) {
-    row.append(element("div", {className: "meta", textContent: `to ${item.targets.join(", ")}`}));
-  }
-  if (item.note) row.append(element("div", {className: "meta", textContent: item.note}));
-  row.dataset.id = item.id;
-  return row;
+  app.entries = entries;
+  render();
 }
 
 async function renderRecent() {
-  let items;
   try {
     const response = await fetch("/items?recent=20", {cache: "no-store", signal: AbortSignal.timeout(10000)});
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    ({items} = await response.json());
+    app.recent = (await response.json()).items;
+    app.offline = false;
   } catch {
-    if (!$("recent").children.length) {
-      $("recent").replaceChildren(element("li", {className: "empty", textContent: "Unavailable offline"}));
-    }
-    return;
+    app.offline = true;
   }
-  $("recent").replaceChildren(...(items.length
-    ? items.map(recentRow)
-    : [element("li", {className: "empty", textContent: "No items yet"})]));
+  render();
+}
+
+async function act(action) {
+  const control = action >> 8, row = action & 0xff;
+  const entry = app.entries[row];
+  switch (control) {
+    case DESTINATION: {
+      const name = app.settings.destinations[row];
+      app.hint = app.hint === name ? null : name;
+      render();
+      break;
+    }
+    case RECORD:
+      await toggleRecording();
+      break;
+    case SEND:
+      await sendNote();
+      break;
+    case RETRY:
+      if (entry) {
+        await queue.update(entry.id, {state: "ready", error: null});
+        await upload();
+      }
+      break;
+    case DISCARD:
+      if (entry) await queue.remove(entry.id);
+      break;
+  }
 }
 
 // Start
 
 function bind() {
-  $("mic").addEventListener("click", toggleRecording);
-  $("compose").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const text = $("text").value;
-    if (!text.trim()) return;
-    $("text").value = "";
-    try {
-      await sendText(text);
-      say("Queued");
-    } catch (error) {
-      $("text").value = text;
-      say(`Could not queue: ${error.message}`, "error");
-    }
-  });
+  $("text").addEventListener("input", render);
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", upload);
@@ -302,6 +309,15 @@ function bind() {
 }
 
 async function start() {
+  app.host = await startHost({
+    canvas: $("screen"),
+    scroller: $("scroller"),
+    content: $("content"),
+    tree: $("tree"),
+    fields: [$("text"), $("mic-choice")],
+  }, (action) => act(action).catch((error) => say(error.message, "error")), meterLevel);
+  render();
+  app.host.frame();
   bind();
   navigator.serviceWorker?.register("/sw.js", {type: "module", scope: "/", updateViaCache: "none"})
     .catch(() => {});
