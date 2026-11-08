@@ -38,9 +38,18 @@ placeholder that says what it holds, such as `(transcribing)` or `(2 photos)`.
 ### The store
 
 `data_dir` holds a store of version `tray-store/2`, named in its `version` file. `tray` and
-the service refuse a data directory of another version; one laid out as `tray-store/1` is
-converted once with `scripts/migrate_store.py` from the tray sources (`--dry-run` says what
-it would do).
+the service refuse a data directory of another version. One laid out as `tray-store/1` is
+converted in place, with the service stopped, by `scripts/migrate_store.py` from the tray
+sources:
+
+```sh
+uv run python scripts/migrate_store.py --dry-run "$DATA_DIR"
+uv run python scripts/migrate_store.py "$DATA_DIR"
+```
+
+Each voice item becomes a note with one audio part, its transcript moving out of the body,
+and every state, target, note and time is kept. `--dry-run` prints what would change; a
+second run changes nothing.
 
 - `items/<ID>.md|org`: the notes.
 - `blobs/<hex>.<ext>`: recordings and photos, named by the SHA-256 of their bytes and shared

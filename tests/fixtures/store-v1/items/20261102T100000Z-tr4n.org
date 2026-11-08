@@ -1,0 +1,16 @@
+:PROPERTIES:
+:ID:         20261102T100000Z-tr4n
+:CREATED:    [2026-11-02 Mon 10:00]
+:SOURCE:     phone-voice
+:AUDIO:      audio/20261102T100000Z-tr4n.webm
+:DURATION:   1:05
+:TRANSCRIPT: done
+:STATE:      open
+:NOTE:       which project?
+:DIGEST:     sha256:ee9796e5c35264d84b25fb3a7d2edab663f0d4c271d04736b403a4da26c1be55
+:CATEGORY:   ideas
+:END:
+
+Remember to file the tray note. It goes to the arc journal.
+
+A second thought after a pause.

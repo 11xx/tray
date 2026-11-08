@@ -1,0 +1,11 @@
+{
+  "schema": "tray-transcribe-state/1",
+  "items": {
+    "20261106T070000Z-f41l": {
+      "attempts": 2,
+      "next_at": "2026-11-06T07:06:00Z",
+      "last_exit": 4,
+      "last_error": "backend unavailable"
+    }
+  }
+}
