@@ -278,6 +278,7 @@ def show(phone, rows, opened):
     """Pages the recent list back to ROWS rows and opens the long note."""
     browser = phone.browser
     count = "document.querySelectorAll('#tree li').length - 3"
+    browser.wait_for(f"{count} >= {min(rows, 20)}", what="the first page")
     while browser.evaluate(count) < rows:
         shown = browser.evaluate(count)
         browser.wait_for(f"!!{button('Show older items')}", what="Show older items")

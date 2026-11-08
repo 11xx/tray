@@ -9,7 +9,8 @@
 // relays commands to it. Each stdin line is {"id", "method", "params"}; the
 // answer is one stdout line, {"id", "result"} or {"id", "error"}. The method
 // "raised" answers, and clears, the exceptions and console errors the page
-// has raised. Closing stdin stops the browser and every process it started,
+// has raised; "traced" answers, and clears, the Tracing domain's events, a
+// trace's data and its end. Closing stdin stops the browser and every process it started,
 // which run in their own process group.
 
 import { spawn } from "node:child_process";
@@ -35,9 +36,11 @@ let lastId = 0;
 let pending = Buffer.alloc(0);
 let session = null;
 const raised = [];
+const traced = [];
 
 function onEvent(message) {
   if (message.sessionId !== session) return;
+  if (message.method?.startsWith("Tracing.")) traced.push(message);
   if (message.method === "Runtime.exceptionThrown") {
     const details = message.params.exceptionDetails;
     raised.push(`exception: ${details.exception?.description ?? details.text}`);
@@ -100,6 +103,8 @@ lines.on("line", async (line) => {
   let answer;
   if (method === "raised") {
     answer = { id, result: raised.splice(0) };
+  } else if (method === "traced") {
+    answer = { id, result: traced.splice(0) };
   } else {
     try {
       answer = { id, result: await call(method, params) };

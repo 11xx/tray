@@ -56,7 +56,7 @@ FILES = {
 
 def kind_of(frame):
     url, name = frame["url"], frame["functionName"]
-    if url.startswith("wasm://") or name.startswith("$"):
+    if url.startswith("wasm://") or url.endswith(".wasm") or name.startswith("$"):
         return "module"
     for file, kind in FILES.items():
         if url.endswith(file):

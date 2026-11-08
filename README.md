@@ -46,7 +46,9 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8740
 The phone app's screen is a C module laid out by [Clay](https://github.com/nicbarker/clay) and
 drawn on canvases: the content in tiles that the browser scrolls natively with the text box, and
 the dock on a layer fixed over it. JavaScript keeps the data and does the recording and uploads.
-`scripts/phone_perf.py` measures how it scrolls on an emulated phone. The C sources
+On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
+how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
+`scripts/phone_actions.py` what each discrete action costs the main thread. The C sources
 are in `phone/` (`phone/kit/kit.h` describes the contract with the page), and the built module
 is committed as `src/tray/phone/tray.wasm`. After changing them, rebuild it with clang and
 wasm-ld 23.1.1, which reproduce the committed bytes:
