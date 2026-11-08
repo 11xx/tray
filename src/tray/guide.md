@@ -55,8 +55,9 @@ uv run python scripts/migrate_store.py "$DATA_DIR"
 ```
 
 Each voice item becomes a note with one audio part, its transcript moving out of the body,
-and every state, target, note and time is kept. `--dry-run` prints what would change; a
-second run changes nothing.
+and every state, target, note and time is kept; an arc target written as
+`arc:<project>:<stem>` takes arc's address, `arc:<project>::<stem>.md`. `--dry-run` prints
+what would change; a second run changes nothing.
 
 - `items/<ID>.md|org`: the notes.
 - `blobs/<hex>.<ext>`: recordings and photos, named by the SHA-256 of their bytes and shared

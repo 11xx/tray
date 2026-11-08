@@ -66,7 +66,8 @@ def test_the_migration_converts_a_v1_store_keeping_every_property(v1):
     one becomes tray-store/2: each voice item a note with one audio part
     whose recording, transcript, output and retry entry move under its
     blob, each body the person's text only, and every state, target, note,
-    time, hint and unknown property kept; a dry run first changes nothing,
+    time, hint and unknown property kept, an arc target taking arc's own
+    address; a dry run first changes nothing,
     and a second run changes nothing. Rejects a migration that loses a
     property, leaves a transcript in a body, or is not idempotent."""
     before = tree(v1)
@@ -74,6 +75,10 @@ def test_the_migration_converts_a_v1_store_keeping_every_property(v1):
     dry = run("--dry-run", v1)
     assert dry.returncode == 0, dry.stderr
     assert "dry run: 5 items would be converted; nothing changed" in dry.stdout
+    assert (
+        "  target arc:tray:20261003T081500Z-phone-scroll-todo"
+        " -> arc:tray::20261003T081500Z-phone-scroll-todo.md"
+    ) in dry.stdout
     assert tree(v1) == before
 
     done = run(v1)
@@ -122,7 +127,7 @@ def test_the_migration_converts_a_v1_store_keeping_every_property(v1):
     [part] = filed.parts
     assert (filed.state, filed.targets, filed.note, filed.hint) == (
         "filed",
-        ("arc:tray:20261003T081500Z-phone-scroll-todo", "karst:lib:rec-12"),
+        ("arc:tray::20261003T081500Z-phone-scroll-todo.md", "karst:lib:rec-12"),
         "filed as a todo",
         "tray",
     )
@@ -163,6 +168,31 @@ def test_the_migration_converts_a_v1_store_keeping_every_property(v1):
     assert again.returncode == 0
     assert "already tray-store/2; nothing to do" in again.stdout
     assert tree(v1) == after
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "arc:tray:20261003T081500Z-phone-scroll-todo",
+            "arc:tray::20261003T081500Z-phone-scroll-todo.md",
+        ),
+        (
+            "arc:tray:20261003T081500Z-phone-scroll-todo.md",
+            "arc:tray::20261003T081500Z-phone-scroll-todo.md",
+        ),
+        ("arc:tray:evd-7f3k", "arc:tray::evd-7f3k"),
+        ("arc:tray::20261003T081500Z-x.md", "arc:tray::20261003T081500Z-x.md"),
+        ("karst:lib:rec-12", "karst:lib:rec-12"),
+    ],
+)
+def test_arc_targets_take_arcs_address_grammar(old, new):
+    """An arc target of the form arc:<project>:<entry> becomes arc's
+    address arc:<project>::<entry>, an artifact stem gaining .md once and an
+    entry ID kept as it is; targets already in arc's grammar and other
+    destinations' targets are untouched. Rejects stems arc refuses to
+    resolve, a doubled .md, and rewriting Karst's addresses."""
+    assert load_script().arc_address(old) == new
 
 
 def test_the_migration_finishes_an_interrupted_run(v1):

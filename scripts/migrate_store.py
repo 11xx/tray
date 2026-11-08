@@ -14,7 +14,9 @@ the body.
   the transcriber's own output is the person's text and stays, beside the
   transcript rebuilt from that output.
 - A text item keeps its body.
-- Every state, target, note, time, hint and unknown property is kept.
+- Every state, target, note, time, hint and unknown property is kept. An
+  arc target written as arc:<project>:<entry> takes arc's own address,
+  arc:<project>::<entry>, an artifact name gaining its .md.
 
 Nothing is changed until every item has been read. The version file is
 written last, so an interrupted run is finished by running it again, and a
@@ -27,6 +29,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass, field
@@ -80,6 +83,21 @@ V1_SOURCES = {
     "cli": "cli",
 }
 TIMES = ("created", "triaged", "purged")
+ARC_TARGET = re.compile(r"arc:([^\s:]+):([^\s:]+)")
+ARTIFACT = re.compile(r"\d{8}T\d{6}Z-\S+")
+
+
+def arc_address(target):
+    """A target in arc's address grammar: arc:<project>:<entry> becomes
+    arc:<project>::<entry>, with .md added to an artifact name without it.
+    Any other target is kept as it is."""
+    match = ARC_TARGET.fullmatch(target)
+    if not match:
+        return target
+    project, entry = match.groups()
+    if ARTIFACT.fullmatch(entry) and not entry.endswith(".md"):
+        entry += ".md"
+    return f"arc:{project}::{entry}"
 
 
 class Refused(Exception):
@@ -268,7 +286,7 @@ def plan_item(store, path, retries):
         hint=values.get("hint"),
         parts=parts,
         state=values["state"],
-        targets=values["target"],
+        targets=[arc_address(target) for target in values["target"]],
         triaged=values.get("triaged"),
         note=values.get("note"),
         purged=values.get("purged"),
@@ -277,6 +295,9 @@ def plan_item(store, path, retries):
         format=path.suffix[1:],
         extra=extra,
     )
+    for old, new in zip(values["target"], plan.item.targets, strict=True):
+        if old != new:
+            plan.lines.append(f"  target {old} -> {new}")
     kind = "voice note" if parts else "text note"
     plan.lines.insert(0, f"{relative}: {kind}, source {source}")
     return plan
