@@ -1,6 +1,6 @@
 """The phone app's frame paths, driven in a headless browser emulating a
 phone: what a scroll, a fling, rest and a recording cost the main thread,
-what the tiles hold, and the dock under the keyboard.
+what the tiles hold, and the dock and the note field under the keyboard.
 
 The module's exports and imports and the canvas drawing calls are counted by
 wrappers the test injects before the page loads, never by the page."""
@@ -8,6 +8,7 @@ wrappers the test injects before the page loads, never by the page."""
 import math
 import time
 
+import pytest
 from conftest import control
 
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
@@ -310,3 +311,50 @@ def test_the_dock_gives_way_to_the_keyboard(phone):
     frames(p)
     shown, buttons = dock_shown(p)
     assert shown == [True, True] and {"Start recording", "arc", "karst"} <= buttons
+
+
+@pytest.mark.parametrize("start", [0, 260])
+def test_the_caret_stays_in_view_above_the_keyboard(phone, start):
+    """With a long note whose caret is at its end, focused from the top of
+    the page or with the field scrolled partly away, the caret's line lies
+    inside the viewport left above the keyboard and under no dock. Rejects
+    the field brought to the top of the page, which leaves its last lines
+    behind the dock."""
+    p = open_phone(phone)
+    lines = 30
+    p.browser.evaluate(
+        f"""(() => {{
+             const field = document.getElementById('text');
+             field.value = Array.from({{length: {lines}}}, (_, i) => `line ${{i + 1}}`).join('\\n');
+             field.dispatchEvent(new Event('input'));
+           }})()"""
+    )
+    frames(p)
+    p.browser.evaluate(f"{SCROLLER}.scrollTo(0, {start})")
+    frames(p)
+    p.browser.evaluate(
+        """(() => {
+             const field = document.getElementById('text');
+             field.focus();
+             field.setSelectionRange(field.value.length, field.value.length);
+             field.scrollTop = field.scrollHeight;
+           })()"""
+    )
+    emulate(p, KEYBOARD_HEIGHT)
+    frames(p, 4)
+    time.sleep(0.3)
+    caret = p.browser.evaluate(
+        f"""(() => {{
+             const field = document.getElementById('text');
+             const style = getComputedStyle(field);
+             const box = field.getBoundingClientRect();
+             const line = parseFloat(style.lineHeight);
+             const top = box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)
+               + ({lines} - 1) * line - field.scrollTop;
+             const dock = document.getElementById('dock');
+             const cover = dock.checkVisibility() ? dock.getBoundingClientRect().top : null;
+             return {{top, bottom: top + line, height: visualViewport.height, cover}};
+           }})()"""
+    )
+    assert caret["top"] >= 0 and caret["bottom"] <= caret["height"], caret
+    assert caret["cover"] is None or caret["bottom"] <= caret["cover"], caret

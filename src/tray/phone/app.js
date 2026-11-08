@@ -450,9 +450,6 @@ async function act(action) {
 
 function bind() {
   $("text").addEventListener("input", render);
-  // The note field heads the content, so the dock and the keyboard never
-  // cover it or Send while it is in use.
-  $("text").addEventListener("focus", () => $("scroller").scrollTo({top: 0}));
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", upload);

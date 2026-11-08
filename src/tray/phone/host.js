@@ -19,7 +19,8 @@
 // viewport over the content, under the dock's mirror node, which takes its
 // taps. While a recording runs it alone redraws, at most once a display
 // frame. While the software keyboard is up for the note field the dock and
-// its controls are hidden: typing needs the room.
+// its controls are hidden: typing needs the room, and the field is brought
+// into view above the keyboard.
 //
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
@@ -269,8 +270,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const up = document.activeElement === note && height < tallest.height * KEYBOARD;
     if (up === keyboard) return;
     keyboard = up;
-    if (up) document.body.dataset.keyboard = "up";
-    else delete document.body.dataset.keyboard;
+    if (up) {
+      document.body.dataset.keyboard = "up";
+      // The field, and the caret in it, above the keyboard.
+      note.scrollIntoView({block: "nearest"});
+    } else {
+      delete document.body.dataset.keyboard;
+    }
   }
 
   function resized() {

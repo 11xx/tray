@@ -226,7 +226,8 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
 
 While the keyboard is up for the text box, the dock steps aside to leave typing the room, and
-comes back when the keyboard goes.
+comes back when the keyboard goes. The text box, and the caret in it, stay in view above the
+keyboard.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll
