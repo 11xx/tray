@@ -99,6 +99,42 @@ by its absolute path (from `PATH`, or `--executable`), with `--config` when one 
 The units run with the systemd user manager's environment, so set `data_dir` and
 `transcriber` in the configuration when the shell's `XDG_AI_HOME` or `PATH` differ from it.
 
+## Phone
+
+The service serves the phone app at its tailnet address. Open it in Chrome on the phone and
+install it ("Install app"); Chrome makes it a real app. Long-pressing its icon offers
+**Record**, which starts recording at once, and **Type**, which opens the text box. Text and
+links shared from other apps through the share sheet become items.
+
+The screen, top to bottom:
+
+- **Destinations**: one button per `destinations` entry, none picked at first. The picked one
+  is the hint of whatever is recorded or typed next; tapping it again clears it.
+- **Record**: starts and stops a voice note, showing the elapsed time and the input level.
+- **The text box** and **Send**: a typed note.
+- **Waiting to upload**: captures not yet received by the service, each with its state.
+- **Recent**: the 20 newest items with their time, source, duration, first line or
+  "(transcribing)", state and targets.
+- **Settings**: the microphone and the bitrate in use.
+
+**Microphone.** Dictation records with echo cancellation off, because it opens the microphone
+on the call path, and noise suppression and automatic gain on. Chrome on Android may resolve
+its default input to a connected Bluetooth headset, so the app records from the phone's own
+microphone, which Chrome lists as `Speakerphone`, and from the default input where there is
+none. The Settings picker overrides this, per device, and remembers the choice.
+
+**Recording.** Voice notes are Opus in WebM at `bitrate`. Recording continues with the screen
+off or the app in the background; the app keeps the screen awake while it is in front.
+
+**Queue.** Every capture is stored on the phone first, with its ID, hint, time, duration and
+SHA-256, and a voice note is written as it is recorded, so a closed app keeps what it had
+recorded. A capture leaves the queue only when the service's receipt carries its own digest.
+Uploads run when the app opens, when the phone comes back online, after each capture, and
+through Background Sync while the app is closed. A capture the service holds differently
+under its ID is marked `conflict`, and one it refuses is marked `refused` with the reason;
+both stay until retried or discarded. Anything else, an unreachable service included, is
+tried again later. The app itself opens offline.
+
 ## Transcription
 
 A voice item's `transcript` starts `pending`. The transcriber (`transcriber`, default

@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from datetime import UTC, datetime
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -412,8 +413,9 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
     tmp_path, env, make_stub
 ):
     """tray serve warns about an empty allowlist only when it is empty, takes
-    an upload, wakes the worker to transcribe it, and exits 0 on SIGTERM.
-    Rejects a service that needs a restart to transcribe or dies uncleanly."""
+    an upload, wakes the worker to transcribe it, serves the packaged phone
+    app with the configuration's settings, and exits 0 on SIGTERM. Rejects a
+    service that needs a restart to transcribe or dies uncleanly."""
     port = free_port()
     config = tmp_path / "config" / "tray" / "config.toml"
     config.parent.mkdir(parents=True)
@@ -442,7 +444,13 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
             row["first_line"]
             == "Remember to file the tray note. It goes to the arc journal."
         )
-        assert request(port, "GET", "/")[0] == 404
+        app = files("tray").joinpath("phone", "index.html").read_bytes()
+        assert request(port, "GET", "/")[::2] == (200, app)
+        settings = json.loads(request(port, "GET", "/settings")[2])
+        assert (settings["bitrate"], settings["destinations"]) == (
+            24000,
+            ["arc", "karst"],
+        )
         process.send_signal(signal.SIGTERM)
         _, stderr = process.communicate(timeout=30)
     finally:

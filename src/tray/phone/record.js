@@ -1,0 +1,193 @@
+// Recording: choosing the microphone, MediaRecorder into the queue, the level
+// meter and the screen wake lock.
+//
+// Dictation has nothing playing to cancel, and echo cancellation opens the
+// microphone on the call path, so it is off. Chrome on Android resolves its
+// "Default" input to a connected Bluetooth headset, which may be out of
+// earshot, so the phone's own microphone, which Chrome labels
+// "Speakerphone", is chosen by its device ID. Where there is no such input
+// the browser's default input is used. A choice saved in the settings wins
+// while its device is present.
+
+import {VOICE_TYPE, addChunk, beginVoice, finish, recordingLock, remove} from "./queue.js";
+
+const MIC_KEY = "tray.mic";
+const PHONE_MIC = /^speakerphone$/i;
+// MediaRecorder hands over a chunk each TIMESLICE ms; a hidden page may get
+// several at once, seconds apart, which is not a failure.
+const TIMESLICE = 1000;
+
+export const savedMic = () => localStorage.getItem(MIC_KEY) ?? "";
+
+export function saveMic(deviceId) {
+  if (deviceId) localStorage.setItem(MIC_KEY, deviceId);
+  else localStorage.removeItem(MIC_KEY);
+}
+
+/** The audio inputs. Their labels are empty until the microphone
+ *  permission is granted; LABELLED asks for it first when they are. */
+export async function inputs({labelled = false} = {}) {
+  const list = async () => (await navigator.mediaDevices.enumerateDevices())
+    .filter((device) => device.kind === "audioinput");
+  let mics = await list();
+  if (labelled && mics.some((mic) => !mic.label)) {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false}});
+    stream.getTracks().forEach((track) => track.stop());
+    mics = await list();
+  }
+  return mics;
+}
+
+/** The getUserMedia audio constraints for dictation. */
+export async function micConstraints() {
+  const constraints = {channelCount: 1, echoCancellation: false, noiseSuppression: true,
+                       autoGainControl: true};
+  const mics = await inputs({labelled: true});
+  const saved = savedMic();
+  const chosen = mics.find((mic) => saved && mic.deviceId === saved)
+    ?? mics.find((mic) => PHONE_MIC.test(mic.label));
+  if (chosen) constraints.deviceId = {exact: chosen.deviceId};
+  return constraints;
+}
+
+// The screen wake lock is dropped whenever the page is hidden and not given
+// back, so a recording asks for it again each time the page is visible.
+class ScreenLock {
+  sentinel = null;
+
+  async hold() {
+    if (!("wakeLock" in navigator) || document.visibilityState !== "visible") return;
+    const previous = this.sentinel;
+    try {
+      this.sentinel = await navigator.wakeLock.request("screen");
+    } catch {
+      return;
+    }
+    if (previous && !previous.released) await previous.release().catch(() => {});
+  }
+
+  async release() {
+    const sentinel = this.sentinel;
+    this.sentinel = null;
+    if (sentinel && !sentinel.released) await sentinel.release().catch(() => {});
+  }
+}
+
+/** One voice capture, its chunks written to the queue entry ID as they
+ *  arrive. */
+export class Recording {
+  #recorder;
+  #stream;
+  #audio = null;
+  #analyser = null;
+  #samples = null;
+  #writes = Promise.resolve();
+  #seq = 0;
+  #started = 0;
+  #screen = new ScreenLock();
+  #unlock = null;
+  #onVisible = () => {
+    if (document.visibilityState === "visible") this.#screen.hold();
+  };
+
+  constructor(id) {
+    this.id = id;
+  }
+
+  /** Starts recording the entry {id, hint, created} at BITRATE. */
+  static async start({id, hint, created, bitrate}) {
+    const recording = new Recording(id);
+    const stream = await navigator.mediaDevices.getUserMedia({audio: await micConstraints()});
+    try {
+      await recording.#begin(stream, {id, hint, created, bitrate});
+    } catch (error) {
+      stream.getTracks().forEach((track) => track.stop());
+      await recording.#release();
+      await remove(id).catch(() => {});
+      throw error;
+    }
+    return recording;
+  }
+
+  async #begin(stream, {id, hint, created, bitrate}) {
+    this.#stream = stream;
+    await beginVoice({id, hint, created});
+    // Held until the entry is finished, so recover() leaves it alone.
+    await new Promise((held) => {
+      navigator.locks.request(recordingLock(id), () => {
+        held();
+        return new Promise((unlock) => { this.#unlock = unlock; });
+      });
+    });
+    this.#recorder = new MediaRecorder(stream, {mimeType: VOICE_TYPE, audioBitsPerSecond: bitrate});
+    this.#recorder.addEventListener("dataavailable", ({data}) => {
+      if (data.size === 0) return;
+      const seq = this.#seq++;
+      this.#writes = this.#writes.then(() => addChunk(id, seq, data));
+    });
+    this.#recorder.start(TIMESLICE);
+    this.#started = performance.now();
+    this.#meter(stream);
+    document.addEventListener("visibilitychange", this.#onVisible);
+    await this.#screen.hold();
+  }
+
+  #meter(stream) {
+    try {
+      this.#audio = new AudioContext();
+      this.#analyser = this.#audio.createAnalyser();
+      this.#analyser.fftSize = 2048;
+      this.#samples = new Float32Array(this.#analyser.fftSize);
+      this.#audio.createMediaStreamSource(stream).connect(this.#analyser);
+      this.#audio.resume().catch(() => {});
+    } catch {
+      this.#analyser = null;
+    }
+  }
+
+  get bitrate() {
+    return this.#recorder.audioBitsPerSecond;
+  }
+
+  /** Milliseconds since recording started, in real time. */
+  elapsed() {
+    return performance.now() - this.#started;
+  }
+
+  /** The input level now, the RMS of the last analyser frame, 0 to 1. */
+  level() {
+    if (!this.#analyser) return 0;
+    this.#analyser.getFloatTimeDomainData(this.#samples);
+    let sum = 0;
+    for (const sample of this.#samples) sum += sample * sample;
+    return Math.sqrt(sum / this.#samples.length);
+  }
+
+  /** Stops recording and resolves to the finished queue entry. */
+  async stop() {
+    const duration = Math.round(this.elapsed() / 1000);
+    // A recorder whose input went away has stopped on its own.
+    if (this.#recorder.state !== "inactive") {
+      const stopped = new Promise((resolve) => {
+        this.#recorder.addEventListener("stop", resolve, {once: true});
+      });
+      this.#recorder.stop();
+      await stopped;
+    }
+    this.#stream.getTracks().forEach((track) => track.stop());
+    document.removeEventListener("visibilitychange", this.#onVisible);
+    await this.#audio?.close().catch(() => {});
+    await this.#screen.release();
+    try {
+      await this.#writes;
+      return await finish(this.id, duration);
+    } finally {
+      await this.#release();
+    }
+  }
+
+  async #release() {
+    this.#unlock?.();
+    this.#unlock = null;
+  }
+}
