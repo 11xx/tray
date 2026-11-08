@@ -1,0 +1,16 @@
+[project]
+name = "tray"
+version = "2026.11.8"
+description = "Capture for people, triage for agents"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+tray = "tray.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.11", "packaging>=24"]
