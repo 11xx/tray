@@ -499,8 +499,7 @@ def serve(store, config, static_dir=None):
     host, port = server.server_address[:2]
     log(f"serving on {host} port {port}")
     try:
-        while not stop.wait(0.5):
-            pass
+        stop.wait()
     finally:
         server.shutdown()
         http.join()
