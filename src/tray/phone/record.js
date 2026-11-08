@@ -158,9 +158,11 @@ export class Recording {
   level() {
     if (!this.#analyser) return 0;
     this.#analyser.getFloatTimeDomainData(this.#samples);
+    // Indexed, as an iterator would allocate for each sample, every frame.
+    const samples = this.#samples;
     let sum = 0;
-    for (const sample of this.#samples) sum += sample * sample;
-    return Math.sqrt(sum / this.#samples.length);
+    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+    return Math.sqrt(sum / samples.length);
   }
 
   /** Stops recording and resolves to the finished queue entry. */

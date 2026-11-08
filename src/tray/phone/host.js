@@ -25,7 +25,7 @@
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
-import {CLIP, UNCLIP, drawer, readFrame} from "./draw.js";
+import {CLIP, UNCLIP, drawer, keyOf, readFrame, same} from "./draw.js";
 import {FLAGS, STATE_SIZE, writeState} from "./state.js";
 import {mirror, readTree} from "./tree.js";
 
@@ -123,7 +123,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // and a key that is the same for tiles that draw the same.
   let laid = {width: 0, density: 0, height: 0, background: 0, tiles: [], keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, key}
-  let dockKey = "";
+  let drawn = {look: "", commands: []}; // what the dock's canvas shows
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
   let tallest = {width: 0, height: 0};
@@ -219,7 +219,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       height: frame.height,
       background: frame.background,
       tiles: commands,
-      keys: Array.from(commands, (list) => `${blank}\n${(list ?? []).map((c) => c.key).join("\n")}`),
+      keys: Array.from(commands, (list) => `${blank}\n${(list ?? []).map(keyOf).join("\n")}`),
       blank,
     };
     const height = `${frame.height}px`;
@@ -233,10 +233,9 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const sample = level();
     if (sample !== null) kit.kit_level(sample);
     const frame = readFrame(memory, kit.kit_dock());
-    const key = `${laid.width} ${laid.density} ${frame.background} ${frame.height}\n`
-      + frame.commands.map((c) => c.key).join("\n");
-    if (key !== dockKey) {
-      dockKey = key;
+    const look = `${laid.width} ${laid.density} ${frame.background} ${frame.height}`;
+    if (look !== drawn.look || !same(frame.commands, drawn.commands)) {
+      drawn = {look, commands: frame.commands};
       const height = `${frame.height}px`;
       if (dock.style.height !== height) dock.style.height = height;
       draw(dock, frame.commands, frame.background, 0, laid.width, frame.height, laid.density);

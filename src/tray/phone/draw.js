@@ -8,17 +8,25 @@
 export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
 const COMMAND = 48, HEADER = 16;
 
-export const css = (rgba) =>
-  `rgba(${rgba >>> 24},${(rgba >>> 16) & 255},${(rgba >>> 8) & 255},${(rgba & 255) / 255})`;
+// Colours as CSS, kept: a recording redraws the dock every frame.
+const styles = new Map();
+export const css = (rgba) => {
+  let style = styles.get(rgba);
+  if (style === undefined) {
+    style = `rgba(${rgba >>> 24},${(rgba >>> 16) & 255},${(rgba >>> 8) & 255},${(rgba & 255) / 255})`;
+    styles.set(rgba, style);
+  }
+  return style;
+};
+
+const decoder = new TextDecoder();
 
 /** The commands of the frame header at ADDRESS in MEMORY: {height,
  *  background, commands: [{kind, x, y, w, h, color, radius, size, weight,
- *  text, key}]}, where key is the same string for commands that draw the
- *  same. */
+ *  text}]}. */
 export function readFrame(memory, address) {
   const view = new DataView(memory.buffer);
   const bytes = new Uint8Array(memory.buffer);
-  const decoder = new TextDecoder();
   const count = view.getUint32(address, true);
   const commands = [];
   for (let i = 0; i < count; i++) {
@@ -26,20 +34,32 @@ export function readFrame(memory, address) {
     const f = (o) => view.getFloat32(at + o, true);
     const u = (o) => view.getUint32(at + o, true);
     const kind = u(0);
-    const command = {
+    commands.push({
       kind, x: f(4), y: f(8), w: f(12), h: f(16), color: u(20), radius: f(24), size: f(28),
       weight: u(32),
       text: kind === TEXT ? decoder.decode(bytes.subarray(u(36), u(36) + u(40))) : "",
-    };
-    const {x, y, w, h, color, radius, size, weight, text} = command;
-    command.key = `${kind} ${x} ${y} ${w} ${h} ${color} ${radius} ${size} ${weight} ${text}`;
-    commands.push(command);
+    });
   }
   return {
     height: view.getFloat32(address + 4, true),
     background: view.getUint32(address + 8, true),
     commands,
   };
+}
+
+/** A string that is the same for commands C that draw the same. */
+export const keyOf = (c) => `${c.kind} ${c.x} ${c.y} ${c.w} ${c.h} ${c.color} ${c.radius} ${c.size} ${c.weight} ${c.text}`;
+
+/** Whether command lists A and B draw the same. */
+export function same(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i], q = b[i];
+    if (p.kind !== q.kind || p.x !== q.x || p.y !== q.y || p.w !== q.w || p.h !== q.h
+        || p.color !== q.color || p.radius !== q.radius || p.size !== q.size
+        || p.weight !== q.weight || p.text !== q.text) return false;
+  }
+  return true;
 }
 
 /** A drawer of commands in the font family FAMILY. */
