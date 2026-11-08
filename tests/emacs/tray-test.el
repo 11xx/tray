@@ -313,5 +313,58 @@ Rejects discarding without consent."
       (tray-test--key "d"))
     (should-not (tray-test--calls "triage"))))
 
+(defun tray-test--wait-until (predicate seconds)
+  "Read events until PREDICATE returns non-nil or SECONDS pass.
+Return PREDICATE's last value.  File notifications arrive as events,
+which `sit-for' leaves unread in batch Emacs."
+  (let ((deadline (+ (float-time) seconds))
+        value)
+    (while (and (not (setq value (funcall predicate)))
+                (< (float-time) deadline))
+      (read-event nil nil 0.05))
+    value))
+
+(ert-deftest tray-test-list-follows-the-items-directory ()
+  "An open list refreshes itself once a file in the items directory
+changes, keeping point on the item it was on although rows moved and
+that item changed, and a killed list watches nothing.  Rejects a list
+that refreshes only on demand."
+  (skip-unless file-notify--library)
+  (let* ((data-dir (make-temp-file "tray-data" t))
+         (items (expand-file-name "items" data-dir))
+         (listing (make-temp-file "tray-list" nil ".json"))
+         (fixture (expand-file-name "fixtures/list.json" tray-test--dir))
+         (tray-list-refresh-delay 0.1))
+    (make-directory items)
+    (copy-file fixture listing t)
+    (unwind-protect
+        (tray-test--with-stub (list (concat "TRAY_STUB_DATA_DIR=" data-dir)
+                                    (concat "TRAY_STUB_LIST=" listing))
+          (tray-list)
+          (tray-test--goto-item "20261105T081500Z-c3d4")
+          (should (= (length (tray-test--rows)) 3))
+          (with-temp-file listing
+            (insert-file-contents fixture)
+            (goto-char (point-min))
+            (search-forward "\"state\":\"open\"" nil nil 2)
+            (replace-match "\"state\":\"filed\"")
+            (goto-char (point-min))
+            (search-forward "\"items\":[")
+            (insert "{\"id\":\"20261102T090000Z-zz99\",\"created\":\"2026-11-02T09:00:00Z\","
+                    "\"source\":\"cli\",\"state\":\"open\",\"first_line\":\"Older\"},\n"))
+          (with-temp-file (expand-file-name "20261102T090000Z-zz99.md" items)
+            (insert "changed"))
+          (should (tray-test--wait-until
+                   (lambda () (= (length (tray-test--rows)) 4)) 5))
+          (should (equal (tray-list--id-at (point)) "20261105T081500Z-c3d4"))
+          (should (equal (aref (tabulated-list-get-entry) 2) "filed"))
+          (let ((buffer (current-buffer)))
+            (should tray-list--watch)
+            (let ((watch tray-list--watch))
+              (kill-buffer buffer)
+              (should-not (file-notify-valid-p watch)))))
+      (delete-directory data-dir t)
+      (delete-file listing))))
+
 (provide 'tray-test)
 ;;; tray-test.el ends here

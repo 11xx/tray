@@ -19,13 +19,15 @@
 ;;
 ;; `tray-list' shows the items in a tabulated list: `RET' opens the item
 ;; file, `p' plays its audio, `d' discards it, `g' refreshes and `/'
-;; filters.
+;; filters.  While the list is open it refreshes itself whenever the
+;; items directory changes, where Emacs has file notification.
 ;;
 ;; Every read and write goes through `tray-program'; the package parses
 ;; no item files.
 
 ;;; Code:
 
+(require 'filenotify)
 (require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
@@ -193,6 +195,16 @@ Any text is accepted; an empty HINT clears it."
 (defvar-local tray-list--filter nil
   "Case-insensitive filter on the listed rows, or nil for none.")
 
+(defcustom tray-list-refresh-delay 0.5
+  "Seconds of quiet in the items directory before the list refreshes."
+  :type 'number)
+
+(defvar-local tray-list--watch nil
+  "The file notification watch on the items directory, or nil.")
+
+(defvar-local tray-list--timer nil
+  "The pending refresh after a change in the items directory, or nil.")
+
 (defvar-keymap tray-list-mode-map
   :doc "Keymap for `tray-list-mode'."
   :parent tabulated-list-mode-map
@@ -251,6 +263,78 @@ The comparison ignores case."
     (setq mode-line-process
           (and filter (list " filter: " (string-replace "%" "%%" filter))))))
 
+(defun tray-list--id-at (position)
+  "Return the ID of the item on the row at POSITION, or nil."
+  (alist-get 'id (tabulated-list-get-id position)))
+
+(defun tray-list--goto-id (id)
+  "Move point to the row of the item ID; return nil when none shows it."
+  (let ((found (save-excursion
+                 (goto-char (point-min))
+                 (while (and (not (eobp))
+                             (not (equal (tray-list--id-at (point)) id)))
+                   (forward-line 1))
+                 (and (not (eobp)) (point)))))
+    (when found
+      (goto-char found))))
+
+(defun tray-list--auto-refresh (buffer)
+  "Refresh the list in BUFFER, keeping point and each window's point on
+the item they were on."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq tray-list--timer nil)
+      (let ((id (tray-list--id-at (point)))
+            (windows (mapcar (lambda (window)
+                               (cons window (tray-list--id-at
+                                             (window-point window))))
+                             (get-buffer-window-list buffer nil t))))
+        (condition-case error
+            (revert-buffer)
+          (user-error (message "Tray: %s" (error-message-string error))))
+        (when id
+          (tray-list--goto-id id))
+        (dolist (entry windows)
+          (when (cdr entry)
+            (save-excursion
+              (when (tray-list--goto-id (cdr entry))
+                (set-window-point (car entry) (point))))))))))
+
+(defun tray-list--changed (buffer)
+  "Refresh BUFFER once the items directory has been quiet for
+`tray-list-refresh-delay' seconds."
+  (lambda (_event)
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (when (timerp tray-list--timer)
+          (cancel-timer tray-list--timer))
+        (setq tray-list--timer
+              (run-with-timer tray-list-refresh-delay nil
+                              #'tray-list--auto-refresh buffer))))))
+
+(defun tray-list--unwatch ()
+  "Remove the current buffer's watch and its pending refresh."
+  (when tray-list--watch
+    (file-notify-rm-watch tray-list--watch)
+    (setq tray-list--watch nil))
+  (when (timerp tray-list--timer)
+    (cancel-timer tray-list--timer)
+    (setq tray-list--timer nil)))
+
+(defun tray-list--watch-items ()
+  "Watch the configured items directory for the current buffer.
+Nothing is watched when file notification is unavailable or the
+directory does not exist."
+  (let* ((data-dir (alist-get 'data_dir (tray--config)))
+         (items (and data-dir (expand-file-name "items" data-dir))))
+    (when (and items (not tray-list--watch) (file-directory-p items))
+      (setq tray-list--watch
+            (condition-case nil
+                (file-notify-add-watch items '(change)
+                                       (tray-list--changed (current-buffer)))
+              (file-notify-error nil)))
+      (add-hook 'kill-buffer-hook #'tray-list--unwatch nil t))))
+
 (define-derived-mode tray-list-mode tabulated-list-mode "Tray"
   "Major mode listing tray items.
 
@@ -272,7 +356,8 @@ The comparison ignores case."
   (let ((buffer (get-buffer-create tray-list-buffer-name)))
     (with-current-buffer buffer
       (unless (derived-mode-p 'tray-list-mode)
-        (tray-list-mode))
+        (tray-list-mode)
+        (tray-list--watch-items))
       (revert-buffer))
     (switch-to-buffer buffer)))
 

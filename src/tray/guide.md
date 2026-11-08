@@ -165,6 +165,15 @@ under its ID is marked `conflict`, and one it refuses is marked `refused` with t
 both stay until retried or discarded. Anything else, an unreachable service included, is
 tried again later. The app itself opens offline.
 
+## Emacs
+
+`emacs/tray.el` is a front end to the `tray` command. `tray-capture` opens a buffer for a
+new item, sent with `C-c C-c`. `tray-list` lists the items: `RET` opens an item's file, `p`
+plays its audio, `d` discards it, `g` refreshes and `/` filters. An open list refreshes
+itself half a second after the items directory changes, whoever changed it, and keeps point
+on its item; this needs Emacs with file notification, and without it the list refreshes on
+`g` alone.
+
 ## Transcription
 
 A voice item's `transcript` starts `pending`. The transcriber (`transcriber`, default

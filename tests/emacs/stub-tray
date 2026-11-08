@@ -6,6 +6,8 @@
 #
 #   TRAY_STUB_FAIL=COMMAND   make COMMAND exit 1 with a message on stderr
 #   TRAY_STUB_FORMAT=FORMAT  report FORMAT as the configured format
+#   TRAY_STUB_DATA_DIR=DIR   report DIR as the configured data directory
+#   TRAY_STUB_LIST=FILE      answer `list` with FILE instead of the fixture
 set -euo pipefail
 
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fixtures"
@@ -49,13 +51,15 @@ fi
 
 case "$command_name" in
   config)
-    sed "s/\"format\":\"md\"/\"format\":\"${TRAY_STUB_FORMAT:-md}\"/" "$fixtures/config.json"
+    data_dir="$(json_string "${TRAY_STUB_DATA_DIR:-/srv/tray}")"
+    sed -e "s/\"format\":\"md\"/\"format\":\"${TRAY_STUB_FORMAT:-md}\"/" \
+        -e "s|\"data_dir\":\"/srv/tray\"|\"data_dir\":${data_dir//|/\\|}|" "$fixtures/config.json"
     ;;
   add)
     printf '20261108T101500Z-ab12\n'
     ;;
   list)
-    cat "$fixtures/list.json"
+    cat "${TRAY_STUB_LIST:-$fixtures/list.json}"
     ;;
   triage)
     ;;
