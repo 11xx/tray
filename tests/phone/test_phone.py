@@ -1,0 +1,400 @@
+"""The phone app, driven in a headless browser against the real service."""
+
+import hashlib
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+PHONE = Path(__file__).parents[2] / "src" / "tray" / "phone"
+DASHES = ("\u2013", "\u2014")  # en dash, em dash
+ONLINE = "window.dispatchEvent(new Event('online'))"
+EBML = [0x1A, 0x45, 0xDF, 0xA3]
+
+
+def entries_where(condition):
+    """An expression for the IDs of the queue's entries, as {ids}, once
+    CONDITION(entries) holds, and null before."""
+    return (
+        "import('/queue.js').then((q) => q.list()).then((entries) =>"
+        f" ({condition})(entries) ? {{ids: entries.map((e) => e.id)}} : null)"
+    )
+
+
+def queued_ids(phone, condition, what=None):
+    return phone.browser.wait_for(entries_where(condition), what=what)["ids"]
+
+
+def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
+    """A capture of about 3 s becomes one phone-voice item whose stored audio
+    is byte-identical to the queued Blob, with the picked destination as its
+    hint and its duration set. Rejects a dropped or mangled hint and a body
+    re-encoded on the way."""
+    p = phone(destinations=["arc", "été"])
+    p.proxy.fail_puts = True
+    p.open()
+    p.click("#destinations button:nth-child(2)")
+    p.record(3)
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a failed upload")
+    blob = p.browser.evaluate(
+        """import('/queue.js').then(async (q) => {
+             const [entry] = await q.list();
+             const head = new Uint8Array(await entry.blob.slice(0, 4).arrayBuffer());
+             return {sha: await q.sha256(entry.blob), size: entry.blob.size,
+                     head: [...head], recorded: entry.sha256};
+           })"""
+    )
+    assert blob["head"] == EBML and blob["size"] > 1000
+    assert blob["sha"] == blob["recorded"]
+
+    p.proxy.fail_puts = False
+    p.browser.evaluate(ONLINE)
+    [item] = p.wait_items(1)
+    queued_ids(p, "(es) => es.length === 0")
+    stored = p.store.path("audio", f"{id}.webm").read_bytes()
+    assert hashlib.sha256(stored).hexdigest() == blob["sha"]
+    assert item.digest == "sha256:" + blob["sha"]
+    assert (item.id, item.source, item.hint) == (id, "phone-voice", "été")
+    assert item.duration in ("0:03", "0:04")
+    [put] = p.proxy.puts_to(id)
+    assert put["status"] == 201 and put["headers"]["Tray-Hint"] == "%C3%A9t%C3%A9"
+
+
+def test_a_capture_made_offline_survives_a_reload_and_uploads_once(phone):
+    """With the service unreachable a capture stays queued in IndexedDB
+    through a reload, the page coming from the service worker's cache; when
+    the service is back and the page hears `online` it uploads exactly once,
+    and later loads send nothing more. Rejects an in-memory queue and a
+    double upload."""
+    p = phone()
+    p.open()
+    p.browser.wait_for("navigator.serviceWorker.controller !== null")
+    p.proxy.stop()
+    p.record(1.5)
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a queued capture")
+    p.browser.reload()
+    assert [(e["id"], e["state"]) for e in p.queue()] == [(id, "ready")]
+    assert p.items() == []
+
+    p.proxy.start()
+    p.browser.evaluate(ONLINE)
+    [item] = p.wait_items(1)
+    assert item.id == id
+    queued_ids(p, "(es) => es.length === 0")
+    p.browser.reload()
+    p.browser.evaluate(ONLINE)
+    time.sleep(1)
+    assert [put["status"] for put in p.proxy.puts_to(id)] == [201]
+    assert len(p.items()) == 1
+
+
+def test_drains_at_the_same_time_send_an_entry_once(phone):
+    """Drains started together, as the page's and the service worker's can
+    be, take turns, so a queued entry is sent once. Rejects drains that each
+    send what they listed before the other removed it."""
+    p = phone()
+    p.open()
+    p.proxy.fail_puts = True
+    p.browser.evaluate("document.getElementById('text').value = 'once'")
+    p.click("#send")
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a queued entry")
+    p.proxy.fail_puts = False
+    p.browser.evaluate(
+        "import('/upload.js').then((u) => Promise.all([u.drain(), u.drain(), u.drain()]))"
+    )
+    queued_ids(p, "(es) => es.length === 0")
+    assert [put["status"] for put in p.proxy.puts_to(id)] == [201]
+
+
+def test_a_receipt_with_another_digest_keeps_the_entry(phone):
+    """A 2xx whose receipt names a different sha256 leaves the entry queued,
+    and only a matching receipt removes it. Rejects dequeueing on any 2xx."""
+    p = phone()
+    p.proxy.tamper = True
+    p.open()
+    p.browser.evaluate("document.getElementById('text').value = 'buy oat milk'")
+    p.click("#send")
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a refused receipt")
+    assert p.queue()[0]["error"] == "the receipt does not match what was sent"
+    assert p.queue()[0]["state"] == "ready"
+    assert [item.body for item in p.items()] == ["buy oat milk"]
+
+    p.proxy.tamper = False
+    p.browser.evaluate(ONLINE)
+    queued_ids(p, "(es) => es.length === 0")
+    assert p.proxy.puts_to(id)[-1]["status"] == 200
+
+
+MEDIA_RECORDER_STARTS = """
+window.__starts = 0;
+const start = MediaRecorder.prototype.start;
+MediaRecorder.prototype.start = function (...args) {
+  window.__starts += 1;
+  return start.apply(this, args);
+};
+"""
+
+
+def test_a_share_or_a_launch_action_runs_once(phone):
+    """/share?title&text&url queues one phone-text item of those lines, and
+    /?action=record starts exactly one recording; each leaves the address at
+    / so a reload repeats nothing. Rejects launch parameters acted on again
+    by a reload."""
+    p = phone()
+    p.inject(MEDIA_RECORDER_STARTS)
+    p.open("/share?title=T&text=X&url=U")
+    assert p.browser.evaluate("location.pathname + location.search") == "/"
+    [item] = p.wait_items(1)
+    assert (item.source, item.body) == ("phone-text", "T\nX\nU")
+    p.browser.reload()
+    time.sleep(1)
+    assert len(p.items()) == 1 and len(p.proxy.puts) == 1
+
+    p.open("/?action=record")
+    assert p.browser.evaluate("location.pathname + location.search") == "/"
+    assert p.browser.evaluate("document.body.dataset.recording") == "true"
+    assert p.browser.evaluate("window.__starts") == 1
+    p.click("#mic")
+    p.browser.wait_for("document.body.dataset.recording === 'false'")
+    p.browser.reload()
+    time.sleep(1)
+    assert p.browser.evaluate("window.__starts") == 0
+    assert p.browser.evaluate("document.body.dataset.recording") != "true"
+
+
+def test_a_recording_cut_off_by_a_reload_is_kept(phone):
+    """Chunks reach IndexedDB as they are recorded, so a page reloaded
+    mid-recording leaves audio that the next load finishes and uploads.
+    Rejects chunks held in memory until stop."""
+    p = phone()
+    p.open()
+    p.click("#mic")
+    p.browser.wait_for("document.body.dataset.recording === 'true'")
+    time.sleep(2.5)
+    p.browser.reload()
+    [item] = p.wait_items(1)
+    audio = p.store.path("audio", f"{item.id}.webm").read_bytes()
+    assert item.source == "phone-voice" and list(audio[:4]) == EBML
+    assert item.duration in ("0:01", "0:02", "0:03")
+
+
+DEVICE_STUBS = """
+window.__constraints = [];
+const media = navigator.mediaDevices;
+const getUserMedia = media.getUserMedia.bind(media);
+media.getUserMedia = (constraints) => {
+  window.__constraints.push(JSON.parse(JSON.stringify(constraints)));
+  return getUserMedia({audio: true});
+};
+media.enumerateDevices = async () =>
+  JSON.parse(sessionStorage.getItem("devices") ?? "[]").map(([deviceId, label]) =>
+    ({deviceId, label, kind: "audioinput", groupId: ""}));
+"""
+DEVICES = [
+    ["default", "Default"],
+    ["phone", "Speakerphone"],
+    ["bt", "Bluetooth headset"],
+]
+
+
+def test_the_phone_microphone_is_chosen_without_echo_cancellation(phone):
+    """With Default, Speakerphone and Bluetooth headset listed, recording
+    asks for the Speakerphone device exactly, with echo cancellation off; a
+    choice saved in the picker wins and is remembered; with no Speakerphone
+    no device is named. Rejects the default input and echo cancellation."""
+    p = phone()
+    p.inject(DEVICE_STUBS)
+
+    def recorded_with(devices):
+        p.browser.evaluate(
+            f"sessionStorage.setItem('devices', {json.dumps(json.dumps(devices))})"
+        )
+        p.browser.evaluate("window.__constraints = []")
+        p.record(0.3)
+        return p.browser.evaluate("window.__constraints.at(-1).audio")
+
+    p.open()
+    audio = recorded_with(DEVICES)
+    assert audio == {
+        "channelCount": 1,
+        "echoCancellation": False,
+        "noiseSuppression": True,
+        "autoGainControl": True,
+        "deviceId": {"exact": "phone"},
+    }
+    options = p.browser.evaluate(
+        "[...document.getElementById('mic-choice').options].map((o) => o.text)"
+    )
+    assert options[1:] == ["Default", "Speakerphone", "Bluetooth headset"]
+
+    p.browser.evaluate(
+        """(() => { const select = document.getElementById('mic-choice');
+                    select.value = 'bt'; select.dispatchEvent(new Event('change')); })()"""
+    )
+    assert recorded_with(DEVICES)["deviceId"] == {"exact": "bt"}
+    p.browser.reload()
+    assert p.browser.evaluate("document.getElementById('mic-choice').value") == "bt"
+
+    p.browser.evaluate(
+        """(() => { const select = document.getElementById('mic-choice');
+                    select.value = ''; select.dispatchEvent(new Event('change')); })()"""
+    )
+    audio = recorded_with([["default", "Default"], ["bt", "Bluetooth headset"]])
+    assert "deviceId" not in audio and audio["echoCancellation"] is False
+
+
+WAKE_LOCK_STUB = """
+window.__wake = {requests: 0, released: 0};
+window.__visibility = "visible";
+Object.defineProperty(Document.prototype, "visibilityState",
+                      {get: () => window.__visibility, configurable: true});
+Object.defineProperty(navigator, "wakeLock", {configurable: true, value: {
+  request: async () => {
+    window.__wake.requests += 1;
+    const sentinel = {released: false, addEventListener() {}, async release() {
+      if (!sentinel.released) { sentinel.released = true; window.__wake.released += 1; }
+    }};
+    return sentinel;
+  },
+}});
+"""
+
+
+def test_the_wake_lock_is_asked_again_each_time_the_page_is_visible(phone):
+    """Recording takes the screen wake lock at start and again whenever the
+    page becomes visible, and stopping releases it. Rejects a single request,
+    which the browser drops for good when the screen goes off."""
+    p = phone()
+    p.inject(WAKE_LOCK_STUB)
+    p.open()
+
+    def show(state):
+        p.browser.evaluate(
+            f"window.__visibility = '{state}';"
+            "document.dispatchEvent(new Event('visibilitychange'))"
+        )
+
+    p.click("#mic")
+    p.browser.wait_for("document.body.dataset.recording === 'true'")
+    assert p.browser.evaluate("window.__wake") == {"requests": 1, "released": 0}
+    show("hidden")
+    assert p.browser.evaluate("window.__wake.requests") == 1
+    show("visible")
+    p.browser.wait_for("window.__wake.requests === 2")
+    p.click("#mic")
+    p.browser.wait_for("document.body.dataset.recording === 'false'")
+    assert p.browser.evaluate("window.__wake") == {"requests": 2, "released": 2}
+    show("visible")
+    assert p.browser.evaluate("window.__wake.requests") == 2
+
+
+RECORDER_BITRATES = """
+window.__bitrates = [];
+const Recorder = MediaRecorder;
+window.MediaRecorder = class extends Recorder {
+  constructor(...args) {
+    super(...args);
+    window.__bitrates.push(this.audioBitsPerSecond);
+  }
+};
+"""
+
+
+def test_the_recorder_uses_the_bitrate_from_the_service(phone):
+    """The page records at the bitrate GET /settings gives, not one of its
+    own. Rejects a bitrate fixed in the app."""
+    p = phone(bitrate=16000)
+    p.inject(RECORDER_BITRATES)
+    p.open()
+    assert (
+        p.browser.evaluate("document.getElementById('bitrate').textContent")
+        == "16 kbps"
+    )
+    p.record(0.5)
+    assert p.browser.evaluate("window.__bitrates") == [16000]
+
+
+def interface_files():
+    return sorted(
+        path
+        for path in PHONE.iterdir()
+        if path.suffix in (".html", ".js", ".css", ".webmanifest")
+    )
+
+
+def test_interface_text_has_no_en_or_em_dashes():
+    """No HTML, JS, CSS or manifest file of the app holds an en or em dash.
+    Rejects dashes in interface strings."""
+    assert {path.suffix for path in interface_files()} == {
+        ".html",
+        ".js",
+        ".css",
+        ".webmanifest",
+    }
+    for path in interface_files():
+        text = path.read_text(encoding="utf-8")
+        assert not [dash for dash in DASHES if dash in text], path.name
+
+
+INTERACTIVE = {
+    "button",
+    "textbox",
+    "combobox",
+    "checkbox",
+    "link",
+    "DisclosureTriangle",
+}
+
+
+def test_every_control_has_an_accessible_name(phone):
+    """Every button, text box, picker and disclosure in the accessibility
+    tree has a name, including the queue's per-entry actions. Rejects
+    controls a screen reader cannot announce."""
+    p = phone()
+    p.open()
+    p.browser.evaluate(
+        """import('/queue.js').then(async (q) => {
+             const id = '20261108T120000Z-test';
+             await q.addText({id, text: 'x', hint: null, created: '2026-11-08T12:00:00Z'});
+             await q.update(id, {state: 'refused', error: 'refused for the test'});
+           })"""
+    )
+    p.browser.wait_for("!!document.querySelector('#queue [data-state=refused] button')")
+    p.browser.evaluate("document.getElementById('settings').open = true")
+    nodes = p.browser.call("Accessibility.getFullAXTree")["nodes"]
+    controls = [
+        (node["role"]["value"], node.get("name", {}).get("value", ""))
+        for node in nodes
+        if not node.get("ignored") and node.get("role", {}).get("value") in INTERACTIVE
+    ]
+    roles = [role for role, _ in controls]
+    for role in ("button", "textbox", "combobox", "DisclosureTriangle"):
+        assert role in roles
+    assert roles.count("button") >= 6
+    assert all(name.strip() for _, name in controls), controls
+
+
+@pytest.mark.parametrize("path", ["/", "/share?text=x"])
+def test_the_shell_is_served_offline(phone, path):
+    """Once the service worker controls the page, the shell loads from its
+    cache with the service unreachable, the share target included. Rejects
+    an app that needs the network to open."""
+    p = phone()
+    p.open()
+    p.browser.wait_for("navigator.serviceWorker.controller !== null")
+    p.proxy.stop()
+    p.open(path)
+    assert p.browser.evaluate(
+        "document.getElementById('mic').getAttribute('aria-label')"
+    )
+
+
+def test_the_service_worker_precaches_every_app_file():
+    """The service worker's shell lists every file of the app but itself.
+    Rejects a file added to the app that is missing offline."""
+    source = (PHONE / "sw.js").read_text()
+    shell = source.split("const SHELL = [", 1)[1].split("];", 1)[0]
+    listed = {name.strip().strip('"/') for name in shell.split(",") if name.strip()}
+    shipped = {path.name for path in PHONE.iterdir() if path.name != "sw.js"}
+    assert listed == shipped
