@@ -130,7 +130,11 @@ The screen, top to bottom:
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
 - **Recent**: the 20 newest items with their time, source, duration, first line or
-  "(transcribing)", state and targets.
+  "(transcribing)", state and targets. Tapping an item opens it in place to its whole text,
+  wrapped, with its date and time, source, duration, destination, state, targets and triage
+  note; tapping its date folds it again, and one item is open at a time. **Show older items**
+  follows the list while older items remain, 20 at a time, up to 100 items; past that, `tray
+  list` and Emacs have the rest.
 - **Settings**: the microphone and the bitrate in use.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
@@ -155,6 +159,11 @@ none. The Settings picker overrides this, per device, and remembers the choice.
 
 **Recording.** Voice notes are Opus in WebM at `bitrate`. Recording continues with the screen
 off or the app in the background; the app keeps the screen awake while it is in front.
+
+**Live.** The app listens to `GET /events` and fetches the list again, and the open item,
+whenever the store's generation moves, whenever the stream reconnects and whenever the app
+comes back to the front. A transcript that lands, an item triaged from a shell or a note
+edited in Emacs shows without a reload.
 
 **Queue.** Every capture is stored on the phone first, with its ID, hint, time, duration and
 SHA-256, and a voice note is written as it is recorded, so a closed app keeps what it had

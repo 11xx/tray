@@ -176,6 +176,8 @@ enum kit_control {
     KIT_DO_RETRY = 4,       /* row: the queue entry */
     KIT_DO_DISCARD = 5,     /* row: the queue entry */
     KIT_DO_SETTINGS = 6,    /* the settings were opened or closed */
+    KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
+    KIT_DO_OLDER = 8,       /* fetch the next older page of recent */
 };
 
 /* Colours, by kit_palette's index. */
@@ -191,10 +193,13 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
 /* The state block --------------------------------------------------------
  *
  * Fixed-size, written by the host in place. Text is UTF-8 in pool, named by
- * a kit_text; the host lays the pool out afresh on each write. Offsets are
- * from the block's start and are checked below. */
+ * a kit_text; the host lays the pool out afresh on each write: every short
+ * detail first, then the expanded row's body, targets and note within
+ * KIT_BODY bytes of their own, then each free text cut to a line or two, so
+ * free text is what a full pool cuts short. Offsets are from the block's
+ * start and are checked below. */
 
-enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 20, KIT_POOL = 24576 };
+enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 100, KIT_BODY = 16384, KIT_POOL = 98304 };
 
 typedef struct kit_text { uint32_t at, length; } kit_text; /* bytes pool[at .. at + length) */
 
@@ -206,6 +211,8 @@ enum kit_flags {
     KIT_HAS_NOTE = 16,       /* the note field holds text */
     KIT_RECENT_LOADED = 32,  /* recent holds the service's answer */
     KIT_OFFLINE = 64,        /* the service could not be reached for recent */
+    KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
+    KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
 };
 
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
@@ -224,6 +231,10 @@ typedef struct kit_queue_row { /* 48 bytes */
 
 enum kit_transcript { KIT_TRANSCRIPT_NONE = 0, KIT_TRANSCRIPT_PENDING = 1, KIT_TRANSCRIPT_FAILED = 2 };
 
+/* What the expanded row's body is showing. */
+enum kit_body { KIT_BODY_SHOWN = 0, KIT_BODY_LOADING = 1, KIT_BODY_FAILED = 2,
+                KIT_BODY_CUT = 3 /* shown up to KIT_BODY bytes of its own */ };
+
 typedef struct kit_recent_row { /* 72 bytes */
     kit_text text;              /*  0: the first line, or empty */
     kit_text when;              /*  8 */
@@ -231,8 +242,8 @@ typedef struct kit_recent_row { /* 72 bytes */
     kit_text duration;          /* 24: "0:42", or empty */
     kit_text hint;              /* 32 */
     kit_text state;             /* 40: open, filed, done or discarded */
-    kit_text targets;           /* 48: comma-separated */
-    kit_text note;              /* 56 */
+    kit_text targets;           /* 48: comma-separated; whole on the expanded row */
+    kit_text note;              /* 56: whole on the expanded row */
     uint32_t transcript;        /* 64: kit_transcript, when text is empty */
     uint32_t reserved;          /* 68 */
 } kit_recent_row;
@@ -249,10 +260,14 @@ typedef struct tray_state {
     uint32_t queue_count;                      /*  100 */
     kit_queue_row queue[KIT_QUEUE];            /*  104 */
     uint32_t recent_count;                     /* 1256 */
-    uint32_t reserved;                         /* 1260 */
+    int32_t expanded;                          /* 1260: the recent row shown whole, or -1 */
     kit_recent_row recent[KIT_RECENT];         /* 1264 */
-    char pool[KIT_POOL];                       /* 2704 */
-} tray_state;                                  /* 27280 bytes */
+    kit_text body;                             /* 8464: the expanded row's whole text */
+    kit_text stamp;                            /* 8472: its date and time in full */
+    uint32_t body_state;                       /* 8480: kit_body */
+    uint32_t reserved;                         /* 8484 */
+    char pool[KIT_POOL];                       /* 8488 */
+} tray_state;                                  /* 106792 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -260,9 +275,13 @@ KIT_CHECK(destinations, 24);
 KIT_CHECK(status, 88);
 KIT_CHECK(queue, 104);
 KIT_CHECK(recent_count, 1256);
+KIT_CHECK(expanded, 1260);
 KIT_CHECK(recent, 1264);
-KIT_CHECK(pool, 2704);
-_Static_assert(sizeof(tray_state) == 27280, "tray_state size");
+KIT_CHECK(body, 8464);
+KIT_CHECK(stamp, 8472);
+KIT_CHECK(body_state, 8480);
+KIT_CHECK(pool, 8488);
+_Static_assert(sizeof(tray_state) == 106792, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 40, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

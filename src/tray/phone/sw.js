@@ -3,8 +3,9 @@
 //
 // Shell files are fetched from the network first and the cached copy is
 // refreshed with each answer, so a changed file needs no new cache name;
-// VERSION changes only when SHELL does. Nothing else is cached: /items,
-// /settings and /readyz always go to the network.
+// VERSION changes only when SHELL does. Nothing else is intercepted or
+// cached: /items, /items/<ID>, /settings, /readyz and the /events stream
+// always go to the network.
 
 import {drain} from "./upload.js";
 

@@ -11,22 +11,32 @@ export const FLAGS = {
   hasNote: 16,
   recentLoaded: 32,
   offline: 64,
+  more: 128,
+  loadingOlder: 256,
 };
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
 const TRANSCRIPT = {pending: 1, failed: 2};
+const BODY_STATES = {shown: 0, loading: 1, failed: 2};
+const BODY_CUT = 3;
 
-const DESTINATIONS = 8, QUEUE = 24, RECENT = 20, POOL = 24576;
+export const RECENT = 100;
+export const BODY = 16384;
+const DESTINATIONS = 8, QUEUE = 24, POOL = 98304;
 const AT = {
   flags: 0, picked: 4, started: 8, bitrate: 16, destinationCount: 20, destinations: 24,
-  status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, recent: 1264,
-  pool: 2704,
+  status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
+  recent: 1264, body: 8464, stamp: 8472, bodyState: 8480, pool: 8488,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 72;
 export const STATE_SIZE = AT.pool + POOL;
 // The most of one long text the pool takes, in bytes: more than a line or
-// two of the screen shows, and few enough that a full page of rows fits.
+// two of the screen shows, and few enough that every row fits.
 const LONG = 160;
+// The most of the expanded row's targets and of its note, each, within
+// its BODY allowance; its body takes the rest of the allowance.
+const WHOLE = 2048;
 const RECENT_FREE = new Set(["text", "targets", "note"]);
+const RECENT_WHOLE = new Set(["targets", "note"]);
 
 const encoder = new TextEncoder();
 
@@ -34,9 +44,14 @@ const encoder = new TextEncoder();
  *  {flags, picked, started, bitrate, destinations, status, statusError,
  *   queue: [{what, when, hint, error, voice, state, duration}],
  *   recent: [{text, when, source, duration, hint, state, targets, note,
- *             transcript}]}. Free text (a row's words, error, targets and
- *  note) is cut to LONG bytes and written after every short detail, so it
- *  is free text the pool cuts short when it fills. */
+ *             transcript}],
+ *   expanded, the recent row shown whole or -1, and for it body, stamp and
+ *   bodyState ("shown", "loading" or "failed")}. Every short detail is
+ *  written first. The expanded row's targets and note, up to WHOLE bytes
+ *  each, and its body take the next BODY bytes; a body cut there is shown
+ *  as cut. Free text (a row's words, error, targets and note) is cut to
+ *  LONG bytes and written last, so it is free text the pool cuts short
+ *  when it fills. */
 export function writeState(memory, address, view) {
   const data = new DataView(memory.buffer, address, STATE_SIZE);
   const pool = new Uint8Array(memory.buffer, address + AT.pool, POOL);
@@ -72,12 +87,28 @@ export function writeState(memory, address, view) {
     data.setInt32(at + 40, row.duration ?? -1, true);
   });
   const recent = (view.recent ?? []).slice(0, RECENT);
+  const expanded = view.expanded ?? -1;
+  const shown = expanded >= 0 && expanded < recent.length ? expanded : -1;
+  const whole = [];
   data.setUint32(AT.recentCount, recent.length, true);
+  data.setInt32(AT.expanded, shown, true);
   recent.forEach((row, i) => {
     const at = AT.recent + RECENT_ROW * i;
-    ["text", "when", "source", "duration", "hint", "state", "targets", "note"]
-      .forEach((key, k) => (RECENT_FREE.has(key) ? long : text)(at + 8 * k, row[key]));
+    ["text", "when", "source", "duration", "hint", "state", "targets", "note"].forEach((key, k) => {
+      if (i === shown && RECENT_WHOLE.has(key)) whole.push([at + 8 * k, row[key]]);
+      else (RECENT_FREE.has(key) ? long : text)(at + 8 * k, row[key]);
+    });
     data.setUint32(at + 64, TRANSCRIPT[row.transcript] ?? 0, true);
   });
+  text(AT.stamp, shown >= 0 ? view.stamp : "");
+  const allowance = used + BODY;
+  for (const [offset, value] of whole) put(offset, value, WHOLE);
+  const body = shown >= 0 ? String(view.body ?? "") : "";
+  put(AT.body, body, Math.max(0, allowance - used));
+  let bodyState = BODY_STATES[view.bodyState] ?? BODY_STATES.shown;
+  if (bodyState === BODY_STATES.shown && data.getUint32(AT.body + 4, true) < encoder.encode(body).length) {
+    bodyState = BODY_CUT;
+  }
+  data.setUint32(AT.bodyState, bodyState, true);
   for (const [offset, value] of free) put(offset, value, LONG);
 }

@@ -400,3 +400,98 @@ def test_the_committed_module_is_what_the_sources_build(tmp_path):
         pytest.skip(f"installed {installed!r}, the module is built with {recorded!r}")
     subprocess.run(["bash", str(BUILD), str(tmp_path)], check=True, capture_output=True)
     assert (tmp_path / "tray.wasm").read_bytes() == WASM.read_bytes()
+
+
+def long_rows(count):
+    transcript = "and then we talked about the garden " * 60
+    return [
+        {
+            "text": transcript,
+            "when": f"12:{i:02d}",
+            "source": "voice",
+            "duration": "1:35",
+            "state": "filed",
+            "targets": "arc:tray:" + "x" * 300,
+            "note": transcript,
+        }
+        for i in range(count)
+    ]
+
+
+def drawn_text(frame):
+    return " ".join(c["text"] for c in frame["commands"] if c["kind"] == 3)
+
+
+def test_a_full_list_and_an_opened_note_fit_the_state_block(node):
+    """A hundred recent rows with long transcripts, targets and notes, one
+    of them opened on a 10 KB note, lay out without error: every row keeps
+    its details, the opened note is read and drawn whole, and a note past
+    its 16 KB allowance is cut there and says so. Rejects pool exhaustion
+    by the rows' free text and an opened note cut to a line."""
+    sentences = [
+        f"Sentence {n} of the long walk through the garden." for n in range(220)
+    ]
+    body = " ".join(sentences)
+    assert 10_000 < len(body.encode()) < 16_384
+    recent = long_rows(100)
+    view = state(recent=recent, expanded=0, body=body, stamp="Sun, Nov 8, 12:00 PM")
+    [frame] = run(node, [{"state": view}, {"frame": [WIDTH, 12000, 0]}])
+    rows = [n for n in frame["tree"] if n["role"] == 6]
+    assert len(rows) == 100
+    for i, row in enumerate(rows):
+        when = "Sun, Nov 8, 12:00 PM" if i == 0 else f"12:{i:02d}"
+        assert row["name"].startswith(f"{when}, voice, 1:35, filed, to arc:tray:x")
+    [text] = [n for n in frame["tree"] if n["role"] == 7 and n["name"] == body]
+    assert text["h"] > 24 * 100
+    drawn = drawn_text(frame)
+    assert sentences[0] in drawn and sentences[-1] in drawn
+    assert "too long" not in drawn
+
+    huge = body + " " + "x" * 8000
+    [cut] = run(
+        node,
+        [
+            {"state": {**view, "body": huge}},
+            {"frame": [WIDTH, 16000, 0]},
+        ],
+    )
+    [shown] = [
+        n["name"] for n in cut["tree"] if n["role"] == 7 and "Sentence" in n["name"]
+    ]
+    assert len(shown.encode()) > 12_000 and huge.startswith(shown)
+    assert len(shown.encode()) <= 16_384
+    assert "(the rest is too long to show here)" in drawn_text(cut)
+
+
+def test_a_recent_row_is_a_disclosure_named_by_its_first_line(node):
+    """Each recent row is a button named by its first line, collapsed, whose
+    activation names the expand action and its row; the opened row's button
+    is expanded and its text node says (loading) until the body arrives.
+    After the rows, Show older items appears only while more may follow.
+    Rejects rows a screen reader cannot open and a silent wait."""
+    recent = [
+        {"text": f"note {i}", "when": "12:00", "source": "text", "state": "open"}
+        for i in range(3)
+    ]
+    folded, opened, ended = run(
+        node,
+        [
+            {"state": state(recent=recent, flags=128)},
+            {"frame": [WIDTH, HEIGHT, 0]},
+            {"state": state(recent=recent, expanded=1, bodyState="loading")},
+            {"frame": [WIDTH, HEIGHT, 0]},
+            {"state": state(recent=recent, flags=128 | 256)},
+            {"frame": [WIDTH, HEIGHT, 0]},
+        ],
+    )
+    buttons = [
+        n for n in folded["tree"] if n["role"] == 2 and n["name"].startswith("note")
+    ]
+    assert [b["name"] for b in buttons] == ["note 0", "note 1", "note 2"]
+    assert all(b["flags"] & 4 and b["h"] >= 48 for b in buttons)
+    assert node_named(folded, "Show older items")["h"] >= 48
+    note = node_named(opened, "note 1")
+    assert note["flags"] & 2
+    assert node_named(opened, "(loading)")["role"] == 7
+    assert not [n for n in opened["tree"] if n["name"] == "Show older items"]
+    assert node_named(ended, "Loading older items")["flags"] & 8

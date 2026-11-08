@@ -1,19 +1,27 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a destination, Record, Send, a
-// queue entry's Retry or Discard, or Settings.
+// queue entry's Retry or Discard, a recent row, Show older items, or
+// Settings.
+//
+// The recent list follows the service's event stream: each new generation,
+// each reconnection and each return to the page fetches it again, and the
+// opened row's item with it.
 
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
 import * as queue from "./queue.js";
 import {Recording, inputs, saveMic, savedMic} from "./record.js";
-import {FLAGS} from "./state.js";
+import {FLAGS, RECENT} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, destinations: []};
-const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5;
+const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8;
+// Recent items to a page, the most the service answers at once, and how
+// long a burst of changes is gathered into one fetch.
+const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
 const $ = (id) => document.getElementById(id);
 
 // A launch's action and shared text are taken once: the address goes back
@@ -36,7 +44,15 @@ const app = {
   status: {text: "", error: false},
   entries: [],
   recent: null,
+  more: false,
+  loadingOlder: false,
   offline: false,
+  expanded: null,
+  // Bodies fetched this session by item ID: {body, generation}.
+  bodies: new Map(),
+  loadingBodies: new Set(),
+  failedBodies: new Set(),
+  generation: null,
   host: null,
 };
 
@@ -48,6 +64,15 @@ function when(iso) {
   return date.toDateString() === new Date().toDateString()
     ? time
     : `${date.toLocaleDateString([], {month: "short", day: "numeric"})} ${time}`;
+}
+
+function stamp(iso) {
+  const date = new Date(iso);
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleString([], {
+    weekday: "short", month: "short", day: "numeric", year: sameYear ? undefined : "numeric",
+    hour: "numeric", minute: "2-digit",
+  });
 }
 
 // The screen
@@ -64,6 +89,11 @@ function view() {
   if ($("text").value.trim()) flags |= FLAGS.hasNote;
   if (app.recent !== null) flags |= FLAGS.recentLoaded;
   if (app.offline) flags |= FLAGS.offline;
+  if (app.more) flags |= FLAGS.more;
+  if (app.loadingOlder) flags |= FLAGS.loadingOlder;
+  const recent = app.recent ?? [];
+  const expanded = recent.findIndex((item) => item.id === app.expanded);
+  const fetched = app.bodies.get(app.expanded);
   return {
     flags,
     picked: destinations.indexOf(app.hint),
@@ -81,7 +111,11 @@ function view() {
       state: entry.state,
       duration: entry.duration,
     })),
-    recent: (app.recent ?? []).map((item) => ({
+    expanded,
+    stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
+    body: fetched?.body ?? "",
+    bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
+    recent: recent.map((item) => ({
       text: item.first_line,
       when: when(item.created),
       source: item.source.replace(/^phone-/, ""),
@@ -252,16 +286,120 @@ async function renderQueue() {
   render();
 }
 
-async function renderRecent() {
+async function fetchJSON(path) {
+  const response = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(10000)});
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+// The newest items, as many as are shown, and one more to learn whether
+// older ones follow.
+async function fetchRecent() {
+  const want = Math.min(Math.max(app.recent?.length ?? 0, PAGE), RECENT);
   try {
-    const response = await fetch("/items?recent=20", {cache: "no-store", signal: AbortSignal.timeout(10000)});
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    app.recent = (await response.json()).items;
+    const {items} = await fetchJSON(`/items?recent=${Math.min(want + 1, MOST)}`);
+    app.recent = items.slice(0, want);
+    app.more = items.length > want || items.length === MOST;
     app.offline = false;
   } catch {
     app.offline = true;
   }
   render();
+}
+
+// One fetch at a time: a request while one runs makes one more after it.
+let fetching = null, fetchAgain = false;
+
+function renderRecent() {
+  if (fetching) {
+    fetchAgain = true;
+    return fetching;
+  }
+  fetching = (async () => {
+    do {
+      fetchAgain = false;
+      await fetchRecent();
+    } while (fetchAgain);
+  })().finally(() => {
+    fetching = null;
+  });
+  return fetching;
+}
+
+async function showOlder() {
+  const shown = app.recent ?? [];
+  const room = Math.min(PAGE, RECENT - shown.length);
+  if (app.loadingOlder || room <= 0 || shown.length === 0) return;
+  app.loadingOlder = true;
+  render();
+  try {
+    const before = encodeURIComponent(shown.at(-1).id);
+    const {items} = await fetchJSON(`/items?recent=${room + 1}&before=${before}`);
+    const known = new Set(app.recent.map((item) => item.id));
+    app.recent = [...app.recent, ...items.slice(0, room).filter((item) => !known.has(item.id))];
+    app.more = items.length > room;
+  } catch (error) {
+    say(`Could not load older items: ${error.message}`, "error");
+  } finally {
+    app.loadingOlder = false;
+    render();
+  }
+}
+
+// The opened row's item, fetched unless this generation's copy is kept.
+async function loadBody(id, again = false) {
+  const kept = app.bodies.get(id);
+  if (app.loadingBodies.has(id) || (kept && kept.generation === app.generation && !again)) return;
+  const generation = app.generation;
+  app.loadingBodies.add(id);
+  render();
+  try {
+    const item = await fetchJSON(`/items/${encodeURIComponent(id)}`);
+    app.bodies.set(id, {body: item.body, generation});
+    app.failedBodies.delete(id);
+  } catch {
+    if (!kept) app.failedBodies.add(id);
+  } finally {
+    app.loadingBodies.delete(id);
+    render();
+  }
+}
+
+function toggle(row) {
+  const item = app.recent?.[row];
+  if (!item) return;
+  app.expanded = app.expanded === item.id ? null : item.id;
+  render();
+  if (app.expanded) loadBody(app.expanded);
+}
+
+// Something changed, or may have: fetch the list and the opened row again,
+// once a burst has settled.
+let settling = null;
+
+function changed() {
+  settling ??= setTimeout(() => {
+    settling = null;
+    renderRecent();
+    if (app.expanded) loadBody(app.expanded, true);
+  }, SETTLE);
+}
+
+// The service's event stream. The browser reconnects on its own after a
+// dropped connection; an answer that is not a stream closes it for good,
+// so it is opened again later.
+function listen() {
+  const events = new EventSource("/events");
+  events.addEventListener("open", changed);
+  events.addEventListener("message", (event) => {
+    const {generation} = JSON.parse(event.data);
+    if (generation === app.generation) return;
+    app.generation = generation;
+    changed();
+  });
+  events.addEventListener("error", () => {
+    if (events.readyState === EventSource.CLOSED) setTimeout(listen, RECONNECT);
+  });
 }
 
 async function act(action) {
@@ -289,6 +427,12 @@ async function act(action) {
     case DISCARD:
       if (entry) await queue.remove(entry.id);
       break;
+    case EXPAND:
+      toggle(row);
+      break;
+    case OLDER:
+      await showOlder();
+      break;
   }
 }
 
@@ -302,6 +446,9 @@ function bind() {
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", upload);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") changed();
+  });
   let pending = null;
   new BroadcastChannel(queue.CHANNEL).addEventListener("message", () => {
     pending ??= setTimeout(() => {
@@ -337,6 +484,7 @@ async function start() {
   }
   await queue.recover();
   await upload();
+  listen();
   document.body.dataset.ready = "true";
 }
 

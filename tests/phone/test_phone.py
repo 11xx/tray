@@ -454,3 +454,75 @@ def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
                })"""
         )
         assert hits == [True, True, True], scroll
+
+
+def buttons():
+    """An expression for the mirror's buttons as [name, aria-expanded]."""
+    return (
+        "[...document.querySelectorAll('#tree button')]"
+        ".map((e) => [e.firstChild?.data, e.getAttribute('aria-expanded')])"
+    )
+
+
+VOICE = "20261108T120000Z-v01c"
+
+
+def test_a_transcript_reaches_an_open_page_without_a_reload(phone):
+    """An open page, under its service worker, shows a voice note as
+    (transcribing) and then, once the transcript lands in the store, its
+    first line, with no reload and nothing else asking it to fetch. Rejects
+    a list that refreshes only on open, upload or online."""
+    p = phone()
+    p.store.create("phone-voice", audio=b"\x1aE\xdf\xa3 opus" * 64, id=VOICE)
+    p.open()
+    p.browser.wait_for("navigator.serviceWorker.controller !== null")
+    p.browser.reload()
+    p.browser.wait_for(f"!!{control('(transcribing)')}", what="(transcribing)")
+    p.browser.evaluate("window.__same = true")
+    p.store.set_transcript(VOICE, "Remember the oat milk.\n\nAnd the bread.\n")
+    p.browser.wait_for(
+        f"!!{control('Remember the oat milk.')}", timeout=10, what="the first line"
+    )
+    assert not p.browser.evaluate(f"!!{control('(transcribing)')}")
+    assert p.browser.evaluate("window.__same") is True
+
+
+def test_a_recent_row_opens_to_its_whole_text_and_older_pages_load(phone):
+    """Activating a recent row through the mirror opens it to the note's
+    whole text, longer than any line the screen draws, and activating it
+    again folds it; after the 20 newest, Show older items loads the rest
+    and goes away once nothing older is left. Rejects a first-line-only
+    view and a list that ends at its first page."""
+    p = phone()
+    for n in range(24):
+        stamp = f"20261107T1{n // 60:01d}{n % 60:02d}00Z"
+        p.store.create("cli", body_text=f"older note {n}", id=f"{stamp}-old{n % 10}")
+    walk = " ".join(f"step {n} along the north wall of the garden" for n in range(60))
+    body = f"The garden plan\n\n{walk}\n\nThat is all.\n"
+    p.store.create("phone-text", body_text=body, id="20261108T130000Z-long")
+    p.open()
+    name = "The garden plan"
+    p.browser.wait_for(f"!!{control(name)}", what="the long note's row")
+    expanded = f"{control(name)}.getAttribute('aria-expanded')"
+    assert p.browser.evaluate(expanded) == "false"
+    p.press(name)
+    p.browser.wait_for(
+        f"{mirrored_text()}.includes({json.dumps(body)})", what="the body"
+    )
+    assert p.browser.evaluate(expanded) == "true"
+    lines = p.browser.evaluate(
+        "(() => { const c = new OffscreenCanvas(1, 1).getContext('2d');"
+        f" c.font = '17px Tray'; return c.measureText({json.dumps(walk)}).width"
+        " / innerWidth; })()"
+    )
+    assert lines > 10  # the whole text is many screen widths long
+    p.press(name)
+    p.browser.wait_for(f"{expanded} === 'false'")
+    assert not p.browser.evaluate(f"{mirrored_text()}.includes({json.dumps(body)})")
+
+    rows = "document.querySelectorAll('#tree li').length"
+    assert p.browser.evaluate(rows) == 20
+    p.press("Show older items")
+    p.browser.wait_for(f"{rows} === 25", what="the older page")
+    p.browser.wait_for(f"!{control('Show older items')}", what="the control to go")
+    assert p.browser.evaluate(f"!!{control('older note 0')}")

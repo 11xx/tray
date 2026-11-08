@@ -22,6 +22,12 @@ enum {
     PITCH = 6,         /* a trace bar and the gap after it */
     STROKE = 3,        /* a trace bar's width */
     TRACE = 64,        /* the trace's height */
+    SLIP_LEFT = 12,    /* a slip's padding left of its rail */
+    RAIL = 5,          /* a slip's colour rail */
+    RAIL_GAP = 14,     /* between the rail and the slip's content */
+    SLIP_RIGHT = 16,
+    INSET = 8,         /* an opened row's content inside its slip */
+    LONG_WORD = 16,    /* bytes a word needs before it can outgrow a line */
 };
 
 typedef struct type_step { uint16_t size, line; } type_step;
@@ -41,6 +47,7 @@ static const uint32_t DARK[KIT_COLORS] = {
 
 static const tray_state *S;
 static const uint32_t *P;
+static float width_now; /* the viewport's width this frame */
 static bool settings_open;
 
 /* The input level by time ------------------------------------------------ */
@@ -528,26 +535,35 @@ static uint32_t state_mark(Clay_String st) {
     return KIT_STEEL;
 }
 
-static void recent_row(uint32_t i, int32_t list) {
-    const kit_recent_row *r = &S->recent[i];
+/* What a recent row says first: its first line, or what stands in for it. */
+static Clay_String first_of(const kit_recent_row *r, bool *placeholder) {
     Clay_String first = text_of(r->text);
-    bool placeholder = first.length == 0;
-    if (placeholder) {
+    *placeholder = first.length == 0;
+    if (*placeholder) {
         first = r->transcript == KIT_TRANSCRIPT_PENDING  ? CLAY_STRING("(transcribing)")
                 : r->transcript == KIT_TRANSCRIPT_FAILED ? CLAY_STRING("(transcription failed)")
                                                          : CLAY_STRING("(empty)");
     }
-    Clay_String when = text_of(r->when), source = text_of(r->source), duration = text_of(r->duration);
-    Clay_String hint = text_of(r->hint), st = text_of(r->state), targets = text_of(r->targets);
-    Clay_String note = text_of(r->note);
-    Clay_String parts[] = {first, when, source, duration, hint, st};
+    return first;
+}
+
+/* A row's details as one sentence, for its list item: WHEN, then its
+ * source, duration, destination, state, targets and note. */
+static Clay_String details_said(const kit_recent_row *r, Clay_String when) {
+    Clay_String parts[] = {when, text_of(r->source), text_of(r->duration), text_of(r->hint), text_of(r->state)};
+    Clay_String targets = text_of(r->targets), note = text_of(r->note);
     scene_begin_string();
+    bool any = false;
     for (uint32_t p = 0; p < sizeof parts / sizeof parts[0]; p++) {
         if (parts[p].length > 0) {
-            if (p > 0) {
+            if (any) {
                 scene_append_text(CLAY_STRING(", "));
             }
+            if (p == 3) {
+                scene_append_text(CLAY_STRING("for "));
+            }
             scene_append_text(parts[p]);
+            any = true;
         }
     }
     if (targets.length > 0) {
@@ -558,44 +574,235 @@ static void recent_row(uint32_t i, int32_t list) {
         scene_append_text(CLAY_STRING(". "));
         scene_append_text(note);
     }
-    Clay_String said = scene_end_string();
+    return scene_end_string();
+}
+
+/* The meta line: the time when WHEN is given, the source and duration, the
+ * destination, and the state with its mark at the right. */
+static void meta_line(const kit_recent_row *r, Clay_String when) {
+    Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
+    Clay_String source = text_of(r->source), duration = text_of(r->duration), hint = text_of(r->hint);
+    Clay_String st = text_of(r->state);
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 14,
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        if (when.length > 0) {
+            one_line(when, meta, false);
+        }
+        scene_begin_string();
+        scene_append_text(source);
+        if (duration.length > 0) {
+            scene_append(" ", 1);
+            scene_append_text(duration);
+        }
+        one_line(scene_end_string(), meta, false);
+        if (hint.length > 0) {
+            scene_begin_string();
+            scene_append_text(CLAY_STRING("for "));
+            scene_append_text(hint);
+            one_line(scene_end_string(), meta, false);
+        }
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 8,
+                         .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
+                  .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
+            CLAY_TEXT(st, words(META, KIT_BOLD, tone(KIT_INK)));
+        }
+    }
+}
+
+static Clay_String targets_said(const kit_recent_row *r) {
+    scene_begin_string();
+    scene_append_text(CLAY_STRING("to "));
+    scene_append_text(text_of(r->targets));
+    return scene_end_string();
+}
+
+/* A row folded: the first line and the meta line, cut to fit, and the
+ * targets and note under them. The whole row is the control that opens
+ * it. */
+static void folded_row(uint32_t i, int32_t list) {
+    const kit_recent_row *r = &S->recent[i];
+    bool placeholder;
+    Clay_String first = first_of(r, &placeholder), when = text_of(r->when), note = text_of(r->note);
     Clay_ElementId id = CLAY_IDI("recent-item", i);
-    scene_node(KIT_ROLE_ITEM, 0, list, 0, said, id);
+    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, when), id);
+    uint32_t action = KIT_ACTION(KIT_DO_EXPAND, i);
+    scene_node(KIT_ROLE_BUTTON, KIT_COLLAPSED, item, action, first, id);
+    bool pressed = scene_pressed() == action;
     Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 14, 14},
-                               .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                               .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM},
+          .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
+          .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
         one_line(first, line(BODY, KIT_REGULAR, tone(placeholder ? KIT_QUIET : KIT_INK)), true);
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 14,
-                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            one_line(when, meta, false);
-            scene_begin_string();
-            scene_append_text(source);
-            if (duration.length > 0) {
-                scene_append(" ", 1);
-                scene_append_text(duration);
-            }
-            one_line(scene_end_string(), meta, false);
-            if (hint.length > 0) {
-                scene_begin_string();
-                scene_append_text(CLAY_STRING("for "));
-                scene_append_text(hint);
-                one_line(scene_end_string(), meta, false);
-            }
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 8,
-                             .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
-                CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
-                      .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
-                CLAY_TEXT(st, words(META, KIT_BOLD, tone(KIT_INK)));
-            }
-        }
-        if (targets.length > 0) {
-            scene_begin_string();
-            scene_append_text(CLAY_STRING("to "));
-            scene_append_text(targets);
-            one_line(scene_end_string(), meta, true);
+        meta_line(r, when);
+        if (r->targets.length > 0) {
+            one_line(targets_said(r), meta, true);
         }
         if (note.length > 0) {
             CLAY_TEXT(note, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+        }
+    }
+}
+
+static bool blank(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
+
+/* LENGTH bytes of a paragraph at CHARS, wrapped to ROOM in CONFIG's type.
+ * Layout breaks lines only at spaces, so a word wider than ROOM, such as a
+ * link, would widen every line of its paragraph: it takes a line of its
+ * own, cut to fit, and the words around it wrap as usual. */
+static void paragraph(const char *chars, uint32_t length, Clay_TextElementConfig config, float room) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        uint32_t from = 0, at = 0;
+        while (at < length) {
+            uint32_t end = at;
+            while (end < length && !blank(chars[end])) {
+                end++;
+            }
+            /* Under LONG_WORD bytes no word of the type scale outgrows a line. */
+            if (end - at >= LONG_WORD && scene_width(scene_string(chars + at, end - at), config.fontSize,
+                                                     config.fontId) > room) {
+                uint32_t before = at;
+                while (before > from && blank(chars[before - 1])) {
+                    before--;
+                }
+                if (before > from) {
+                    CLAY_TEXT(scene_string(chars + from, before - from), Clay__StoreTextElementConfig(config));
+                }
+                one_line(scene_string(chars + at, end - at), config, true);
+                while (end < length && blank(chars[end])) {
+                    end++;
+                }
+                from = end;
+            }
+            at = end < length ? end + 1 : end;
+        }
+        if (from < length) {
+            CLAY_TEXT(scene_string(chars + from, length - from), Clay__StoreTextElementConfig(config));
+        }
+    }
+}
+
+/* TEXT wrapped to ROOM in CONFIG's type, in paragraphs split at blank
+ * lines, GAP apart; a single line break stays inside its paragraph. */
+static void wrapped(Clay_String text, Clay_TextElementConfig config, float room, uint16_t gap) {
+    const char *at = text.chars, *end = text.chars + text.length;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap,
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        while (at < end) {
+            while (at < end && blank(*at)) {
+                at++;
+            }
+            const char *stop = at;
+            while (stop < end && !(stop[0] == '\n' && stop + 1 < end && (stop[1] == '\n' || stop[1] == '\r'))) {
+                stop++;
+            }
+            const char *last = stop;
+            while (last > at && blank(last[-1])) {
+                last--;
+            }
+            if (last > at) {
+                paragraph(at, (uint32_t)(last - at), config, room);
+            }
+            at = stop;
+        }
+    }
+}
+
+/* A row opened: a slip pulled out of the list, with its date and time in
+ * full and Hide over the note's whole text, then its details, wrapped. The
+ * header is the control that folds it again. */
+static void open_row(uint32_t i, int32_t list) {
+    const kit_recent_row *r = &S->recent[i];
+    bool placeholder;
+    Clay_String first = first_of(r, &placeholder), stamp = text_of(S->stamp), body = text_of(S->body);
+    Clay_String note = text_of(r->note), st = text_of(r->state);
+    Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
+    float room = width_now - 2 * PAD - SLIP_LEFT - RAIL - RAIL_GAP - SLIP_RIGHT - 2 * INSET;
+    Clay_ElementId id = CLAY_IDI("recent-item", i), head = CLAY_IDI("recent-head", i);
+    Clay_ElementId text = CLAY_IDI("recent-body", i);
+    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, stamp.length ? stamp : text_of(r->when)), id);
+    uint32_t action = KIT_ACTION(KIT_DO_EXPAND, i);
+    scene_node(KIT_ROLE_BUTTON, KIT_EXPANDED, item, action, first, head);
+    bool pressed = scene_pressed() == action;
+    Clay_String stand_in = S->body_state == KIT_BODY_LOADING  ? CLAY_STRING("(loading)")
+                           : S->body_state == KIT_BODY_FAILED ? CLAY_STRING("(could not load the whole note)")
+                           : body.length == 0                 ? first
+                                                              : (Clay_String){0};
+    scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in.length ? stand_in : body, text);
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10}}}) {
+        CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {SLIP_LEFT, SLIP_RIGHT, 6, 16},
+                                   .childGap = RAIL_GAP},
+              .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(16)}) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(RAIL), CLAY_SIZING_GROW(0)}},
+                  .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(RAIL / 2.0f)}) {}
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
+                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH + 4)}, .childGap = 12,
+                                             .padding = {INSET, INSET, 0, 0}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                      .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_SLIP, 0),
+                      .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+                    one_line(stamp.length ? stamp : text_of(r->when), line(BODY, KIT_BOLD, tone(KIT_INK)), true);
+                    CLAY_TEXT(CLAY_STRING("Hide"), words(BODY, KIT_REGULAR, tone(KIT_STEEL)));
+                }
+                CLAY({.id = text, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
+                                             .padding = {INSET, INSET, 0, 0}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                    if (stand_in.length > 0) {
+                        CLAY_TEXT(stand_in, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+                    } else {
+                        wrapped(body, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12);
+                    }
+                    if (S->body_state == KIT_BODY_CUT) {
+                        CLAY_TEXT(CLAY_STRING("(the rest is too long to show here)"),
+                                  words(META, KIT_REGULAR, tone(KIT_QUIET)));
+                    }
+                }
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {INSET, INSET, 10, 10},
+                                 .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
+                          .backgroundColor = tone(KIT_RULE)}) {}
+                    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(6)}}}) {}
+                    meta_line(r, (Clay_String){0});
+                    if (r->targets.length > 0) {
+                        wrapped(targets_said(r), meta, room, 4);
+                    }
+                    if (note.length > 0) {
+                        wrapped(note, meta, room, 4);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* After the rows: Show older items while the last page was full and the
+ * list has room, or where the rest is once it has none. */
+static void older(uint32_t count) {
+    if (!has(KIT_MORE)) {
+        return;
+    }
+    if (count >= KIT_RECENT) {
+        Clay_String said = CLAY_STRING("Older items are in tray list and Emacs");
+        Clay_ElementId id = CLAY_ID("recent-rest");
+        scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
+        CLAY({.id = id, .layout = {.padding = {0, 0, 12, 0}}}) {
+            CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+        }
+        return;
+    }
+    bool loading = has(KIT_LOADING_OLDER);
+    uint32_t action = loading ? 0 : KIT_ACTION(KIT_DO_OLDER, 0);
+    bool pressed = action != 0 && scene_pressed() == action;
+    Clay_String label = loading ? CLAY_STRING("Loading older items") : CLAY_STRING("Show older items");
+    Clay_ElementId id = CLAY_ID("older");
+    scene_node(KIT_ROLE_BUTTON, loading ? KIT_DISABLED : 0, -1, action, label, id);
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 12, 0}}}) {
+        CLAY({.id = id,
+              .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)},
+                         .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+              .backgroundColor = pressed_tone(KIT_PAPER, pressed), .cornerRadius = CLAY_CORNER_RADIUS(14),
+              .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+            CLAY_TEXT(label, words(BODY, KIT_BOLD, tone(KIT_QUIET)));
         }
     }
 }
@@ -620,13 +827,19 @@ static void recent(void) {
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                                    .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
             for (uint32_t i = 0; i < count; i++) {
-                if (i > 0) {
+                bool open = S->expanded == (int32_t)i;
+                if (i > 0 && !open && S->expanded != (int32_t)i - 1) {
                     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
                           .backgroundColor = tone(KIT_RULE)}) {}
                 }
-                recent_row(i, list);
+                if (open) {
+                    open_row(i, list);
+                } else {
+                    folded_row(i, list);
+                }
             }
         }
+        older(count);
     }
 }
 
@@ -675,6 +888,7 @@ const uint32_t *ui_palette(const tray_state *state) { return state->flags & KIT_
 void ui_frame(const tray_state *state, float width, float height, float scroll) {
     S = state;
     P = ui_palette(state);
+    width_now = width;
     packing p = pack(width - 2 * PAD);
     float below = dock_height(&p) + 24;
     CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(height)},

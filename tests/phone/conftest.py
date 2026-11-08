@@ -83,7 +83,8 @@ def tone(tmp_path_factory):
 
 class Proxy:
     """Forwards to the service, adding the login header and closing every
-    connection, so a stopped proxy leaves no live connection behind. It
+    connection, so a stopped proxy leaves no live connection behind. An
+    event stream is passed on as it arrives, until either side closes. It
     records each PUT it forwards. With fail_puts it answers PUTs 503 itself;
     with tamper it rewrites the sha256 of each receipt."""
 
@@ -126,6 +127,9 @@ class Proxy:
                 upstream = http.client.HTTPConnection("127.0.0.1", proxy.upstream)
                 upstream.request(self.command, self.path, body, headers)
                 response = upstream.getresponse()
+                if response.getheader("Content-Type") == "text/event-stream":
+                    self.stream(response, upstream)
+                    return
                 data = response.read()
                 upstream.close()
                 if self.command == "PUT":
@@ -147,6 +151,23 @@ class Proxy:
                     if key.lower() not in HOP_HEADERS | {"content-length"}
                 }
                 self.answer(response.status, kept, data)
+
+            def stream(self, response, upstream):
+                self.close_connection = True
+                try:
+                    self.send_response(response.status)
+                    for key, value in response.getheaders():
+                        if key.lower() not in HOP_HEADERS:
+                            self.send_header(key, value)
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    while chunk := response.read1(4096):
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except OSError:
+                    pass
+                finally:
+                    upstream.close()
 
             def answer(self, status, headers, data):
                 self.send_response(status)

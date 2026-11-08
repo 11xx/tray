@@ -11,12 +11,13 @@
 enum {
     MAX_ELEMENTS = 4096,
     MAX_COMMANDS = 1536,
-    MAX_NODES = 256,
-    SCRATCH = 32768,
+    MAX_NODES = 512,
+    SCRATCH = 131072,
     MEASURES = 4096, /* a power of two */
     SIZES = 128,
     CUT_STARTS = 512,
-    MAX_LINES = 512,
+    MAX_LINES = 1024,
+    MEASURE_WINDOW = 64, /* bytes of a paragraph a word is measured with */
     LAYOUT_HEIGHT = 1 << 20,
     ARENA = 6 << 20,
 };
@@ -173,7 +174,11 @@ static float width_of(const char *chars, uint32_t length, uint32_t size, uint32_
  * measure wider than that sum, so a line drawn at the width layout gave it
  * would overrun it. A word after a space therefore measures as its
  * paragraph up to the word's end, less its paragraph up to that space and
- * less a space: a paragraph's words and spaces then sum to its own measure. */
+ * less a space: a paragraph's words and spaces then sum to its own measure.
+ * Shaping reaches only a few characters back, so the paragraph is taken
+ * from at most MEASURE_WINDOW bytes before the word, which keeps a long
+ * paragraph's measuring linear in its length and leaves any paragraph
+ * shorter than the window exact. */
 static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *user) {
     (void)user;
     uint32_t size = config->fontSize, weight = weight_of(config->fontId);
@@ -183,7 +188,7 @@ static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfi
         return (Clay_Dimensions){width_of(text.chars, (uint32_t)text.length, size, weight, 0), height};
     }
     int32_t from = start - 1;
-    while (from > 0 && text.baseChars[from - 1] != '\n') {
+    while (from > 0 && text.baseChars[from - 1] != '\n' && start - from < MEASURE_WINDOW) {
         from--;
     }
     const char *paragraph = text.baseChars + from;
