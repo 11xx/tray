@@ -1,6 +1,7 @@
-/* The scene: Clay's arena and text measurement, the frame, the emitter that
- * turns Clay's render commands into the kit's commands, and the tree and
- * field rects the host mirrors. kit.h describes the contract.
+/* The scene: Clay's arenas and text measurement, the two layouts (the
+ * content and the dock), the emitter that turns Clay's render commands into
+ * the kit's commands, and the tree and field rects the host mirrors. kit.h
+ * describes the contract.
  *
  * The measurement cache and one-line fitting follow mahaf's gui/cbits/scene.c
  * (revision 7d1ad4778). */
@@ -10,9 +11,13 @@
 
 enum {
     MAX_ELEMENTS = 4096,
-    MAX_COMMANDS = 1536,
+    DOCK_ELEMENTS = 512,
+    MAX_COMMANDS = 4096, /* as many as Clay's render commands for MAX_ELEMENTS */
+    DOCK_COMMANDS = 512,
     MAX_NODES = 512,
+    DOCK_NODES = 32,
     SCRATCH = 131072,
+    DOCK_SCRATCH = 4096,
     MEASURES = 4096, /* a power of two */
     SIZES = 128,
     CUT_STARTS = 512,
@@ -20,37 +25,76 @@ enum {
     MEASURE_WINDOW = 64, /* bytes of a paragraph a word is measured with */
     LAYOUT_HEIGHT = 1 << 20,
     ARENA = 6 << 20,
+    DOCK_ARENA = 1 << 20,
 };
 
 static tray_state state;
 
-/* Clay's memory, sized for MAX_ELEMENTS; kit_frame checks it is enough. */
+/* Clay's memory for each layout; start checks it is enough. */
 static _Alignas(16) uint8_t arena[ARENA];
+static _Alignas(16) uint8_t dock_arena[DOCK_ARENA];
+
+/* What one layout leaves: its commands, its strings, and its tree nodes
+ * with their elements and actions. */
+typedef struct part {
+    Clay_Context *clay;
+    kit_frame_header *header; /* the commands follow it */
+    kit_command *commands;
+    uint32_t max_commands;
+    char *scratch; /* the layout's strings */
+    uint32_t scratch_size;
+    uint32_t used;
+    uint32_t kept; /* the strings before it, which the tree names */
+    kit_node *nodes;
+    Clay_ElementId *ids;
+    uint32_t *actions;
+    uint32_t max_nodes;
+    uint32_t count;
+} part;
+
+static struct {
+    kit_frame_header header;
+    kit_command commands[MAX_COMMANDS];
+} content_frame;
+static struct {
+    kit_frame_header header;
+    kit_command commands[DOCK_COMMANDS];
+} dock_frame;
+static char content_scratch[SCRATCH], dock_scratch[DOCK_SCRATCH];
+static kit_node content_nodes[MAX_NODES], dock_nodes[DOCK_NODES];
+static Clay_ElementId content_ids[MAX_NODES], dock_ids[DOCK_NODES];
+static uint32_t content_actions[MAX_NODES], dock_actions[DOCK_NODES];
+
+static part content = {.header = &content_frame.header, .commands = content_frame.commands,
+                       .max_commands = MAX_COMMANDS,
+                       .scratch = content_scratch, .scratch_size = SCRATCH,
+                       .nodes = content_nodes, .ids = content_ids, .actions = content_actions,
+                       .max_nodes = MAX_NODES};
+static part dock = {.header = &dock_frame.header, .commands = dock_frame.commands,
+                    .max_commands = DOCK_COMMANDS,
+                    .scratch = dock_scratch, .scratch_size = DOCK_SCRATCH,
+                    .nodes = dock_nodes, .ids = dock_ids, .actions = dock_actions,
+                    .max_nodes = DOCK_NODES};
 
 static struct {
     bool ready;
     uint32_t error;
-    char scratch[SCRATCH]; /* the frame's strings */
-    uint32_t used;
-    uint32_t string_start;
-    struct {
-        kit_frame_header header;
-        kit_command commands[MAX_COMMANDS];
-    } frame;
+    part *at;             /* the layout being declared */
+    float width;          /* the last kit_layout's */
+    uint32_t dock_at;     /* the content nodes before the dock's in the reading order */
     struct {
         kit_tree_header header;
-        kit_node nodes[MAX_NODES];
-    } tree;
-    Clay_ElementId node_ids[MAX_NODES];
-    uint32_t node_actions[MAX_NODES];
+        kit_node nodes[MAX_NODES + DOCK_NODES];
+    } tree;               /* the content's nodes with the dock's among them */
+    uint32_t actions[MAX_NODES + DOCK_NODES];
+    bool docked[MAX_NODES + DOCK_NODES];
+    uint32_t string_start;
     Clay_ElementId field_ids[KIT_FIELDS];
     bool field_shown[KIT_FIELDS];
     float fields[KIT_FIELDS][4];
     uint32_t pressed;
-    Clay_ElementId lines[MAX_LINES]; /* the boxes of the frame's scene_line texts */
+    Clay_ElementId lines[MAX_LINES]; /* the boxes of the layout's scene_line texts */
     uint32_t line_count;
-    int16_t layer; /* the zIndex of floating elements being declared */
-    float cover;   /* scene_cover's content y, or none */
 } scene;
 
 static void fail(uint32_t code) {
@@ -121,8 +165,9 @@ static measure *measure_slot(uint64_t key) {
     }
 }
 
-/* Starts a frame's measuring: once the kept measurements fill most of their
- * table, only those the last frame used stay. */
+/* Starts a content layout's measuring: once the kept measurements fill most
+ * of their table, only those the last content layout and the dock's layouts
+ * since then used stay. */
 static void measures_begin(void) {
     measures.frame++;
     if (measures.count < MEASURES / 4 * 3) {
@@ -202,16 +247,17 @@ static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfi
 /* Strings ---------------------------------------------------------------- */
 
 static char *scratch_take(uint32_t length) {
-    if (scene.used + length > SCRATCH) {
+    part *p = scene.at;
+    if (p->used + length > p->scratch_size) {
         fail(KIT_ERROR_COMMANDS);
         return NULL;
     }
-    char *at = scene.scratch + scene.used;
-    scene.used += length;
+    char *at = p->scratch + p->used;
+    p->used += length;
     return at;
 }
 
-void scene_begin_string(void) { scene.string_start = scene.used; }
+void scene_begin_string(void) { scene.string_start = scene.at->used; }
 
 void scene_append(const char *chars, uint32_t length) {
     char *to = scratch_take(length);
@@ -236,7 +282,8 @@ void scene_append_uint(uint32_t value) {
 }
 
 Clay_String scene_end_string(void) {
-    return (Clay_String){.length = (int32_t)(scene.used - scene.string_start), .chars = scene.scratch + scene.string_start};
+    part *p = scene.at;
+    return (Clay_String){.length = (int32_t)(p->used - scene.string_start), .chars = p->scratch + scene.string_start};
 }
 
 Clay_String scene_string(const char *chars, uint32_t length) {
@@ -264,7 +311,7 @@ void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
     config.wrapMode = CLAY_TEXT_WRAP_NONE;
     CLAY({.id = box, .layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, natural),
                                            CLAY_SIZING_FIXED(height)}}}) {
-        CLAY({.floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .zIndex = scene.layer}}) {
+        CLAY({.floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {
             CLAY_TEXT(text, Clay__StoreTextElementConfig(config));
         }
     }
@@ -274,37 +321,57 @@ void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
 
 int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
                    Clay_ElementId id) {
-    uint32_t n = scene.tree.header.count;
-    if (n == MAX_NODES) {
+    part *p = scene.at;
+    uint32_t n = p->count;
+    if (n == p->max_nodes) {
         fail(KIT_ERROR_TREE);
         return parent;
     }
-    scene.tree.header.count = n + 1;
-    scene.tree.nodes[n] = (kit_node){.role = role,
-                                     .flags = flags,
-                                     .parent = parent,
-                                     .key = id.id,
-                                     .name = (uint32_t)(uintptr_t)name.chars,
-                                     .length = (uint32_t)name.length};
-    scene.node_ids[n] = id;
-    scene.node_actions[n] = action;
+    p->count = n + 1;
+    p->nodes[n] = (kit_node){.role = role,
+                             .flags = flags,
+                             .parent = parent,
+                             .key = id.id,
+                             .name = (uint32_t)(uintptr_t)name.chars,
+                             .length = (uint32_t)name.length};
+    p->ids[n] = id;
+    p->actions[n] = action;
     return (int32_t)n;
 }
 
 void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id) {
-    if (field < KIT_FIELDS) {
+    if (field < KIT_FIELDS && scene.at == &content) {
         scene.field_ids[field] = id;
         scene.field_shown[field] = true;
         int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
-        scene.tree.nodes[node].key = field;
+        content.nodes[node].key = field;
     }
 }
 
-void scene_layer(int16_t z) { scene.layer = z; }
+void scene_dock(void) { scene.dock_at = content.count; }
 
 uint32_t scene_pressed(void) { return scene.pressed; }
 
-void scene_cover(float y) { scene.cover = y; }
+/* The tree: the content's nodes up to the dock's place, the dock's, and the
+ * rest of the content's, each node's parent renumbered to match. */
+static void tree_merge(void) {
+    uint32_t at = scene.dock_at <= content.count ? scene.dock_at : content.count, n = 0;
+    for (uint32_t i = 0; i < content.count + dock.count; i++) {
+        bool docked = i >= at && i < at + dock.count;
+        const part *p = docked ? &dock : &content;
+        uint32_t from = docked ? i - at : i < at ? i : i - dock.count;
+        kit_node node = p->nodes[from];
+        if (node.parent >= 0) {
+            uint32_t parent = (uint32_t)node.parent;
+            node.parent = (int32_t)(docked ? parent + at : parent < at ? parent : parent + dock.count);
+        }
+        scene.tree.nodes[n] = node;
+        scene.actions[n] = p->actions[from];
+        scene.docked[n] = docked;
+        n++;
+    }
+    scene.tree.header.count = n;
+}
 
 /* The emitter -------------------------------------------------------------- */
 
@@ -312,14 +379,15 @@ static uint32_t rgba(Clay_Color c) {
     return (uint32_t)c.r << 24 | (uint32_t)c.g << 16 | (uint32_t)c.b << 8 | (uint32_t)c.a;
 }
 
-static kit_command *emit(uint32_t kind, Clay_BoundingBox box, float scroll) {
-    kit_frame_header *h = &scene.frame.header;
-    if (h->count == MAX_COMMANDS) {
+static kit_command *emit(uint32_t kind, Clay_BoundingBox box) {
+    part *p = scene.at;
+    kit_frame_header *h = p->header;
+    if (h->count == p->max_commands) {
         fail(KIT_ERROR_COMMANDS);
         return NULL;
     }
-    kit_command *c = &scene.frame.commands[h->count++];
-    *c = (kit_command){.kind = kind, .x = box.x, .y = box.y - scroll, .w = box.width, .h = box.height};
+    kit_command *c = &p->commands[h->count++];
+    *c = (kit_command){.kind = kind, .x = box.x, .y = box.y, .w = box.width, .h = box.height};
     return c;
 }
 
@@ -360,7 +428,7 @@ static const Clay_BoundingBox *line_box(void *user, Clay_BoundingBox *out) {
     return out;
 }
 
-static void emit_text(Clay_RenderCommand *r, float scroll) {
+static void emit_text(Clay_RenderCommand *r) {
     Clay_TextRenderData *t = &r->renderData.text;
     const char *chars = t->stringContents.chars;
     uint32_t length = (uint32_t)t->stringContents.length;
@@ -380,7 +448,7 @@ static void emit_text(Clay_RenderCommand *r, float scroll) {
         length = kept + 3;
         box.width = room;
     }
-    kit_command *c = emit(KIT_TEXT, box, scroll);
+    kit_command *c = emit(KIT_TEXT, box);
     if (c != NULL) {
         c->color = rgba(t->textColor);
         c->size = t->fontSize;
@@ -390,20 +458,13 @@ static void emit_text(Clay_RenderCommand *r, float scroll) {
     }
 }
 
-static bool visible(Clay_BoundingBox box, float scroll, float height) {
-    return box.y + box.height > scroll && box.y < scroll + height;
-}
-
-static void emit_all(Clay_RenderCommandArray commands, float scroll, float height) {
+static void emit_all(Clay_RenderCommandArray commands) {
     for (int32_t i = 0; i < commands.length; i++) {
         Clay_RenderCommand *r = Clay_RenderCommandArray_Get(&commands, i);
         Clay_BoundingBox box = r->boundingBox;
         switch (r->commandType) {
         case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
-            if (!visible(box, scroll, height)) {
-                break;
-            }
-            kit_command *c = emit(KIT_RECT, box, scroll);
+            kit_command *c = emit(KIT_RECT, box);
             if (c != NULL) {
                 c->color = rgba(r->renderData.rectangle.backgroundColor);
                 c->radius = r->renderData.rectangle.cornerRadius.topLeft;
@@ -411,10 +472,7 @@ static void emit_all(Clay_RenderCommandArray commands, float scroll, float heigh
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_BORDER: {
-            if (!visible(box, scroll, height)) {
-                break;
-            }
-            kit_command *c = emit(KIT_BORDER, box, scroll);
+            kit_command *c = emit(KIT_BORDER, box);
             if (c != NULL) {
                 c->color = rgba(r->renderData.border.color);
                 c->radius = r->renderData.border.cornerRadius.topLeft;
@@ -423,15 +481,13 @@ static void emit_all(Clay_RenderCommandArray commands, float scroll, float heigh
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_TEXT:
-            if (visible(box, scroll, height)) {
-                emit_text(r, scroll);
-            }
+            emit_text(r);
             break;
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
-            emit(KIT_CLIP, box, scroll);
+            emit(KIT_CLIP, box);
             break;
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
-            emit(KIT_UNCLIP, (Clay_BoundingBox){0}, scroll);
+            emit(KIT_UNCLIP, (Clay_BoundingBox){0});
             break;
         default:
             break;
@@ -445,57 +501,92 @@ KIT_EXPORT(kit_state) tray_state *kit_state(void) { return &state; }
 
 KIT_EXPORT(kit_error) uint32_t kit_error(void) { return scene.error; }
 
-static bool start(float width, float height) {
-    Clay_SetMaxElementCount(MAX_ELEMENTS);
-    Clay_SetMaxMeasureTextCacheWordCount(MAX_ELEMENTS * 4);
-    uint32_t size = Clay_MinMemorySize();
-    if (size > ARENA) {
+/* A Clay context of its own for a layout of at most ELEMENTS elements in
+ * MEMORY, or NULL when SIZE bytes are too few. */
+static Clay_Context *context(int32_t elements, uint8_t *memory, uint32_t size) {
+    Clay_SetCurrentContext(NULL);
+    Clay_SetMaxElementCount(elements);
+    Clay_SetMaxMeasureTextCacheWordCount(elements * 4);
+    uint32_t needed = Clay_MinMemorySize();
+    if (needed > size) {
         fail(KIT_ERROR_ARENA);
-        return false;
+        return NULL;
     }
-    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(size, arena), (Clay_Dimensions){width, height},
-                    (Clay_ErrorHandler){.errorHandlerFunction = layout_error});
+    Clay_Context *made = Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(needed, memory),
+                                         (Clay_Dimensions){0, LAYOUT_HEIGHT},
+                                         (Clay_ErrorHandler){.errorHandlerFunction = layout_error});
     Clay_SetMeasureTextFunction(clay_measure, NULL);
     Clay_SetCullingEnabled(false);
-    return true;
+    return made;
 }
 
-KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float height, float scroll) {
-    kit_frame_header *h = &scene.frame.header;
-    h->count = 0;
-    if (!scene.ready && !(scene.ready = start(width, height))) {
-        return h;
+static bool start(void) {
+    content.clay = context(MAX_ELEMENTS, arena, ARENA);
+    dock.clay = context(DOCK_ELEMENTS, dock_arena, DOCK_ARENA);
+    return content.clay != NULL && dock.clay != NULL;
+}
+
+/* Begins a layout of P, WIDTH wide, as tall as its content: a layout as tall
+ * as the viewport would squeeze it to fit, wrapped text and all. */
+static void begin(part *p, float width) {
+    scene.at = p;
+    Clay_SetCurrentContext(p->clay);
+    /* Forgets the clipping elements the last layout closed: Clay keeps ten. */
+    Clay_UpdateScrollContainers(false, (Clay_Vector2){0, 0}, 0);
+    p->used = p->kept;
+    p->count = 0;
+    p->header->count = 0;
+    scene.line_count = 0;
+    Clay_SetLayoutDimensions((Clay_Dimensions){width, LAYOUT_HEIGHT});
+    Clay_BeginLayout();
+}
+
+/* Ends the layout begun: places its nodes, measures ROOT and emits its
+ * commands. */
+static void end(Clay_ElementId root) {
+    part *p = scene.at;
+    Clay_RenderCommandArray commands = Clay_EndLayout();
+    Clay_ElementData data = Clay_GetElementData(root);
+    p->header->height = data.found ? data.boundingBox.height : 0;
+    p->header->background = ui_palette(&state)[KIT_PAPER];
+    for (uint32_t n = 0; n < p->count; n++) {
+        Clay_BoundingBox b = Clay_GetElementData(p->ids[n]).boundingBox;
+        p->nodes[n].x = b.x;
+        p->nodes[n].y = b.y;
+        p->nodes[n].w = b.width;
+        p->nodes[n].h = b.height;
+    }
+    emit_all(commands);
+}
+
+/* Lays the dock out. Its strings from kit_layout's layout of it stay, for
+ * the tree to name, while kit_dock lays it out again after them. */
+static void lay_dock(bool tree) {
+    if (tree) {
+        dock.kept = 0;
+    }
+    begin(&dock, scene.width);
+    ui_dock(&state, scene.width);
+    end(CLAY_ID("dock"));
+    if (tree) {
+        dock.kept = dock.used;
+    }
+}
+
+KIT_EXPORT(kit_layout) const kit_frame_header *kit_layout(float width) {
+    if (!scene.ready && !(scene.ready = start())) {
+        content.header->count = 0;
+        return content.header;
     }
     measures_begin();
-    /* Forgets the clipping elements the last frame closed: Clay keeps ten. */
-    Clay_UpdateScrollContainers(false, (Clay_Vector2){0, 0}, 0);
-    scene.used = 0;
-    scene.line_count = 0;
-    scene.layer = 0;
-    scene.cover = LAYOUT_HEIGHT;
-    scene.tree.header.count = 0;
+    scene.width = width;
+    scene.dock_at = 0;
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         scene.field_shown[f] = false;
     }
-    /* Content runs below the viewport: a layout as tall as the viewport
-     * would squeeze it to fit, wrapped text and all. */
-    Clay_SetLayoutDimensions((Clay_Dimensions){width, LAYOUT_HEIGHT});
-    Clay_BeginLayout();
-    ui_frame(&state, width, height, scroll);
-    Clay_RenderCommandArray commands = Clay_EndLayout();
-
-    Clay_ElementData screen = Clay_GetElementData(CLAY_ID("screen"));
-    h->content_height = screen.found ? screen.boundingBox.height : height;
-    h->background = ui_palette(&state)[KIT_PAPER];
-    h->cover = scene.cover - scroll < height ? scene.cover - scroll : height;
-    for (uint32_t n = 0; n < scene.tree.header.count; n++) {
-        Clay_BoundingBox b = Clay_GetElementData(scene.node_ids[n]).boundingBox;
-        kit_node *node = &scene.tree.nodes[n];
-        node->x = b.x;
-        node->y = b.y;
-        node->w = b.width;
-        node->h = b.height;
-    }
+    begin(&content, width);
+    ui_content(&state, width);
+    end(CLAY_ID("screen"));
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
                                                   : (Clay_BoundingBox){0};
@@ -504,8 +595,18 @@ KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float heigh
         scene.fields[f][2] = b.width;
         scene.fields[f][3] = b.height;
     }
-    emit_all(commands, scroll, height);
-    return h;
+    lay_dock(true);
+    tree_merge();
+    return content.header;
+}
+
+KIT_EXPORT(kit_dock) const kit_frame_header *kit_dock(void) {
+    if (!scene.ready) {
+        dock.header->count = 0;
+        return dock.header;
+    }
+    lay_dock(false);
+    return dock.header;
 }
 
 KIT_EXPORT(kit_tree) const kit_tree_header *kit_tree(void) { return &scene.tree.header; }
@@ -519,23 +620,30 @@ KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
     if (node >= scene.tree.header.count) {
         return 0;
     }
-    uint32_t action = scene.node_actions[node];
+    uint32_t action = scene.actions[node];
     if (action != 0) {
         ui_activated(action);
     }
     return action;
 }
 
-KIT_EXPORT(kit_pointer) uint32_t kit_pointer(float x, float y, uint32_t down) {
-    uint32_t pressed = 0;
-    for (uint32_t n = 0; down && n < scene.tree.header.count; n++) {
-        const kit_node *node = &scene.tree.nodes[n];
-        if (scene.node_actions[n] != 0 && x >= node->x && x < node->x + node->w && y >= node->y &&
-            y < node->y + node->h) {
-            pressed = scene.node_actions[n];
+/* KIT_SHOWN_CONTENT or KIT_SHOWN_DOCK for the part ACTION's control is
+ * in, or 0 for none. */
+static uint32_t shown_in(uint32_t action) {
+    for (uint32_t n = 0; action != 0 && n < scene.tree.header.count; n++) {
+        if (scene.actions[n] == action) {
+            return scene.docked[n] ? KIT_SHOWN_DOCK : KIT_SHOWN_CONTENT;
         }
     }
-    uint32_t changed = pressed != scene.pressed;
+    return 0;
+}
+
+KIT_EXPORT(kit_press) uint32_t kit_press(uint32_t node, uint32_t down) {
+    uint32_t pressed = down && node < scene.tree.header.count ? scene.actions[node] : 0;
+    if (pressed == scene.pressed) {
+        return 0;
+    }
+    uint32_t changed = shown_in(scene.pressed) | shown_in(pressed);
     scene.pressed = pressed;
     return changed;
 }

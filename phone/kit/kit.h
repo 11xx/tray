@@ -2,19 +2,26 @@
  * host, what it exports to it, and the memory layouts the two share.
  *
  * The module is freestanding: no libc, no WASI. Clay lays the screen out;
- * scene.c turns Clay's render commands into the command buffer below and
+ * scene.c turns Clay's render commands into the command buffers below and
  * keeps the accessibility tree and the native fields' rects; ui/tray.c
  * declares the screen. JavaScript owns the data and every effect. It writes
- * what the screen shows into the state block, asks for frames, draws their
- * commands on a canvas, mirrors the tree as DOM nodes and carries out the
+ * what the screen shows into the state block, asks for layouts, draws their
+ * commands on canvases, mirrors the tree as DOM nodes and carries out the
  * actions the module names. Keys, focus and screen readers reach the
  * controls through the mirror's native elements, so the module takes no key
  * events.
  *
- * Coordinates are CSS pixels. Commands are in viewport coordinates, with the
- * scroll offset already applied; tree nodes and field rects are in content
- * coordinates, so the host can place DOM nodes inside a native scroller.
- * Every multi-byte value is little-endian, as wasm memory is. */
+ * The screen has two parts, laid out apart. The content scrolls: the host
+ * draws it into canvases inside a native scroller, beside the mirror and
+ * the native fields, so the browser scrolls all of them together and a
+ * scroll costs the module nothing. The dock stays at the bottom of the
+ * viewport over the content: the host draws it on a layer of its own, which
+ * alone redraws while a recording runs.
+ *
+ * Coordinates are CSS pixels. The content's commands, nodes and field rects
+ * are in content coordinates, from the content's top left; the dock's are in
+ * dock coordinates, from the dock's top left. Every multi-byte value is
+ * little-endian, as wasm memory is. */
 
 #ifndef KIT_H
 #define KIT_H
@@ -46,35 +53,44 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   The state block (below), which the host rewrites whenever what the
  *   screen shows changes. It starts zeroed.
  *
- * kit_frame(width, height, scroll) -> kit_frame_header *
- *   Lays the screen out for a viewport of WIDTH by HEIGHT and draws it with
- *   the content scrolled up by SCROLL. The answer stays valid until the
- *   next call.
+ * kit_layout(width) -> kit_frame_header *
+ *   Lays the screen out for a viewport WIDTH wide and answers the content's
+ *   commands, for its whole height. The tree and the field rects follow
+ *   it. Only the state, the width and kit_activate's and kit_press's
+ *   effects change a layout, so the host lays out again only after them.
+ *   The answer stays valid until the next call.
+ *
+ * kit_dock() -> kit_frame_header *
+ *   Lays the dock alone out again, at the last layout's width and for the
+ *   clock now, and answers its commands; the header's height is the dock's.
+ *   It leaves the content, the tree and the field rects as they are. The
+ *   answer stays valid until the next call of either.
  *
  * kit_tree() -> kit_tree_header *
- *   The accessibility tree of the last frame.
+ *   The accessibility tree of the last layout: the content's nodes, with
+ *   the dock's in their place in the reading order.
  *
  * kit_field_rect(field) -> float[4]
- *   x, y, width and height of a native field in the last frame, in content
- *   coordinates; all zero while the field is not shown. The canvas draws
- *   nothing inside it but a layer over the content, from the frame's cover
- *   down.
+ *   x, y, width and height of a native field in the last layout, in content
+ *   coordinates; all zero while the field is not shown. The content's
+ *   commands draw nothing inside it.
  *
  * kit_activate(node) -> action
  *   Activates tree node NODE, as a click, a key or a screen reader does,
  *   and names what the host must carry out (KIT_ACTION below), or 0.
  *
- * kit_pointer(x, y, down) -> changed
- *   A pointer at content coordinates X, Y, pressed or not. The module only
- *   draws the control under a pressed pointer as pressed; activation comes
- *   through kit_activate. Answers 1 when the next frame looks different.
+ * kit_press(node, down) -> shown
+ *   A pointer went down on tree node NODE, or came up. The module only
+ *   draws a pressed control as pressed; activation comes through
+ *   kit_activate. Answers the parts that look different (KIT_SHOWN below),
+ *   or 0.
  *
  * kit_level(level)
  *   The input level now, 0 to 1 on the meter's scale, while recording.
  *
  * kit_wake() -> milliseconds
- *   How long until the next frame is due: 0 for the next display frame,
- *   or -1 when nothing changes until the state does.
+ *   How long until the dock's next frame is due: 0 for the next display
+ *   frame, or -1 when nothing changes until the state does.
  *
  * kit_palette() -> uint32_t[KIT_COLORS]
  *   The current theme's colours as 0xRRGGBBAA, for the native fields and
@@ -87,11 +103,12 @@ struct tray_state;
 struct kit_frame_header;
 struct kit_tree_header;
 struct tray_state *kit_state(void);
-const struct kit_frame_header *kit_frame(float width, float height, float scroll);
+const struct kit_frame_header *kit_layout(float width);
+const struct kit_frame_header *kit_dock(void);
 const struct kit_tree_header *kit_tree(void);
 const float *kit_field_rect(uint32_t field);
 uint32_t kit_activate(uint32_t node);
-uint32_t kit_pointer(float x, float y, uint32_t down);
+uint32_t kit_press(uint32_t node, uint32_t down);
 void kit_level(float level);
 double kit_wake(void);
 const uint32_t *kit_palette(void);
@@ -121,12 +138,13 @@ typedef struct kit_command {   /* 48 bytes */
 
 typedef struct kit_frame_header { /* 16 bytes, then count commands */
     uint32_t count;               /*  0 */
-    float content_height;         /*  4: the whole content's height */
-    uint32_t background;          /*  8: the colour to clear the canvas to */
-    float cover;                  /* 12: the viewport y from which a layer the canvas
-                                           draws over the content covers it, or the
-                                           viewport's height; native fields are cut there */
+    float height;                 /*  4: the content's height, or the dock's */
+    uint32_t background;          /*  8: the colour to clear a canvas to */
+    uint32_t reserved;            /* 12 */
 } kit_frame_header;
+
+/* kit_press's answer: the parts to draw again. */
+enum kit_shown { KIT_SHOWN_CONTENT = 1, KIT_SHOWN_DOCK = 2 };
 
 /* The accessibility tree ------------------------------------------------ */
 
@@ -146,7 +164,8 @@ enum kit_node_flags {
     KIT_EXPANDED = 2,     /* a disclosure button that is open */
     KIT_COLLAPSED = 4,    /* a disclosure button that is closed */
     KIT_DISABLED = 8,
-    KIT_OVER = 16,        /* lies over the content, as the canvas draws it */
+    KIT_OVER = 16,        /* the dock, held at the bottom of the viewport over the
+                             content; it and the nodes in it are in dock coordinates */
 };
 
 typedef struct kit_node {      /* 40 bytes */
@@ -295,10 +314,14 @@ _Static_assert(sizeof(kit_recent_row) == 72, "kit_recent_row size");
 enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
 
 
-/* The screen for a WIDTH by HEIGHT viewport scrolled by SCROLL, declared
- * into the layout Clay has open. Its outermost element has the id
- * "screen", whose height is the content's. */
-void ui_frame(const tray_state *state, float width, float height, float scroll);
+/* The content for a viewport WIDTH wide, declared into the layout Clay has
+ * open. Its outermost element has the id "screen", as tall as the content,
+ * and it calls scene_dock where the dock's controls come in the reading
+ * order. */
+void ui_content(const tray_state *state, float width);
+/* The dock for a viewport WIDTH wide, declared into a layout of its own. Its
+ * outermost element has the id "dock", as tall as the dock. */
+void ui_dock(const tray_state *state, float width);
 /* The screen's answer to kit_wake, and its own effect of an activation. */
 double ui_wake(const tray_state *state);
 void ui_activated(uint32_t action);
@@ -310,21 +333,17 @@ const uint32_t *ui_palette(const tray_state *state);
  * or 0. */
 int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
                    Clay_ElementId id);
-/* The native field FIELD, labelled NAME, is at element ID this frame: a
+/* The native field FIELD, labelled NAME, is at element ID of the content: a
  * tree node, so it takes its place in the reading and focus order, and
  * kit_field_rect's answer. */
 void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id);
-/* Floating elements declared from now on, scene_line's texts among them,
- * draw at Z: above the content for a layer that floats over it. */
-void scene_layer(int16_t z);
+/* The dock's nodes come here in the content's reading order. */
+void scene_dock(void);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
-/* A layer the canvas draws over the content covers it from content y Y
- * down, this frame. */
-void scene_cover(float y);
 
-/* Per-frame strings, kept until the frame is drawn: begin one, append to
- * it, and end it to get the Clay_String. */
+/* A layout's strings, kept until it is laid out again: begin one, append
+ * to it, and end it to get the Clay_String. */
 void scene_begin_string(void);
 void scene_append(const char *chars, uint32_t length);
 void scene_append_text(Clay_String text);

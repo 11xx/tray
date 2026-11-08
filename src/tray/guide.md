@@ -226,12 +226,13 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
-`phone/build.sh`) that lays it out and draws it on a canvas. The text box and the microphone
-picker are the browser's own, placed where the module leaves room, and every control has an
-invisible element of its own for the keyboard and screen readers. Light and dark follow the
-phone's setting, and the recording meter holds still when the phone asks for reduced motion.
-The typeface is Cantarell, under the SIL Open Font License (`cantarell-OFL.txt`, served beside
-the app).
+`phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll
+with the browser's own scrolling, and the dock on a layer of its own, the only part that redraws
+while recording. The text box and the microphone picker are the browser's own, placed where
+the module leaves room, and every control has an invisible element of its own for the keyboard
+and screen readers. Light and dark follow the phone's setting, and the recording meter holds
+still when the phone asks for reduced motion. The typeface is Cantarell, under the SIL Open Font
+License (`cantarell-OFL.txt`, served beside the app).
 
 **Microphone.** Dictation records with echo cancellation off, because it opens the microphone
 on the call path, and noise suppression and automatic gain on. Chrome on Android may resolve

@@ -2,8 +2,9 @@
  *
  * The content, top to bottom: what is waiting, the note field and Send,
  * the captures waiting to upload, the recent items and the settings. The
- * dock, the destinations and the record bar, stays at the bottom of the
- * viewport where a thumb rests, over the content as it scrolls. */
+ * dock, the destinations and the record bar, is laid out apart: the host
+ * holds it at the bottom of the viewport where a thumb rests, over the
+ * content as it scrolls. */
 
 #include "kit.h"
 
@@ -15,7 +16,6 @@ enum {
     DOCK_TOP = 14,     /* the dock's padding above the destinations */
     DOCK_GAP = 12,     /* between the destinations and the record bar */
     DOCK_BOTTOM = 18,
-    DOCK_LAYER = 1,    /* the dock draws over the content */
     BAR_RADIUS = 24,
     BUCKET_MS = 80,    /* the trace keeps the loudest level of each bucket */
     HISTORY = 256,     /* buckets kept */
@@ -371,28 +371,20 @@ static float dock_height(const packing *p) {
     return DOCK_TOP + chips + BAR + DOCK_BOTTOM;
 }
 
-static void dock(float width, float height, float scroll, const packing *p) {
-    float tall = dock_height(p), top = scroll + height - tall;
+static void dock(float width, const packing *p) {
     Clay_ElementId id = CLAY_ID("dock");
     int32_t group = scene_node(KIT_ROLE_GROUP, KIT_OVER, -1, 0, CLAY_STRING("Capture"), id);
-    scene_cover(top);
-    scene_layer(DOCK_LAYER);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(tall)},
+          .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(dock_height(p))},
                      .padding = {PAD, PAD, DOCK_TOP, DOCK_BOTTOM}, .childGap = DOCK_GAP,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM},
-          .backgroundColor = tone(KIT_PAPER),
-          .floating = {.attachTo = CLAY_ATTACH_TO_ROOT, .offset = {0, top}, .zIndex = DOCK_LAYER}}) {
-        /* Its edge: a floating element is placed after the elements of
-         * lower layers, so it takes the dock's layer to see where the dock
-         * is this frame. */
+          .backgroundColor = tone(KIT_PAPER)}) {
+        /* Its edge, over the padding above the destinations. */
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(1)}},
-              .backgroundColor = tone(KIT_RULE),
-              .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .zIndex = DOCK_LAYER}}) {}
+              .backgroundColor = tone(KIT_RULE), .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {}
         destinations(p, group);
         record_bar(width - 2 * PAD, group);
     }
-    scene_layer(0);
 }
 
 /* The lists ------------------------------------------------------------ */
@@ -885,18 +877,20 @@ static void settings(void) {
 
 const uint32_t *ui_palette(const tray_state *state) { return state->flags & KIT_DARK ? DARK : LIGHT; }
 
-void ui_frame(const tray_state *state, float width, float height, float scroll) {
+void ui_content(const tray_state *state, float width) {
     S = state;
     P = ui_palette(state);
     width_now = width;
     packing p = pack(width - 2 * PAD);
+    /* Room at the end for the dock, so the last of the content scrolls
+     * clear of it. */
     float below = dock_height(&p) + 24;
-    CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(height)},
+    CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(0)},
                                               .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         capture();
-        /* The dock floats, so its place here puts its controls next to
-         * the note's in the reading and focus order without moving any. */
-        dock(width, height, scroll, &p);
+        /* The dock's controls come next to the note's in the reading and
+         * focus order. */
+        scene_dock();
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                          .padding = {PAD, PAD, 28, (uint16_t)below}, .childGap = 32,
                          .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
@@ -905,6 +899,13 @@ void ui_frame(const tray_state *state, float width, float height, float scroll) 
             settings();
         }
     }
+}
+
+void ui_dock(const tray_state *state, float width) {
+    S = state;
+    P = ui_palette(state);
+    packing p = pack(width - 2 * PAD);
+    dock(width, &p);
 }
 
 double ui_wake(const tray_state *state) {

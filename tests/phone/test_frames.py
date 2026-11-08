@@ -1,0 +1,266 @@
+"""The phone app's frame paths, driven in a headless browser emulating a
+phone: what a scroll, a fling, rest and a recording cost the main thread,
+and what the tiles hold.
+
+The module's exports and imports and the canvas drawing calls are counted by
+wrappers the test injects before the page loads, never by the page."""
+
+import math
+import time
+
+WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
+
+PROBE = r"""
+(() => {
+  const probe = window.__probe = {calls: {}, drawn: []};
+  const count = (name) => { probe.calls[name] = (probe.calls[name] ?? 0) + 1; };
+  const counted = (name, fn) => function (...args) { count(name); return fn.apply(this, args); };
+  const wrapInstance = (instance) => {
+    const exports = {};
+    for (const [name, value] of Object.entries(instance.exports)) {
+      exports[name] = typeof value === "function" ? counted(name, value) : value;
+    }
+    return {exports};
+  };
+  const instantiate = WebAssembly.instantiate;
+  WebAssembly.instantiate = async function (source, imports) {
+    const kit = {};
+    for (const [name, fn] of Object.entries(imports.kit)) kit[name] = counted(name, fn);
+    const made = await instantiate.call(this, source, {...imports, kit});
+    if (made instanceof WebAssembly.Instance) return wrapInstance(made);
+    return {module: made.module, instance: wrapInstance(made.instance)};
+  };
+  const canvas = CanvasRenderingContext2D.prototype;
+  for (const name of ["fillRect", "clearRect", "fill", "stroke", "fillText", "drawImage"]) {
+    const fn = canvas[name];
+    canvas[name] = function (...args) {
+      count("draw");
+      const where = this.canvas.id || `tile ${this.canvas.style.top}`;
+      if (name === "fillRect" && args[0] === 0 && args[1] === 0) probe.drawn.push(where);
+      return fn.apply(this, args);
+    };
+  }
+})();
+"""
+RESET = "window.__probe.calls = {}; window.__probe.drawn = []"
+SEEN = "({calls: window.__probe.calls, drawn: window.__probe.drawn})"
+LAYOUT = ("kit_layout", "kit_frame")  # the module's layout, by either name
+SCROLLER = "document.getElementById('scroller')"
+LIVE_TILES = """[...document.querySelectorAll('#tiles canvas')]
+  .filter((c) => c.width > 0).map((c) => c.style.top)"""
+
+
+def frames(phone, count=2):
+    """Waits for COUNT display frames."""
+    phone.browser.evaluate(
+        "new Promise((done) => { let n = COUNT; const next = () => --n > 0 ?"
+        " requestAnimationFrame(next) : done(); requestAnimationFrame(next); })".replace(
+            "COUNT", str(count)
+        )
+    )
+
+
+def emulate(phone, height=HEIGHT):
+    phone.browser.call(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": WIDTH,
+            "height": height,
+            "deviceScaleFactor": DENSITY,
+            "mobile": True,
+        },
+    )
+
+
+def open_phone(phone, items=0, long=False, queue=0, destinations=None):
+    p = phone(**({"destinations": destinations} if destinations else {}))
+    p.inject(PROBE)
+    emulate(p)
+    p.browser.call(
+        "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}
+    )
+    words = "we went over the garden plan again and moved the beans to the south fence "
+    for n in range(items):
+        body = f"note {n}: " + (words * 8 + "\n\n" + words * 4 if long else "short")
+        p.note(body)
+    p.open()
+    if queue:
+        p.proxy.fail_puts = True
+        p.browser.evaluate(
+            """import('/queue.js').then(async (q) => {
+                 for (let i = 0; i < COUNT; i++) {
+                   const id = `20261108T1200${String(i).padStart(2, '0')}Z-test`;
+                   await q.addText({id, text: `entry ${i}`, hint: null,
+                                    created: '2026-11-08T12:00:00Z'});
+                   await q.update(id, {state: 'refused', error: 'refused for the test'});
+                 }
+               })""".replace("COUNT", str(queue))
+        )
+    p.browser.wait_for(
+        f"[...document.querySelectorAll('#tree li')].length >= {items + queue}",
+        what="the rows",
+    )
+    time.sleep(0.5)
+    frames(p, 3)
+    return p
+
+
+def fling(phone, distance, step=60):
+    """A finger dragged DISTANCE pixels up the screen (negative: down),
+    STEP pixels a display frame, and lifted while moving, so the scroller
+    flings on; waits until it holds still."""
+    browser = phone.browser
+    y = 600 if distance > 0 else 150
+    sign = -1 if distance > 0 else 1
+    touch = "Input.dispatchTouchEvent"
+    browser.call(
+        touch, {"type": "touchStart", "touchPoints": [{"x": WIDTH / 2, "y": y}]}
+    )
+    for _ in range(abs(distance) // step):
+        y += sign * step
+        browser.call(
+            touch, {"type": "touchMove", "touchPoints": [{"x": WIDTH / 2, "y": y}]}
+        )
+        time.sleep(1 / 60)
+    browser.call(touch, {"type": "touchEnd", "touchPoints": []})
+    last, still = None, 0
+    while still < 4:
+        time.sleep(0.05)
+        offset = browser.evaluate(f"{SCROLLER}.scrollTop")
+        still = still + 1 if offset == last else 0
+        last = offset
+    return last
+
+
+def module_calls(calls):
+    return {
+        name: n for name, n in calls.items() if name.startswith(("kit_", "measure"))
+    }
+
+
+def test_a_scroll_costs_the_main_thread_nothing(phone):
+    """With the state unchanged and every tile near the viewport drawn, a
+    programmatic scroll and a touch fling, down and back, call nothing in
+    the module (no layout, no measure_text) and draw nothing on any canvas.
+    Rejects a screen laid out and redrawn on each scroll."""
+    p = open_phone(phone, items=8)
+    end = p.browser.evaluate(f"{SCROLLER}.scrollHeight - {SCROLLER}.clientHeight")
+    assert end > 200
+    for offset in (end, 0):
+        p.browser.evaluate(f"{SCROLLER}.scrollTo(0, {offset})")
+        frames(p)
+    p.browser.evaluate(RESET)
+    for offset in (end // 2, end, 0):
+        p.browser.evaluate(f"{SCROLLER}.scrollTo(0, {offset})")
+        frames(p)
+    assert fling(p, 300) > 0
+    fling(p, -300)
+    seen = p.browser.evaluate(SEEN)
+    assert seen["calls"] == {}, seen
+
+
+def test_a_fling_draws_only_the_tiles_it_brings_near(phone):
+    """On a page many viewports long, a fling lays nothing out, measures no
+    text and draws each tile it brings near the viewport once, and none it
+    found drawn. Rejects redrawing on every scroll frame and redrawing the
+    tiles already drawn."""
+    p = open_phone(phone, items=20, long=True, queue=12)
+    before = set(p.browser.evaluate(LIVE_TILES))
+    p.browser.evaluate(RESET)
+    assert fling(p, 540) > HEIGHT
+    seen = p.browser.evaluate(SEEN)
+    assert not [
+        name for name in seen["calls"] if name in LAYOUT or name.startswith("measure")
+    ]
+    assert "kit_dock" not in seen["calls"]
+    drawn = seen["drawn"]
+    assert drawn and all(where.startswith("tile ") for where in drawn), drawn
+    assert len(drawn) == len(set(drawn))
+    assert not {where.removeprefix("tile ") for where in drawn} & before
+
+
+def test_the_drawing_moves_with_the_note_field(phone):
+    """Through a programmatic scroll, read before any frame can run, and
+    through each frame of a fling, the canvas that draws the content around
+    the note field keeps its offset from the field: the browser scrolls the
+    two together. Rejects a canvas fixed to the viewport and redrawn a frame
+    later at the new offset."""
+    p = open_phone(phone, items=12)
+    offsets = p.browser.evaluate(
+        """(() => {
+             const field = document.getElementById('text');
+             const scroller = document.getElementById('scroller');
+             const box = field.getBoundingClientRect();
+             const under = [...document.querySelectorAll('canvas')].find((c) => {
+               const r = c.getBoundingClientRect();
+               return r.top <= box.top && r.bottom >= box.top && r.height > 0;
+             });
+             const offset = () => under.getBoundingClientRect().top - field.getBoundingClientRect().top;
+             const seen = [offset()];
+             for (const top of [40, 90, 150]) { scroller.scrollTo(0, top); seen.push(offset()); }
+             scroller.scrollTo(0, 0);
+             window.__offsets = [];
+             const watch = () => { window.__offsets.push(offset()); requestAnimationFrame(watch); };
+             requestAnimationFrame(watch);
+             return seen;
+           })()"""
+    )
+    assert len(set(offsets)) == 1, offsets
+    fling(p, 240, step=20)
+    during = p.browser.evaluate("window.__offsets")
+    assert len(during) > 10 and len(set(during)) == 1, set(during)
+
+
+def test_at_rest_nothing_draws_and_recording_draws_only_the_dock(phone):
+    """At rest a second passes with no call into the module and no canvas
+    drawing. While recording, the content is not laid out again and only
+    the dock's canvas is drawn, at most once a display frame. Rejects a busy
+    loop at rest and the whole screen redrawn while recording."""
+    p = open_phone(phone, items=8)
+    p.browser.evaluate(RESET)
+    time.sleep(1)
+    assert p.browser.evaluate(SEEN)["calls"] == {}
+
+    p.press("Start recording")
+    p.browser.wait_for("document.body.dataset.recording === 'true'")
+    time.sleep(0.5)
+    p.browser.evaluate(RESET)
+    count = p.browser.evaluate(
+        """new Promise((done) => { let n = 0; const start = performance.now();
+             const tick = () => { n++; if (performance.now() - start < 1000)
+               requestAnimationFrame(tick); else done(n); };
+             requestAnimationFrame(tick); })"""
+    )
+    seen = p.browser.evaluate(SEEN)
+    p.press("Stop recording")
+    assert not [name for name in seen["calls"] if name in LAYOUT]
+    drawn = seen["drawn"]
+    assert drawn and set(drawn) == {"dock"}, set(drawn)
+    assert len(drawn) <= count + 1
+
+
+def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
+    """Scrolled from top to bottom of a page many viewports long, at a
+    device pixel ratio of 3.5, the tiles' backing stores never hold more
+    than ceil((viewport height + 2 KEEP) / TILE) + 1 tiles' worth of pixels,
+    and the far tiles give theirs up. Rejects keeping every tile drawn."""
+    p = open_phone(phone, items=20, long=True, queue=12)
+    tile, keep = p.browser.evaluate("import('/host.js').then((h) => [h.TILE, h.KEEP])")
+    viewport = p.browser.evaluate(f"{SCROLLER}.clientHeight")
+    content = p.browser.evaluate(f"{SCROLLER}.scrollHeight")
+    assert content > viewport + 4 * keep
+    per_tile = round(WIDTH * DENSITY) * round(tile * DENSITY)
+    bound = (math.ceil((viewport + 2 * keep) / tile) + 1) * per_tile
+    held = []
+    for top in range(0, content, 300):
+        p.browser.evaluate(f"{SCROLLER}.scrollTo(0, {top})")
+        frames(p)
+        held.append(
+            p.browser.evaluate(
+                "[...document.querySelectorAll('#tiles canvas')]"
+                ".reduce((sum, c) => sum + c.width * c.height, 0)"
+            )
+        )
+    assert max(held) <= bound, (max(held), bound)
+    assert min(held) > 0
+    assert len(p.browser.evaluate(LIVE_TILES)) < math.ceil(content / tile)

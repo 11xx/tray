@@ -470,7 +470,8 @@ function bind() {
 
 async function start() {
   app.host = await startHost({
-    canvas: $("screen"),
+    tiles: $("tiles"),
+    dock: $("dock"),
     scroller: $("scroller"),
     content: $("content"),
     tree: $("tree"),

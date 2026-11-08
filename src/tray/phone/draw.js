@@ -1,8 +1,9 @@
-// Draws a frame's commands (phone/kit/kit.h) on a 2D canvas whose backing
-// store is the viewport's size times the device pixel ratio, so lines and
-// text land on device pixels. Text is drawn a line at a time, as layout
-// broke it, from a start and a baseline rounded to device pixels, with the
-// font's box centred on the command's line box.
+// Draws commands (phone/kit/kit.h) on 2D canvases whose backing stores are
+// their CSS size times the device pixel ratio, so lines and text land on
+// device pixels. A canvas shows one band of the commands' plane: a tile of
+// the content, or the dock. Text is drawn a line at a time, as layout broke
+// it, from a start and a baseline rounded to device pixels, with the font's
+// box centred on the command's line box.
 
 export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
 const COMMAND = 48, HEADER = 16;
@@ -10,9 +11,10 @@ const COMMAND = 48, HEADER = 16;
 export const css = (rgba) =>
   `rgba(${rgba >>> 24},${(rgba >>> 16) & 255},${(rgba >>> 8) & 255},${(rgba & 255) / 255})`;
 
-/** The commands of the frame header at ADDRESS in MEMORY:
- *  {contentHeight, background, cover, commands: [{kind, x, y, w, h, color,
- *  radius, size, weight, text}]}. */
+/** The commands of the frame header at ADDRESS in MEMORY: {height,
+ *  background, commands: [{kind, x, y, w, h, color, radius, size, weight,
+ *  text, key}]}, where key is the same string for commands that draw the
+ *  same. */
 export function readFrame(memory, address) {
   const view = new DataView(memory.buffer);
   const bytes = new Uint8Array(memory.buffer);
@@ -24,48 +26,61 @@ export function readFrame(memory, address) {
     const f = (o) => view.getFloat32(at + o, true);
     const u = (o) => view.getUint32(at + o, true);
     const kind = u(0);
-    commands.push({
+    const command = {
       kind, x: f(4), y: f(8), w: f(12), h: f(16), color: u(20), radius: f(24), size: f(28),
       weight: u(32),
       text: kind === TEXT ? decoder.decode(bytes.subarray(u(36), u(36) + u(40))) : "",
-    });
+    };
+    const {x, y, w, h, color, radius, size, weight, text} = command;
+    command.key = `${kind} ${x} ${y} ${w} ${h} ${color} ${radius} ${size} ${weight} ${text}`;
+    commands.push(command);
   }
   return {
-    contentHeight: view.getFloat32(address + 4, true),
+    height: view.getFloat32(address + 4, true),
     background: view.getUint32(address + 8, true),
-    cover: view.getFloat32(address + 12, true),
     commands,
   };
 }
 
-/** A drawer for CANVAS in the font family FAMILY. */
-export function drawer(canvas, family) {
-  const ctx = canvas.getContext("2d");
+/** A drawer of commands in the font family FAMILY. */
+export function drawer(family) {
+  const contexts = new WeakMap();
   const drops = new Map();
+  const measurer = new OffscreenCanvas(1, 1).getContext("2d");
   // How far below the middle of its line a font's baseline sits, with the
   // font's ascent and descent centred on the line.
   const dropOf = (font) => {
     let drop = drops.get(font);
     if (drop === undefined) {
-      const m = ctx.measureText("Hg");
+      measurer.font = font;
+      const m = measurer.measureText("Hg");
       drop = (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2;
       drops.set(font, drop);
     }
     return drop;
   };
 
-  return function draw(frame, width, height, density) {
+  /** Draws COMMANDS on CANVAS, which shows the band of their plane from y
+   *  TOP that is WIDTH by HEIGHT, at DENSITY device pixels a CSS pixel, over
+   *  BACKGROUND. The canvas is opaque. */
+  return function draw(canvas, commands, background, top, width, height, density) {
     const w = Math.round(width * density), h = Math.round(height * density);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
+    let ctx = contexts.get(canvas);
+    if (ctx === undefined) {
+      ctx = canvas.getContext("2d", {alpha: false});
+      contexts.set(canvas, ctx);
+    }
     const grid = (v) => Math.round(v * density) / density;
     ctx.setTransform(density, 0, 0, density, 0, 0);
-    ctx.fillStyle = css(frame.background);
+    ctx.fillStyle = css(background);
     ctx.fillRect(0, 0, width, height);
+    ctx.translate(0, -top);
     let clips = 0;
-    for (const c of frame.commands) {
+    for (const c of commands) {
       switch (c.kind) {
         case RECT:
           ctx.fillStyle = css(c.color);
@@ -88,7 +103,7 @@ export function drawer(canvas, family) {
           ctx.font = font;
           ctx.fillStyle = css(c.color);
           ctx.textBaseline = "alphabetic";
-          ctx.fillText(c.text, grid(c.x), grid(c.y + c.h / 2 + dropOf(font)));
+          ctx.fillText(c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
           break;
         }
         case CLIP:

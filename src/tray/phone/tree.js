@@ -1,11 +1,13 @@
 // The module's accessibility tree (phone/kit/kit.h) as DOM nodes over the
-// canvas: one element per node, nested as the nodes are, placed where the
+// canvases: one element per node, nested as the nodes are, placed where a
 // canvas draws it, with a real role and its name as its own text, and
-// invisible. Controls are <button>s, so focus, Enter, Space and a screen
-// reader's activation are the browser's own, and each click activates its
-// node. Each node keeps its element from frame to frame by its key, so
-// focus stays on a control while the screen changes around it, and only
-// what differs from the page is written.
+// invisible. The dock's node is fixed to the bottom of the viewport, over
+// the content and its layer, with the dock's controls inside it. Controls
+// are <button>s, so focus, Enter, Space and a screen reader's activation
+// are the browser's own, and each click activates its node. Each node
+// keeps its element from layout to layout by its key, so focus stays on a
+// control while the screen changes around it, and only what differs from
+// the page is written.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16;
@@ -42,7 +44,7 @@ const attribute = (e, key, value) => {
 };
 
 /** A mirror inside ROOT, whose controls call ACTIVATE(index) with their
- *  node's index in the last tree shown and PRESS(event, down) as a pointer
+ *  node's index in the last tree shown and PRESS(index, down) as a pointer
  *  goes down on them and comes up. FIELDS are the native fields, by
  *  kit_field: each takes its node's place and order, and is hidden, not
  *  removed, while its node is absent, so it keeps its value. */
@@ -62,13 +64,15 @@ export function mirror(root, activate, press, fields) {
       if (node.role === GROUP) e.setAttribute("role", "group");
       if (node.role === BUTTON || node.role === TOGGLE) {
         e.type = "button";
+        const index = () => indexOf.get(key);
         e.addEventListener("click", () => {
-          const index = indexOf.get(key);
-          if (index !== undefined) activate(index);
+          if (index() !== undefined) activate(index());
         });
-        e.addEventListener("pointerdown", (event) => press(event, true));
+        e.addEventListener("pointerdown", () => {
+          if (index() !== undefined) press(index(), true);
+        });
         for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
-          e.addEventListener(end, (event) => press(event, false));
+          e.addEventListener(end, () => press(index() ?? -1, false));
         }
       }
       shown.set(key, e);
@@ -100,8 +104,10 @@ export function mirror(root, activate, press, fields) {
       attribute(e, "aria-disabled", node.flags & DISABLED ? "true" : null);
       const outer = node.parent >= 0 ? boxes[node.parent] : {x: 0, y: 0};
       boxes[index] = node;
-      const layer = node.flags & OVER ? ";z-index:1" : "";
-      const place = `left:${node.x - outer.x}px;top:${node.y - outer.y}px;width:${node.w}px;height:${node.h}px${layer}`;
+      const size = `width:${node.w}px;height:${node.h}px`;
+      const place = node.flags & OVER
+        ? `position:fixed;left:0;bottom:0;${size};z-index:2`
+        : `left:${node.x - outer.x}px;top:${node.y - outer.y}px;${size}`;
       if (e.dataset.place !== place) {
         e.dataset.place = place;
         e.style.cssText = place;

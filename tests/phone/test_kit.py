@@ -31,7 +31,7 @@ def node():
 
 
 def run(node, steps):
-    """The frames the module draws for STEPS (see kit.mjs)."""
+    """The records kit.mjs makes of STEPS."""
     done = subprocess.run(
         [node, str(HARNESS), str(WASM)],
         input=json.dumps({"steps": steps}),
@@ -39,9 +39,9 @@ def run(node, steps):
         text=True,
         check=True,
     )
-    frames = json.loads(done.stdout)
-    assert all(frame["error"] == 0 for frame in frames)
-    return frames
+    records = json.loads(done.stdout)
+    assert all(record["error"] == 0 for record in records)
+    return records
 
 
 def state(**changes):
@@ -81,10 +81,10 @@ def drawn(command):
     return command["kind"] in (1, 2, 3)  # RECT, BORDER, TEXT
 
 
-def meter_bars(frame, bar):
+def meter_bars(record, bar):
     return [
         c
-        for c in frame["commands"]
+        for c in record["dock"]["commands"]
         if c["kind"] == 1 and c["w"] == STROKE and inside(c, bar) and c["h"] > 0
     ]
 
@@ -105,18 +105,24 @@ def test_recording_draws_a_timer_and_a_meter(node):
     levels = [(1000 + 40 * i, 0.9 if (i // 10) % 2 else 0.1) for i in range(176)]
     idle, recording = run(
         node,
-        [{"state": state()}, {"clock": 5000}, {"frame": [WIDTH, HEIGHT, 0]}]
+        [{"state": state()}, {"clock": 5000}, {"layout": WIDTH}]
         + recording_steps(levels)
-        + [{"clock": 8040}, {"frame": [WIDTH, HEIGHT, 0]}],
+        + [{"clock": 8040}, {"layout": WIDTH}],
     )
     rest = node_named(idle, "Start recording")
-    texts = [c["text"] for c in idle["commands"] if c["kind"] == 3 and inside(c, rest)]
+    texts = [
+        c["text"]
+        for c in idle["dock"]["commands"]
+        if c["kind"] == 3 and inside(c, rest)
+    ]
     assert "Record" in texts and not [t for t in texts if CLOCK.match(t)]
     assert meter_bars(idle, rest) == []
 
     bar = node_named(recording, "Stop recording")
     texts = [
-        c["text"] for c in recording["commands"] if c["kind"] == 3 and inside(c, bar)
+        c["text"]
+        for c in recording["dock"]["commands"]
+        if c["kind"] == 3 and inside(c, bar)
     ]
     assert [t for t in texts if CLOCK.match(t)] == ["0:07"]
     heights = [c["h"] for c in meter_bars(recording, bar)]
@@ -125,17 +131,15 @@ def test_recording_draws_a_timer_and_a_meter(node):
     assert recording["wake"] == 0 and idle["wake"] == -1
 
 
-@pytest.mark.parametrize("scroll", [0, 30])
-def test_the_note_field_is_the_gap_the_canvas_leaves(node, scroll):
+def test_the_note_field_is_the_gap_the_canvas_leaves(node):
     """kit_field_rect gives the note field's place in content coordinates:
-    the canvas draws nothing inside it, at any scroll, and the commands
-    around it come right up to it. Rejects a field rect that the canvas
-    draws over or that is not where the layout left room."""
-    [frame] = run(node, [{"state": state()}, {"frame": [WIDTH, HEIGHT, scroll]}])
+    the content's commands, in the same coordinates, draw nothing inside it,
+    and the commands around it come right up to it. Rejects a field rect
+    that the canvas draws over or that is not where the layout left room."""
+    [frame] = run(node, [{"state": state()}, {"layout": WIDTH}])
     x, y, w, h = frame["fields"][0]
     assert w > WIDTH / 2 and h > 96
-    y -= scroll
-    commands = [c for c in frame["commands"] if drawn(c)]
+    commands = [c for c in frame["content"]["commands"] if drawn(c)]
     assert not [c for c in commands if overlaps(c, x, y, w, h)]
     column = [c for c in commands if c["x"] < x + w and c["x"] + c["w"] > x]
     above = max(c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y)
@@ -163,9 +167,9 @@ def test_every_control_has_a_named_node(node):
         node,
         [
             {"state": state(queue=queue)},
-            {"frame": [WIDTH, HEIGHT, 0]},
+            {"layout": WIDTH},
             {"activate": "Settings"},
-            {"frame": [WIDTH, HEIGHT, 0]},
+            {"layout": WIDTH},
         ],
     )
     controls = {(n["role"], n["name"]) for n in frame["tree"] if n["role"] in (2, 3)}
@@ -207,9 +211,7 @@ def test_every_recent_row_keeps_its_details_under_long_transcripts(node):
         }
         for i in range(20)
     ]
-    [frame] = run(
-        node, [{"state": state(recent=recent)}, {"frame": [WIDTH, HEIGHT, 0]}]
-    )
+    [frame] = run(node, [{"state": state(recent=recent)}, {"layout": WIDTH}])
     rows = [n["name"] for n in frame["tree"] if n["role"] == 6 and "12:" in n["name"]]
     assert len(rows) == 20
     for i, name in enumerate(rows):
@@ -217,55 +219,110 @@ def test_every_recent_row_keeps_its_details_under_long_transcripts(node):
 
 
 def test_record_stays_at_the_bottom_whatever_the_scroll(node):
-    """The record bar and the destinations stay at the bottom of the
-    viewport as long content scrolls, drawn over it, and the frame says
-    where that cover starts so native fields are cut there. Rejects a
-    record control that scrolls out of reach."""
+    """The record bar and the destinations are laid out apart from the
+    content, in the dock: a group flagged to lie over the content, at the
+    dock's origin and as tall as the dock's commands, whose commands hold
+    the bar and the destinations and none of the content's text; and the
+    content ends with room for the dock, so its last row scrolls clear of
+    it. Rejects a record control laid out in the content, which scrolls out
+    of reach, and content held under the dock at the end of the scroll."""
     recent = [
         {"text": f"note {i}", "when": "12:00", "source": "text", "state": "open"}
         for i in range(20)
     ]
-    steps = [{"state": state(recent=recent)}]
-    steps += [{"frame": [WIDTH, HEIGHT, scroll]} for scroll in (0, 700)]
-    top, scrolled = run(node, steps)
-    assert top["contentHeight"] > HEIGHT + 700
-    places = []
-    for frame, scroll in ((top, 0), (scrolled, 700)):
-        bar = node_named(frame, "Start recording")
-        assert bar["y"] - scroll + bar["h"] <= HEIGHT
-        places.append((bar["x"], bar["y"] - scroll, bar["w"], bar["h"]))
-        dock = node_named(frame, "Capture")
-        assert frame["cover"] == dock["y"] - scroll
-        drawn_bar = [
-            c
-            for c in frame["commands"]
-            if c["kind"] == 1 and (c["x"], c["y"], c["w"], c["h"]) == places[-1]
+    [frame] = run(node, [{"state": state(recent=recent)}, {"layout": WIDTH}])
+    content, dock = frame["content"], frame["dock"]
+    assert content["height"] > HEIGHT + 700
+    group = node_named(frame, "Capture")
+    assert group["flags"] & 16  # over the content
+    assert (group["x"], group["y"], group["w"], group["h"]) == (
+        0,
+        0,
+        WIDTH,
+        dock["height"],
+    )
+    tree = frame["tree"]
+    docked = [n for n in tree if n["parent"] == tree.index(group)]
+    assert {n["name"] for n in docked} >= {"Destination", "Start recording"}
+    bar = node_named(frame, "Start recording")
+    assert 0 <= dock["height"] - (bar["y"] + bar["h"]) <= 24
+    drawn_bar = [
+        c
+        for c in dock["commands"]
+        if c["kind"] == 1
+        and (c["x"], c["y"], c["w"], c["h"]) == (bar["x"], bar["y"], bar["w"], bar["h"])
+    ]
+    assert drawn_bar
+    assert not [
+        c for c in dock["commands"] if c["kind"] == 3 and c["text"].startswith("note")
+    ]
+    last = max(c["y"] + c["h"] for c in content["commands"] if c["kind"] == 3)
+    assert last <= content["height"] - dock["height"]
+
+
+def test_text_is_measured_once(node):
+    """After the first layout, laying the same state out again asks the
+    host to measure no text, the cut long lines' widths included, and
+    laying the dock out alone through a recording measures only the timer's
+    text as each new second shows. Rejects measuring again on every layout,
+    which every recording frame would pay for."""
+    long = "and then we talked about the garden " * 8
+    recent = [
+        {"text": f"{i} {long}", "when": "12:00", "source": "voice", "state": "open"}
+        for i in range(20)
+    ]
+    queue = [
+        {"what": f"{i} {long}", "when": "12:01", "state": "ready"} for i in range(6)
+    ]
+    view = state(recent=recent, queue=queue)
+    ticks = range(1000, 4000, 100)
+    first, again, _recording, *docks = run(
+        node,
+        [{"state": view}, {"layout": WIDTH}, {"state": view}, {"layout": WIDTH}]
+        + [{"state": {**view, "flags": 4, "started": 1000.0}}, {"layout": WIDTH}]
+        + [step for at in ticks for step in ({"clock": at}, {"dock": True})],
+    )
+    assert first["measured"] > 0
+    assert again["measured"] == 0
+    seconds = len({(at - 1000) // 1000 for at in ticks})
+    assert sum(record["measured"] for record in docks) <= seconds
+
+
+def test_a_press_redraws_only_its_part(node):
+    """kit_press answers the part a pressed control lies in: the dock for
+    Record and a destination, the content for Send and Settings, and the
+    same part again as the pointer comes up; nothing when the press changes
+    nothing. Rejects a press on the dock that lays the content out again."""
+    records = run(
+        node,
+        [{"state": state()}, {"layout": WIDTH}]
+        + [
+            {"press": [name, down]}
+            for name in ("Start recording", "arc", "Send", "Settings")
+            for down in (True, False)
         ]
-        assert drawn_bar
-        later = frame["commands"][frame["commands"].index(drawn_bar[0]) :]
-        assert not [c for c in later if c["kind"] == 3 and c["text"].startswith("note")]
-    assert places[0] == places[1]
+        + [{"press": ["Recent", True]}],
+    )
+    shown = [record["shown"] for record in records[1:]]
+    assert shown == [2, 2, 2, 2, 1, 1, 1, 1, 0]
 
 
 def simulate(node, fps, until):
     """A recording run at FPS frames a second until UNTIL ms after its start,
-    the level changing every 400 ms; its last frame, drawn at UNTIL."""
+    the level changing every 400 ms, the dock laid out alone each frame; its
+    last frame, drawn at UNTIL, with the tree of its layout."""
     start, steps, at = 1000.0, [], 0.0
 
     def level(t):
         return (int(t // 400) % 5) / 4
 
-    steps.append({"state": state(flags=4, started=start)})
+    steps += [{"state": state(flags=4, started=start)}, {"layout": WIDTH}]
     while at < until:
-        steps += [
-            {"clock": start + at},
-            {"level": level(at)},
-            {"frame": [WIDTH, HEIGHT, 0]},
-        ]
+        steps += [{"clock": start + at}, {"level": level(at)}, {"dock": True}]
         at += 1000 / fps
-    steps += [{"clock": start + until}, {"level": level(until)}]
-    steps.append({"frame": [WIDTH, HEIGHT, 0]})
-    return run(node, steps)[-1]
+    steps += [{"clock": start + until}, {"level": level(until)}, {"dock": True}]
+    records = run(node, steps)
+    return {**records[-1], "tree": records[0]["tree"]}
 
 
 def test_the_timer_and_meter_follow_real_time_not_frames(node):
@@ -275,7 +332,11 @@ def test_the_timer_and_meter_follow_real_time_not_frames(node):
     slow, fast = simulate(node, 30, 5250), simulate(node, 120, 5250)
     bar = node_named(slow, "Stop recording")
     clocks = [
-        [c["text"] for c in f["commands"] if c["kind"] == 3 and CLOCK.match(c["text"])]
+        [
+            c["text"]
+            for c in f["dock"]["commands"]
+            if c["kind"] == 3 and CLOCK.match(c["text"])
+        ]
         for f in (slow, fast)
     ]
     assert clocks == [["0:05"], ["0:05"]]
@@ -419,7 +480,7 @@ def long_rows(count):
 
 
 def drawn_text(frame):
-    return " ".join(c["text"] for c in frame["commands"] if c["kind"] == 3)
+    return " ".join(c["text"] for c in frame["content"]["commands"] if c["kind"] == 3)
 
 
 def test_a_full_list_and_an_opened_note_fit_the_state_block(node):
@@ -435,7 +496,7 @@ def test_a_full_list_and_an_opened_note_fit_the_state_block(node):
     assert 10_000 < len(body.encode()) < 16_384
     recent = long_rows(100)
     view = state(recent=recent, expanded=0, body=body, stamp="Sun, Nov 8, 12:00 PM")
-    [frame] = run(node, [{"state": view}, {"frame": [WIDTH, 12000, 0]}])
+    [frame] = run(node, [{"state": view}, {"layout": WIDTH}])
     rows = [n for n in frame["tree"] if n["role"] == 6]
     assert len(rows) == 100
     for i, row in enumerate(rows):
@@ -452,7 +513,7 @@ def test_a_full_list_and_an_opened_note_fit_the_state_block(node):
         node,
         [
             {"state": {**view, "body": huge}},
-            {"frame": [WIDTH, 16000, 0]},
+            {"layout": WIDTH},
         ],
     )
     [shown] = [
@@ -477,11 +538,11 @@ def test_a_recent_row_is_a_disclosure_named_by_its_first_line(node):
         node,
         [
             {"state": state(recent=recent, flags=128)},
-            {"frame": [WIDTH, HEIGHT, 0]},
+            {"layout": WIDTH},
             {"state": state(recent=recent, expanded=1, bodyState="loading")},
-            {"frame": [WIDTH, HEIGHT, 0]},
+            {"layout": WIDTH},
             {"state": state(recent=recent, flags=128 | 256)},
-            {"frame": [WIDTH, HEIGHT, 0]},
+            {"layout": WIDTH},
         ],
     )
     buttons = [

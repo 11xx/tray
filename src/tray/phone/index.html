@@ -14,13 +14,14 @@
 <script type="module" src="/app.js"></script>
 </head>
 <body>
-<canvas id="screen" aria-hidden="true"></canvas>
 <main id="scroller">
   <div id="content">
+    <div id="tiles" aria-hidden="true"></div>
     <div id="tree"></div>
     <textarea id="text" aria-label="Note" placeholder="Type a note" autocomplete="off" hidden></textarea>
     <select id="mic-choice" aria-label="Microphone" hidden></select>
   </div>
+  <canvas id="dock" aria-hidden="true"></canvas>
 </main>
 <p id="status" role="status" aria-live="polite"></p>
 </body>

@@ -1,7 +1,7 @@
-/* The page around the canvas: the scroller, the accessibility mirror and the
-   native fields. The module draws everything else; its palette arrives as
-   the custom properties host.js sets, and these values stand in until the
-   first frame. */
+/* The page around the canvases: the scroller, the content's tiles, the
+   dock's layer, the accessibility mirror and the native fields. The module
+   draws everything else; its palette arrives as the custom properties
+   host.js sets, and these values stand in until the first frame. */
 
 :root {
   color-scheme: light dark;
@@ -33,13 +33,6 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
-#screen {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
 #scroller {
   position: fixed;
   inset: 0;
@@ -54,6 +47,34 @@ html, body {
   width: 100%;
 }
 
+/* The content's tiles scroll with it, under the mirror and the fields. */
+#tiles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#tiles canvas {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  display: block;
+}
+
+/* The dock's layer stays at the bottom of the viewport, over the content
+   and the fields, under the dock's mirror node, which takes its taps. */
+#dock {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 0;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+
 #tree, #tree * {
   margin: 0;
   padding: 0;
@@ -61,7 +82,7 @@ html, body {
   font: inherit;
 }
 
-/* Mirror nodes are invisible but present: the canvas draws what they say.
+/* Mirror nodes are invisible but present: the canvases draw what they say.
    Their text may run past their boxes unseen; the scroller clips it. */
 #tree .node {
   position: absolute;
