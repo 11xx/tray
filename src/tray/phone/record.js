@@ -127,7 +127,10 @@ export class Recording {
     });
     this.#recorder.start(TIMESLICE);
     this.#started = performance.now();
-    this.#meter(stream);
+    // The meter's audio graph is set up in a task of its own: with the
+    // recorder's, in one, it would hold a frame up.
+    await new Promise((next) => setTimeout(next));
+    if (this.#recorder.state !== "inactive") this.#meter(stream);
     document.addEventListener("visibilitychange", this.#onVisible);
     await this.#screen.hold();
   }
