@@ -190,14 +190,14 @@ function requestSync() {
     .catch(() => {});
 }
 
-async function upload() {
+async function upload({recent = true} = {}) {
   try {
     const waiting = await drain();
     if (waiting === 0 && app.status.error) say("");
   } catch (error) {
     say(`Upload failed: ${error.message}`, "error");
   }
-  await Promise.all([renderQueue(), renderRecent()]);
+  await Promise.all([renderQueue(), recent && renderRecent()]);
 }
 
 function captured() {
@@ -452,7 +452,7 @@ function bind() {
   $("text").addEventListener("input", render);
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
-  window.addEventListener("online", upload);
+  window.addEventListener("online", () => upload());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") changed();
   });
@@ -466,6 +466,10 @@ function bind() {
 }
 
 async function start() {
+  // The settings and the recent list are fetched while the screen loads;
+  // they show once it has.
+  const settings = refreshSettings();
+  const recent = renderRecent();
   app.host = await startHost({
     tiles: $("tiles"),
     dock: $("dock"),
@@ -481,7 +485,7 @@ async function start() {
     .catch(() => {});
   navigator.storage?.persist?.().catch(() => {});
   if (launch.action === "type") $("text").focus();
-  await Promise.all([refreshSettings(), renderMics()]);
+  await Promise.all([settings, renderMics()]);
   if (launch.action === "record") await toggleRecording();
   if (launch.shared) {
     const created = new Date();
@@ -491,7 +495,8 @@ async function start() {
     say("Shared item queued");
   }
   await queue.recover();
-  await upload();
+  await upload({recent: false});
+  await recent;
   listen();
   document.body.dataset.ready = "true";
 }

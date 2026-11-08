@@ -79,10 +79,6 @@ function tileCommands(commands) {
  *  ON_ACTION(action) carries out what an activation names; LEVEL() gives
  *  the meter's level, 0 to 1, or null when not recording. */
 export async function startHost({tiles, dock, scroller, content, tree, fields}, onAction, level) {
-  const compiled = fetch("/tray.wasm")
-    .then((response) => response.arrayBuffer())
-    .then((bytes) => WebAssembly.compile(bytes));
-  const [, module] = await Promise.all([loadFont(), compiled]);
   const family = `${FAMILY}, sans-serif`;
   const measurer = new OffscreenCanvas(1, 1).getContext("2d");
   const decoder = new TextDecoder();
@@ -102,7 +98,14 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       now_ms: () => performance.now(),
     },
   };
-  const instance = await WebAssembly.instantiate(module, imports);
+  // The module compiles as it downloads, while the font loads; a response
+  // that cannot stream, as a wrong content type, is taken whole.
+  const streamed = WebAssembly.instantiateStreaming(fetch("/tray.wasm"), imports)
+    .catch(async () => {
+      const response = await fetch("/tray.wasm");
+      return WebAssembly.instantiate(await response.arrayBuffer(), imports);
+    });
+  const [{instance}] = await Promise.all([streamed, loadFont()]);
   const kit = instance.exports;
   memory = kit.memory;
 

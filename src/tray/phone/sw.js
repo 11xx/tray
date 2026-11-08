@@ -1,8 +1,12 @@
 // The service worker: the app shell offline, and uploads through Background
 // Sync.
 //
-// Shell files are fetched from the network first and the cached copy is
-// refreshed with each answer, so a changed file needs no new cache name;
+// Shell files are answered from the cache at once, so the app opens without
+// waiting on the network, and fetched again REFRESH_DELAY later, once the
+// page's own requests have gone, to refresh the cached copy: the service's
+// ETag makes that a round trip with no body while the file is unchanged,
+// and a changed file shows from the next open.
+// A file not yet cached is fetched. A changed file needs no new cache name;
 // VERSION changes only when SHELL does. Nothing else is intercepted or
 // cached: /items, /items/<ID>, /settings, /readyz and the /events stream
 // always go to the network.
@@ -20,6 +24,7 @@ const SHELL = [
 // The page's own addresses, all served by index.html.
 const PAGES = new Set(["/", "/index.html", "/share"]);
 const SYNC_TAG = "tray-upload";
+const REFRESH_DELAY = 3000;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -34,24 +39,25 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
-async function networkFirst(request, key) {
+async function cacheFirst(event, key) {
   const cache = await caches.open(CACHE);
-  try {
-    const response = await fetch(request);
+  const cached = await cache.match(key);
+  const refresh = async () => {
+    const response = await fetch(event.request);
     if (response.ok) await cache.put(key, response.clone());
     return response;
-  } catch (error) {
-    const cached = await cache.match(key);
-    if (cached) return cached;
-    throw error;
-  }
+  };
+  if (cached === undefined) return refresh();
+  const later = new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY));
+  event.waitUntil(later.then(refresh).catch(() => {}));
+  return cached;
 }
 
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   const key = PAGES.has(url.pathname) ? "/index.html" : url.pathname;
-  if (SHELL.includes(key)) event.respondWith(networkFirst(event.request, key));
+  if (SHELL.includes(key)) event.respondWith(cacheFirst(event, key));
 });
 
 self.addEventListener("sync", (event) => {

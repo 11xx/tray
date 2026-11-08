@@ -26,14 +26,17 @@ PROBE = r"""
     }
     return {exports};
   };
-  const instantiate = WebAssembly.instantiate;
-  WebAssembly.instantiate = async function (source, imports) {
-    const kit = {};
-    for (const [name, fn] of Object.entries(imports.kit)) kit[name] = counted(name, fn);
-    const made = await instantiate.call(this, source, {...imports, kit});
-    if (made instanceof WebAssembly.Instance) return wrapInstance(made);
-    return {module: made.module, instance: wrapInstance(made.instance)};
-  };
+  for (const way of ["instantiate", "instantiateStreaming"]) {
+    const original = WebAssembly[way];
+    WebAssembly[way] = async function (source, imports) {
+      count(way);
+      const kit = {};
+      for (const [name, fn] of Object.entries(imports.kit)) kit[name] = counted(name, fn);
+      const made = await original.call(this, source, {...imports, kit});
+      if (made instanceof WebAssembly.Instance) return wrapInstance(made);
+      return {module: made.module, instance: wrapInstance(made.instance)};
+    };
+  }
   const canvas = CanvasRenderingContext2D.prototype;
   for (const name of ["fillRect", "clearRect", "fill", "stroke", "fillText", "drawImage"]) {
     const fn = canvas[name];

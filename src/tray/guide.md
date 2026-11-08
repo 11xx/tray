@@ -260,7 +260,8 @@ Uploads run when the app opens, when the phone comes back online, after each cap
 through Background Sync while the app is closed. A capture the service holds differently
 under its ID is marked `conflict`, and one it refuses is marked `refused` with the reason;
 both stay until retried or discarded. Anything else, an unreachable service included, is
-tried again later. The app itself opens offline.
+tried again later. The app opens from the phone's own copy, offline too, and an updated app
+shows from the next open.
 
 ## Emacs
 
