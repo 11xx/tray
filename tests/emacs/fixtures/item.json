@@ -6,8 +6,12 @@
  "created": "2026-11-05T08:15:00Z",
  "source": "phone",
  "hint": null,
- "state": "open",
- "targets": [],
+ "state": "filed",
+ "targets": [
+  "arc:tray::20261108T202417Z-phone-scroll-performance-todo.md",
+  "arc:tray::evd-7f3k",
+  "karst:lib:rec"
+ ],
  "triaged": null,
  "note": null,
  "purged": null,

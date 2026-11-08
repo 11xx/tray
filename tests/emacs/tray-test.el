@@ -28,13 +28,15 @@ killed afterwards."
            (append (list (concat "TRAY_STUB_LOG=" tray-test--log-file))
                    ,env
                    process-environment))
-          (tray-program (expand-file-name "stub-tray" tray-test--dir)))
+          (tray-program (expand-file-name "stub-tray" tray-test--dir))
+          (tray-arc-program (expand-file-name "stub-arc" tray-test--dir)))
      (unwind-protect
          (progn ,@body)
        (dolist (buffer (buffer-list))
          (when (or (member (buffer-name buffer)
                            (list tray-capture-buffer-name tray-list-buffer-name))
-                   (string-prefix-p "*tray: " (buffer-name buffer)))
+                   (string-prefix-p "*tray: " (buffer-name buffer))
+                   (string-prefix-p "*arc: " (buffer-name buffer)))
            (kill-buffer buffer)))
        (delete-file tray-test--log-file))))
 
@@ -392,6 +394,53 @@ Rejects discarding without consent."
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
       (tray-test--key "d"))
     (should-not (tray-test--calls "triage"))))
+
+(ert-deftest tray-test-arc-target-opens-read-only ()
+  "`a' in the list runs `arc journal show' on the item's arc target, its
+address without the kind, and shows the answer in a read-only buffer; in
+the read view it asks which of several arc targets, offering only arc's.
+A failing arc shows its error.  Rejects rebuilding or reshaping the
+address, offering other destinations' targets, and an editable copy of
+the entry."
+  (tray-test--with-stub nil
+    (tray-list)
+    (tray-test--goto-item "20261103T231620Z-a1b2")
+    (tray-test--key "a")
+    (let ((address "tray::20261108T202417Z-phone-scroll-performance-todo.md"))
+      (should (equal (alist-get 'argv (car (tray-test--calls "journal")))
+                     (list "journal" "show" address)))
+      (should (equal (buffer-name) (format "*arc: %s*" address)))
+      (should buffer-read-only)
+      (should (string-prefix-p (format "# Entry %s\n" address) (buffer-string))))
+    (with-current-buffer tray-list-buffer-name
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (should-error (tray-test--key "a") :type 'user-error)
+      (tray-test--key "RET"))
+    (set-buffer "*tray: 20261105T081500Z-c3d4*")
+    (let (offered)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &rest _)
+                   (setq offered collection)
+                   "tray::evd-7f3k")))
+        (tray-test--key "a"))
+      (should (equal offered
+                     '("tray::20261108T202417Z-phone-scroll-performance-todo.md"
+                       "tray::evd-7f3k"))))
+    (should (equal (buffer-name) "*arc: tray::evd-7f3k*"))
+    (should (equal (alist-get 'argv (car (last (tray-test--calls "journal"))))
+                   '("journal" "show" "tray::evd-7f3k")))))
+
+(ert-deftest tray-test-arc-target-failure-is-reported ()
+  "When arc fails, `a' signals arc's own message and opens no buffer.
+Rejects an empty entry buffer standing for a failure."
+  (tray-test--with-stub '("TRAY_STUB_FAIL=journal")
+    (tray-list)
+    (tray-test--goto-item "20261103T231620Z-a1b2")
+    (let ((err (should-error (tray-test--key "a") :type 'user-error)))
+      (should (string-match-p "arc: no journal entry at tray::" (cadr err))))
+    (should-not (seq-some (lambda (buffer)
+                            (string-prefix-p "*arc: " (buffer-name buffer)))
+                          (buffer-list)))))
 
 (defun tray-test--wait-until (predicate seconds)
   "Read events until PREDICATE returns non-nil or SECONDS pass.

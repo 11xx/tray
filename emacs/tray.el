@@ -20,14 +20,18 @@
 ;;
 ;; `tray-list' shows the notes in a tabulated list with what each holds:
 ;; `RET' opens a note's read view, `e' its file, `p' plays its first
-;; recording, `d' discards it, `g' refreshes and `/' filters.  While the
+;; recording, `a' opens its arc target, `d' discards it, `g' refreshes
+;; and `/' filters.  While the
 ;; list is open it refreshes itself whenever the items directory changes,
 ;; where Emacs has file notification.
 ;;
 ;; The read view shows a note's text, each recording with its transcript
 ;; and each photo, inline where Emacs can display it.  `RET' or `f' on a
-;; part visits its raw file, `p' plays a recording, `e' visits the note's
-;; file, `g' refreshes and `q' quits.
+;; part visits its raw file, `p' plays a recording, `a' opens the note's
+;; arc target, `e' visits the note's file, `g' refreshes and `q' quits.
+;;
+;; An arc target opens with `arc journal show ADDRESS' in a read-only
+;; buffer, through `tray-arc-program'.
 ;;
 ;; Every read and write goes through `tray-program'; the package parses
 ;; no item files.
@@ -50,6 +54,10 @@
   "The tray command line program."
   :type 'string)
 
+(defcustom tray-arc-program "arc"
+  "The arc command line program, which shows a target's journal entry."
+  :type 'string)
+
 (defcustom tray-audio-player '("mpv" "--no-video")
   "Command and arguments that play an audio file given as the last argument."
   :type '(repeat string))
@@ -60,6 +68,12 @@
   "Run `tray-program' with ARGS and return its standard output.
 INPUT, when non-nil, is a string sent on standard input.  A non-zero
 exit signals a `user-error' carrying the program's standard error."
+  (tray--run tray-program args input))
+
+(defun tray--run (program args &optional input)
+  "Run PROGRAM with ARGS and return its standard output.
+INPUT, when non-nil, is a string sent on standard input.  A non-zero
+exit signals a `user-error' carrying the program's standard error."
   (let ((stderr-file (make-temp-file "tray-stderr"))
         (coding-system-for-read 'utf-8-unix)
         (coding-system-for-write 'utf-8-unix))
@@ -67,9 +81,9 @@ exit signals a `user-error' carrying the program's standard error."
         (with-temp-buffer
           (let ((status
                  (if input
-                     (apply #'call-process-region input nil tray-program
+                     (apply #'call-process-region input nil program
                             nil (list t stderr-file) nil args)
-                   (apply #'call-process tray-program nil
+                   (apply #'call-process program nil
                           (list t stderr-file) nil args))))
             (unless (eql status 0)
               (user-error "%s"
@@ -77,7 +91,8 @@ exit signals a `user-error' carrying the program's standard error."
                                           (insert-file-contents stderr-file)
                                           (string-trim (buffer-string)))))
                             (if (string-empty-p stderr)
-                                (format "tray: %s exited with %s"
+                                (format "%s: %s exited with %s"
+                                        (file-name-nondirectory program)
                                         (car args) status)
                               stderr))))
             (buffer-string)))
@@ -247,6 +262,7 @@ Any text is accepted; an empty HINT clears it."
   :doc "Keymap for `tray-list-mode'."
   :parent tabulated-list-mode-map
   "RET" #'tray-list-open
+  "a" #'tray-list-arc
   "e" #'tray-list-edit
   "p" #'tray-list-play
   "d" #'tray-list-discard
@@ -468,6 +484,37 @@ directory does not exist."
         (tray--play audio)
       (message "Tray: this item has no recording"))))
 
+(defun tray--arc-addresses (item)
+  "Return the arc addresses of ITEM's targets: each `arc:' target without
+its kind."
+  (delq nil (mapcar (lambda (target)
+                      (and (string-prefix-p "arc:" target)
+                           (substring target (length "arc:"))))
+                    (alist-get 'targets item))))
+
+(defun tray-open-arc-target (item)
+  "Show ITEM's arc target with `arc journal show' in a read-only buffer.
+With several arc targets, read which one."
+  (let* ((addresses (tray--arc-addresses item))
+         (address (cond ((null addresses)
+                         (user-error "This item has no arc target"))
+                        ((null (cdr addresses)) (car addresses))
+                        (t (completing-read "Arc target: " addresses nil t))))
+         (text (tray--run tray-arc-program (list "journal" "show" address)))
+         (buffer (get-buffer-create (format "*arc: %s*" address))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text)
+        (goto-char (point-min)))
+      (special-mode))
+    (pop-to-buffer buffer)))
+
+(defun tray-list-arc ()
+  "Show the arc target of the item at point."
+  (interactive)
+  (tray-open-arc-target (tray-list--item)))
+
 (defun tray-list-discard ()
   "Discard the item at point after confirmation, then refresh."
   (interactive)
@@ -495,6 +542,7 @@ The match ignores case.  An empty FILTER shows every row."
   "RET" #'tray-view-open-part
   "f" #'tray-view-open-part
   "p" #'tray-view-play
+  "a" #'tray-view-arc
   "e" #'tray-view-edit
   "n" #'tray-view-next-part
   "TAB" #'tray-view-next-part)
@@ -611,6 +659,11 @@ naming its file."
     (if (and part (equal (alist-get 'kind part) "audio"))
         (tray--play part)
       (message "Tray: no recording here"))))
+
+(defun tray-view-arc ()
+  "Show the arc target of the item in view."
+  (interactive)
+  (tray-open-arc-target tray-view--item))
 
 (defun tray-view-edit ()
   "Visit the item's file."

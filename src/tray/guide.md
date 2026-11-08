@@ -266,15 +266,18 @@ header line lists them and names what is attached. A note of attached files alon
 text.
 
 `tray-list` lists the notes with what each holds: `RET` opens a note's read view, `e` its
-file, `p` plays its first recording, `d` discards it, `g` refreshes and `/` filters. An open
-list refreshes itself half a second after the items directory changes, whoever changed it,
+file, `p` plays its first recording, `a` opens its arc target, `d` discards it, `g`
+refreshes and `/` filters. An open list refreshes itself half a second after the items directory changes, whoever changed it,
 and keeps point on its note; this needs Emacs with file notification, and without it the
 list refreshes on `g` alone.
 
 The read view shows the note's text, each recording with its whole transcript, and each
 photo, inline where Emacs can display it and as its file name elsewhere. `n` moves to the
-next part, `RET` or `f` on a part visits its raw file, `p` plays a recording, `e` visits the
-note's file, `g` refreshes and `q` quits.
+next part, `RET` or `f` on a part visits its raw file, `p` plays a recording, `a` opens the
+note's arc target, `e` visits the note's file, `g` refreshes and `q` quits.
+
+An arc target opens with `arc journal show <address>` (`tray-arc-program`, default `arc`) in a
+read-only buffer; with several, `a` asks which.
 
 ## Transcription
 

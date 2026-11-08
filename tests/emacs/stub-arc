@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stand-in for the arc CLI in the Emacs tests: `arc journal show ADDRESS'.
+#
+# Each invocation appends {"argv":[...]} to $TRAY_STUB_LOG, as stub-tray
+# does, and prints a made-up entry naming ADDRESS.
+#
+#   TRAY_STUB_FAIL=journal   exit 1 with a message on stderr
+set -euo pipefail
+
+if [[ -n "${TRAY_STUB_LOG:-}" ]]; then
+  printf '{"argv":["%s","%s","%s"]}\n' "${1:-}" "${2:-}" "${3:-}" >>"$TRAY_STUB_LOG"
+fi
+if [[ "${TRAY_STUB_FAIL:-}" == "${1:-}" ]]; then
+  printf 'arc: no journal entry at %s\n' "${3:-}" >&2
+  exit 1
+fi
+if [[ "${1:-} ${2:-}" != "journal show" || $# -ne 3 ]]; then
+  printf 'arc: unexpected arguments\n' >&2
+  exit 2
+fi
+printf '# Entry %s\n\nThe phone list scrolls slowly past a hundred rows.\n' "$3"
