@@ -86,7 +86,10 @@ class Proxy:
     connection, so a stopped proxy leaves no live connection behind. An
     event stream is passed on as it arrives, until either side closes. It
     records each PUT it forwards. With fail_puts it answers PUTs 503 itself;
-    with tamper it rewrites the digest of each note's receipt."""
+    with tamper it rewrites the digest of each note's receipt. With shape, a
+    (seconds, bytes a second) pair, each answer waits a round trip and then
+    its turn on one link of that throughput, as a slow network would hold
+    it, the service worker's fetches included."""
 
     def __init__(self, upstream):
         self.upstream = upstream
@@ -95,6 +98,20 @@ class Proxy:
         self.puts = []
         self.fail_puts = False
         self.tamper = False
+        self.shape = None
+        self.link = threading.Lock()
+        self.link_free = 0.0
+
+    def hold(self, size):
+        """Waits as the shaped link would before SIZE bytes arrive."""
+        if self.shape is None:
+            return
+        latency, rate = self.shape
+        with self.link:
+            start = max(time.monotonic() + latency, self.link_free)
+            self.link_free = start + size / rate
+            until = self.link_free
+        time.sleep(max(0.0, until - time.monotonic()))
 
     def start(self):
         proxy = self
@@ -128,9 +145,11 @@ class Proxy:
                 upstream.request(self.command, self.path, body, headers)
                 response = upstream.getresponse()
                 if response.getheader("Content-Type") == "text/event-stream":
+                    proxy.hold(0)
                     self.stream(response, upstream)
                     return
                 data = response.read()
+                proxy.hold(len(data))
                 upstream.close()
                 if self.command == "PUT":
                     proxy.puts.append(
