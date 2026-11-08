@@ -7,7 +7,9 @@
  * declares the screen. JavaScript owns the data and every effect. It writes
  * what the screen shows into the state block, asks for frames, draws their
  * commands on a canvas, mirrors the tree as DOM nodes and carries out the
- * actions the module names.
+ * actions the module names. Keys, focus and screen readers reach the
+ * controls through the mirror's native elements, so the module takes no key
+ * events.
  *
  * Coordinates are CSS pixels. Commands are in viewport coordinates, with the
  * scroll offset already applied; tree nodes and field rects are in content
@@ -55,7 +57,8 @@ KIT_IMPORT(now_ms) double now_ms(void);
  * kit_field_rect(field) -> float[4]
  *   x, y, width and height of a native field in the last frame, in content
  *   coordinates; all zero while the field is not shown. The canvas draws
- *   nothing inside it.
+ *   nothing inside it but a layer over the content, from the frame's cover
+ *   down.
  *
  * kit_activate(node) -> action
  *   Activates tree node NODE, as a click, a key or a screen reader does,
