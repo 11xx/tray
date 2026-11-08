@@ -59,22 +59,44 @@ const app = {
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-function when(iso) {
-  const date = new Date(iso);
-  const time = date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
-  return date.toDateString() === new Date().toDateString()
-    ? time
-    : `${date.toLocaleDateString([], {month: "short", day: "numeric"})} ${time}`;
+// Dates as the screen shows them, formatted once each: formatting is slow,
+// and every render shows every row's. The formats and what counts as today
+// are made again when the day changes.
+const formats = {day: "", time: null, date: null, full: null, done: new Map()};
+
+function formatted(kind, iso) {
+  const today = new Date().toDateString();
+  if (formats.day !== today) {
+    formats.day = today;
+    formats.time = new Intl.DateTimeFormat([], {hour: "numeric", minute: "2-digit"});
+    formats.date = new Intl.DateTimeFormat([], {month: "short", day: "numeric"});
+    formats.full = new Intl.DateTimeFormat([], {
+      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    });
+    formats.done.clear();
+  }
+  const key = `${kind} ${iso}`;
+  let text = formats.done.get(key);
+  if (text === undefined) {
+    const date = new Date(iso);
+    if (kind === "when") {
+      const time = formats.time.format(date);
+      text = date.toDateString() === today ? time : `${formats.date.format(date)} ${time}`;
+    } else if (date.getFullYear() === new Date().getFullYear()) {
+      text = formats.full.format(date);
+    } else {
+      text = date.toLocaleString([], {
+        weekday: "short", month: "short", day: "numeric", year: "numeric",
+        hour: "numeric", minute: "2-digit",
+      });
+    }
+    formats.done.set(key, text);
+  }
+  return text;
 }
 
-function stamp(iso) {
-  const date = new Date(iso);
-  const sameYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleString([], {
-    weekday: "short", month: "short", day: "numeric", year: sameYear ? undefined : "numeric",
-    hour: "numeric", minute: "2-digit",
-  });
-}
+const when = (iso) => formatted("when", iso);
+const stamp = (iso) => formatted("stamp", iso);
 
 // The screen
 
