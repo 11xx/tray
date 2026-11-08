@@ -422,11 +422,15 @@ class Store:
             fields.update(width=width, height=height)
         return Part(**fields)
 
-    def triage(self, id, state=None, targets=(), note=None, now=None):
-        """Record a disposition: a state with its targets and note, or a note
-        alone, which leaves the item open."""
+    def triage(self, id, state=None, targets=(), note=None, now=None, amend=False):
+        """Record a disposition of an open item: a state with its targets and
+        note, or a note alone, which leaves the item open. With amend, correct
+        a triaged item's disposition instead: its state, targets and note are
+        replaced, and it is triaged again now."""
         targets = tuple(targets)
         note = one_line(note) if note is not None else None
+        if amend and state is None:
+            raise ValueError("amending needs the corrected state")
         if state is None:
             if targets or not note:
                 raise ValueError(
@@ -443,9 +447,13 @@ class Store:
                 )
         with self.locked():
             path, _, item = self.read(id)
-            if item.state != "open":
-                raise ValueError(f"item {id} is {item.state}, not open")
-            changes = {"note": note or item.note}
+            if amend and item.state == "open":
+                raise ValueError(f"item {id} is open; triage it without --amend")
+            if not amend and item.state != "open":
+                raise ValueError(
+                    f"item {id} is {item.state}, not open; --amend corrects it"
+                )
+            changes = {"note": note if amend else note or item.note}
             if state is not None:
                 changes.update(state=state, targets=targets, triaged=utc_now(now))
             updated = replace(item, **changes)

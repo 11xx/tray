@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -303,13 +304,53 @@ def test_triage_refuses_invalid_transitions(store, kwargs, message):
 
 
 def test_triage_refuses_an_item_that_is_not_open(store):
-    """Only an open item can be triaged. Rejects refiling a filed item."""
+    """Only an open item can be triaged without amend, and the refusal
+    names --amend. Rejects refiling a filed item by accident."""
     note(store, "x", id=ID)
     store.triage(ID, state="done", now=NOW)
     for kwargs in ({"state": "discarded"}, {"note": "more"}):
-        with pytest.raises(ValueError, match="not open"):
+        with pytest.raises(ValueError, match="not open; --amend"):
             store.triage(ID, **kwargs)
     assert store.get(ID).state == "done"
+
+
+def test_amend_replaces_a_triaged_disposition(store):
+    """amend replaces a triaged item's state, targets and note with those
+    given, dropping what it replaces, and sets triaged to now; the body and
+    every other property stay. It refuses an open item and a call without
+    a state. Rejects a correction that merges old and new targets, keeps a
+    stale note, or keeps the first triage time."""
+    note(store, "move the list\n", id=ID)
+    store.triage(
+        ID,
+        state="filed",
+        targets=["arc:tray::wrong.md", "karst:lib:rec"],
+        note="first try",
+        now=NOW,
+    )
+    filed = store.get(ID)
+    later = NOW + timedelta(days=2)
+    amended = store.triage(
+        ID, state="filed", targets=["arc:arc::right.md"], amend=True, now=later
+    )
+    assert (amended.state, amended.targets, amended.note) == (
+        "filed",
+        ("arc:arc::right.md",),
+        None,
+    )
+    assert amended.triaged == later
+    assert amended == replace(
+        filed, targets=("arc:arc::right.md",), note=None, triaged=later
+    )
+    assert store.get(ID) == amended
+    store.triage(ID, state="discarded", note="a duplicate", amend=True, now=later)
+    assert (store.get(ID).state, store.get(ID).targets) == ("discarded", ())
+    with pytest.raises(ValueError, match="corrected state"):
+        store.triage(ID, note="only a note", amend=True)
+    other = note(store, "still open")["id"]
+    with pytest.raises(ValueError, match="open; triage it without --amend"):
+        store.triage(other, state="done", amend=True)
+    assert store.get(other).state == "open"
 
 
 def test_a_note_alone_keeps_the_item_open(store):

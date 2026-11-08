@@ -169,7 +169,7 @@ def path(store, args, _config):
 
 
 def triage(store, args, _config):
-    item = store.triage(args.id, args.state, args.target, args.note)
+    item = store.triage(args.id, args.state, args.target, args.note, amend=args.amend)
     if args.json:
         emit(store.describe(item))
     else:
@@ -315,6 +315,11 @@ def parser():
         help="<kind>:<address>, the address as the destination printed it; repeatable",
     )
     triage.add_argument("--note", help="one line about the decision")
+    triage.add_argument(
+        "--amend",
+        action="store_true",
+        help="correct a triaged item: replace its state, targets and note",
+    )
     triage.add_argument("--json", action="store_true")
 
     purge = commands.add_parser(

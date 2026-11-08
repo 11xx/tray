@@ -331,6 +331,36 @@ def test_triage_and_list_through_the_cli(tray):
     assert refused.returncode == 1 and refused.stderr.startswith("tray: ")
 
 
+def test_triage_amend_corrects_a_filed_item_through_the_cli(tray):
+    """tray triage --amend replaces a filed item's targets and note and
+    sets triaged anew, while the same call without --amend is refused and
+    changes nothing. Rejects a CLI that refiles silently or cannot correct
+    a wrong target."""
+    tray("add", "--id", ID, "first")
+    first = tray(
+        "triage",
+        ID,
+        "--state",
+        "filed",
+        "--target",
+        "arc:tray::wrong.md",
+        "--note",
+        "filed",
+        "--json",
+    )
+    again = ["triage", ID, "--state", "filed", "--target", "arc:arc::right.md"]
+    refused = tray(*again, check=False)
+    assert refused.returncode == 1 and "--amend" in refused.stderr
+    assert tray("show", ID, "--json") == first
+    amended = tray(*again, "--amend", "--json")
+    assert (amended["state"], amended["targets"], amended["note"]) == (
+        "filed",
+        ["arc:arc::right.md"],
+        None,
+    )
+    assert amended["triaged"] >= first["triaged"]
+
+
 def test_list_skips_a_malformed_item_and_show_names_it(tray, tmp_path):
     """A malformed item file makes show fail naming the file and is skipped by
     list with one warning line. Rejects one bad file hiding the whole tray."""

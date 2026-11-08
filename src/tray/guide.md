@@ -86,7 +86,8 @@ kept.
   transcript; or its JSON contract.
 - `tray path ID`: print a note's file path, for opening in an editor.
 - `tray triage ID [--state filed|done|discarded] [--target REF]... [--note TEXT]`: record
-  where a note went.
+  where an open note went. `--amend` corrects a triaged note instead: its state, targets
+  and note are replaced by those given, and `triaged` becomes now.
 - `tray purge [--dry-run] [--json]`: delete old media (see The store), printing the purged
   note IDs and the orphan blobs.
 - `tray serve`: run the intake service in the foreground (see Service).
@@ -396,5 +397,10 @@ argv = ["tray", "list", "--open", "--json"]
 
    Then report where each item went.
 
+   When a recorded disposition is wrong, such as a target recorded wrong or an item filed
+   to the wrong place, correct it with `tray triage ID --amend --state ... --target ...
+   [--note TEXT]`, giving the whole corrected disposition: everything it replaces is
+   dropped. Without `--amend`, a triaged item is refused.
+
 9. **Never** edit an item's text or its file, or a transcript. Only `tray triage` changes an
-   item.
+   item's disposition.
