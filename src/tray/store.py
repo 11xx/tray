@@ -1,14 +1,37 @@
+"""The item store: a private directory whose files are replaced whole under a lock."""
+
 import fcntl
 import hashlib
-import json
 import os
+import re
+import secrets
 import shutil
-import tempfile
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-MAX_BODY = 256 * 1024
+from .item import (
+    ID_ALPHABET,
+    STATES,
+    TARGET,
+    Item,
+    check_body,
+    check_id,
+    duration_seconds,
+    format_duration,
+    iso_time,
+    one_line,
+    parse,
+    render,
+)
+
+ITEM_FILE = re.compile(r"(\d{8}T\d{6}Z-[0-9a-z]{4})\.(md|org)")
+TRIAGE_STATES = tuple(state for state in STATES if state != "open")
+
+
+class ConflictError(ValueError):
+    """An ID that already holds a different payload."""
 
 
 def sync_dir(path):
@@ -19,81 +42,266 @@ def sync_dir(path):
         os.close(fd)
 
 
+def utc_now(now=None):
+    return (now or datetime.now(UTC)).astimezone(UTC).replace(microsecond=0)
+
+
+def mint_id(now):
+    suffix = "".join(secrets.choice(ID_ALPHABET) for _ in range(4))
+    return f"{now:%Y%m%dT%H%M%SZ}-{suffix}"
+
+
+def receipt(item, created):
+    return {
+        "id": item.id,
+        "sha256": item.digest.removeprefix("sha256:") if item.digest else None,
+        "state": item.state,
+        "transcript": item.transcript,
+        "created": created,
+    }
+
+
 class Store:
-    def __init__(self, root):
+    def __init__(self, root, format="md"):
         self.root = Path(root).absolute()
+        self.format = format
 
     def path(self, *parts):
         path = self.root
         for part in ("", *parts):
             path = path / part
             if path.is_symlink():
-                raise ValueError("Symlinks are not supported in the handoff store")
+                raise ValueError(
+                    f"Symlinks are not supported in the tray store: {path}"
+                )
         return path
+
+    def check_root(self):
+        root = self.path()
+        if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+            raise ValueError(f"{root} must be owned by the current user with mode 0700")
 
     @contextmanager
     def locked(self):
         root = self.path()
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
-            raise ValueError("Store must be owned by the current user with mode 0700")
+        self.check_root()
+        for name in ("items", "audio"):
+            self.path(name).mkdir(exist_ok=True, mode=0o700)
         fd = os.open(self.path(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield
 
-    def save(self, key, title, markdown, project="", expected_revision=0):
-        self.document(key)
-        if not title.strip() or len(title) > 300 or len(project) > 100:
-            raise ValueError(
-                "A title of 1-300 characters and project up to 100 characters are required"
-            )
-        if not markdown.strip() or len(markdown.encode("utf-8")) > MAX_BODY:
-            raise ValueError("Markdown must be nonempty and at most 256 KiB")
-        if expected_revision < 0:
-            raise ValueError("expected_revision must be nonnegative")
-        with self.locked():
-            revisions = self.revisions(key)
-            latest = self.read(key) if revisions else None
-            content = {"title": title, "project": project, "markdown": markdown}
-            if latest and all(latest[k] == v for k, v in content.items()):
-                return {k: v for k, v in latest.items() if k != "markdown"}
-            current = revisions[-1] if revisions else 0
-            if current != expected_revision:
-                raise ValueError(
-                    f"Revision conflict: expected {expected_revision}, current {current}; read before revising"
-                )
-            revision = current + 1
-            if revision > 99999999:
-                raise ValueError("Revision limit reached")
-            metadata = {
-                "key": key,
-                "revision": revision,
-                "title": title,
-                "project": project,
-                "saved_at": datetime.now(UTC).isoformat(),
-                "sha256": hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
-            }
-            document = self.document(key)
-            document.mkdir(mode=0o700, exist_ok=True)
-            sync_dir(self.root)
-            pending = Path(tempfile.mkdtemp(prefix=".pending-", dir=document))
+    def write(self, path, data):
+        """Replace path with data atomically: an O_EXCL temp file beside it,
+        fsynced, renamed over it, then the directory fsynced."""
+        temp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.rename(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+        sync_dir(path.parent)
+
+    def item_path(self, id):
+        """The path of the item file with this ID, or None when there is none."""
+        check_id(id)
+        found = [
+            path
+            for fmt in ("md", "org")
+            if (path := self.path("items", f"{id}.{fmt}")).exists()
+        ]
+        if len(found) > 1:
+            raise ValueError(f"item {id} exists as both {found[0]} and {found[1]}")
+        return found[0] if found else None
+
+    def read(self, id):
+        """The item's path, raw bytes and parsed item."""
+        path = self.item_path(id)
+        if path is None:
+            raise ValueError(f"no item {id}")
+        return path, *self._load(path)
+
+    def _load(self, path):
+        raw = path.read_bytes()
+        try:
+            item = parse(raw, path.suffix[1:])
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        if item.id != path.stem:
+            raise ValueError(f"{path}: the ID property is {item.id}")
+        return raw, item
+
+    def get(self, id):
+        return self.read(id)[2]
+
+    def scan(self, on_error=None):
+        """Every item, oldest first. A malformed file raises, or is passed to
+        on_error as a message and skipped."""
+        if not self.path().exists():
+            return []
+        self.check_root()
+        items = self.path("items")
+        if not items.exists():
+            return []
+        found = []
+        for path in items.iterdir():
+            if not ITEM_FILE.fullmatch(path.name):
+                continue
             try:
-                for name, data in {
-                    "handoff.md": markdown,
-                    "metadata.json": json.dumps(metadata, ensure_ascii=False) + "\n",
-                }.items():
-                    fd = os.open(
-                        pending / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+                found.append(self._load(self.path("items", path.name))[1])
+            except (ValueError, OSError) as error:
+                if on_error is None:
+                    raise
+                on_error(str(error))
+        return sorted(found, key=lambda item: item.id)
+
+    def create(
+        self,
+        source,
+        body_text=None,
+        audio=None,
+        hint=None,
+        id=None,
+        duration=None,
+        now=None,
+    ):
+        """Store a new item from exactly one of body_text and audio bytes.
+        Repeating an ID with the same payload returns the stored receipt."""
+        if (body_text is None) == (audio is None):
+            raise ValueError("an item needs exactly one of text and audio")
+        if body_text is not None:
+            check_body(body_text)
+            if not body_text.strip():
+                raise ValueError("the text is empty")
+            payload = body_text.encode("utf-8")
+        else:
+            if not isinstance(audio, bytes) or not audio:
+                raise ValueError("the audio is empty")
+            payload = audio
+        digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+        if isinstance(duration, int):
+            duration = format_duration(duration)
+        now = utc_now(now)
+        fields = {
+            "created": now,
+            "source": source,
+            "hint": one_line(hint or "") or None,
+            "duration": duration,
+            "transcript": "none" if audio is None else "pending",
+            "state": "open",
+            "digest": digest,
+            "body": body_text or "",
+            "format": self.format,
+        }
+        if id is not None:
+            check_id(id)
+        with self.locked():
+            while id is None:
+                candidate = mint_id(now)
+                if self.item_path(candidate) is None:
+                    id = candidate
+            if audio is not None:
+                fields["audio"] = f"audio/{id}.webm"
+            item = Item(id=id, **fields)
+            existing = self.item_path(id)
+            if existing is not None:
+                stored = self._load(existing)[1]
+                if stored.digest != digest:
+                    raise ConflictError(
+                        f"item {id} already exists with a different payload"
                     )
-                    with os.fdopen(fd, "w", encoding="utf-8", newline="") as output:
-                        output.write(data)
-                        output.flush()
-                        os.fsync(output.fileno())
-                sync_dir(pending)
-                os.rename(pending, document / f"{revision:08d}")
-                sync_dir(document)
-            finally:
-                if pending.exists():
-                    shutil.rmtree(pending)
-            return metadata
+                return receipt(stored, created=False)
+            if audio is not None:
+                self.write(self.path("audio", f"{id}.webm"), audio)
+            self.write(self.path("items", f"{id}.{self.format}"), render(item))
+            return receipt(item, created=True)
+
+    def triage(self, id, state=None, targets=(), note=None, now=None):
+        """Record a disposition: a state with its targets and note, or a note
+        alone, which leaves the item open."""
+        targets = tuple(targets)
+        note = one_line(note) if note is not None else None
+        if state is None:
+            if targets or not note:
+                raise ValueError(
+                    "without a state, triage takes a note and nothing else"
+                )
+        elif state not in TRIAGE_STATES:
+            raise ValueError(f"state must be one of {', '.join(TRIAGE_STATES)}")
+        elif state == "filed" and not targets:
+            raise ValueError("filed needs at least one target")
+        for target in targets:
+            if not TARGET.fullmatch(target):
+                raise ValueError(
+                    f"invalid target {target!r}: expected kind:place:reference"
+                )
+        with self.locked():
+            path, _, item = self.read(id)
+            if item.state != "open":
+                raise ValueError(f"item {id} is {item.state}, not open")
+            changes = {"note": note or item.note}
+            if state is not None:
+                changes.update(state=state, targets=targets, triaged=utc_now(now))
+            updated = replace(item, **changes)
+            self.write(path, render(updated))
+            return updated
+
+    def purge(self, keep_days, now=None, dry_run=False, on_error=None):
+        """Delete the audio and transcriber output of items triaged more than
+        keep_days ago and record PURGED. Open and untriaged items are never
+        touched, and items themselves are kept. Returns the purged IDs."""
+        now = utc_now(now)
+        cutoff = now - timedelta(days=keep_days)
+        purged = []
+        with self.locked():
+            for item in self.scan(on_error):
+                if (
+                    item.state == "open"
+                    or item.triaged is None
+                    or item.triaged >= cutoff
+                    or item.purged is not None
+                ):
+                    continue
+                purged.append(item.id)
+                if dry_run:
+                    continue
+                audio = self.path("audio", f"{item.id}.webm")
+                output = self.path("audio", f"{item.id}.transcript")
+                audio.unlink(missing_ok=True)
+                if output.exists():
+                    shutil.rmtree(output)
+                sync_dir(self.path("audio"))
+                self.write(self.item_path(item.id), render(replace(item, purged=now)))
+        return purged
+
+    def describe(self, item, path):
+        """The item contract: show --json's object."""
+        audio = self.path("audio", f"{item.id}.webm")
+        output = self.path("audio", f"{item.id}.transcript")
+        return {
+            "schema": "tray-item/1",
+            "id": item.id,
+            "path": str(path),
+            "format": item.format,
+            "created": iso_time(item.created),
+            "source": item.source,
+            "hint": item.hint,
+            "state": item.state,
+            "targets": list(item.targets),
+            "triaged": item.triaged and iso_time(item.triaged),
+            "note": item.note,
+            "transcript": item.transcript,
+            "audio": str(audio) if audio.is_file() else None,
+            "duration": item.duration,
+            "duration_seconds": item.duration and duration_seconds(item.duration),
+            "transcriber_output": str(output) if output.is_dir() else None,
+            "purged": item.purged and iso_time(item.purged),
+            "digest": item.digest,
+            "body": item.body,
+        }
