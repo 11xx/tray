@@ -1,0 +1,47 @@
+{
+ "schema": "tray-item/2",
+ "id": "20261105T081500Z-c3d4",
+ "path": "/srv/tray/items/20261105T081500Z-c3d4.md",
+ "format": "md",
+ "created": "2026-11-05T08:15:00Z",
+ "source": "phone",
+ "hint": null,
+ "state": "open",
+ "targets": [],
+ "triaged": null,
+ "note": null,
+ "purged": null,
+ "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+ "first_line": "Pick up the prints",
+ "parts": [
+  {
+   "kind": "audio",
+   "blob": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "type": "audio/webm",
+   "size": 4096,
+   "duration": 42,
+   "width": null,
+   "height": null,
+   "transcript": "done",
+   "transcript_text": "Pick up the prints\n\nbefore the shop closes.\n",
+   "path": "/srv/tray/blobs/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.webm",
+   "transcriber_output": null,
+   "transcribe": null
+  },
+  {
+   "kind": "image",
+   "blob": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "type": "image/png",
+   "size": 80,
+   "duration": null,
+   "width": 4,
+   "height": 3,
+   "transcript": null,
+   "transcript_text": null,
+   "path": "@FIXTURES@/photo.png",
+   "transcriber_output": null,
+   "transcribe": null
+  }
+ ],
+ "text": ""
+}

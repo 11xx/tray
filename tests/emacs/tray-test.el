@@ -31,9 +31,11 @@ killed afterwards."
           (tray-program (expand-file-name "stub-tray" tray-test--dir)))
      (unwind-protect
          (progn ,@body)
-       (dolist (name (list tray-capture-buffer-name tray-list-buffer-name))
-         (when (get-buffer name)
-           (kill-buffer name)))
+       (dolist (buffer (buffer-list))
+         (when (or (member (buffer-name buffer)
+                           (list tray-capture-buffer-name tray-list-buffer-name))
+                   (string-prefix-p "*tray: " (buffer-name buffer)))
+           (kill-buffer buffer)))
        (delete-file tray-test--log-file))))
 
 (defun tray-test--log ()
@@ -121,6 +123,36 @@ Rejects an empty or placeholder hint reaching the program."
     (tray-test--key "C-c C-c")
     (should (equal (alist-get 'argv (car (tray-test--calls "add")))
                    '("add" "--source" "emacs")))))
+
+(ert-deftest tray-test-attach-sends-the-files ()
+  "C-c C-a attaches files, named in the header line, and C-c C-c sends
+each as an --attach option, even with no text; a prefix argument clears
+them.  Rejects attachments lost on send, and a note of files alone
+refused as empty."
+  (tray-test--with-stub nil
+    (let ((photo (expand-file-name "fixtures/photo.png" tray-test--dir))
+          (missing (expand-file-name "fixtures/no-such-file.png" tray-test--dir)))
+      (tray-capture)
+      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) photo)))
+        (tray-test--key "C-c C-a")
+        (tray-test--key "C-c C-a"))
+      (should (string-match-p "attached: photo.png, photo.png"
+                              (tray-test--render header-line-format)))
+      (should (string-match-p "C-c C-a attach"
+                              (tray-test--render header-line-format)))
+      (let ((current-prefix-arg '(4)))
+        (call-interactively #'tray-capture-attach))
+      (should (string-match-p "nothing attached"
+                              (tray-test--render header-line-format)))
+      (should-error (tray-capture-attach missing) :type 'user-error)
+      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) photo)))
+        (tray-test--key "C-c C-a"))
+      (tray-test--key "C-c C-c")
+      (let ((add (car (tray-test--calls "add"))))
+        (should (equal (alist-get 'argv add)
+                       (list "add" "--source" "emacs" "--attach" photo)))
+        (should (equal (alist-get 'stdin add) "")))
+      (should-not (get-buffer tray-capture-buffer-name)))))
 
 (ert-deftest tray-test-abort-sends-nothing ()
   "C-c C-k kills the capture buffer and never calls `tray add'.
@@ -256,24 +288,72 @@ mode that ignores the configuration."
       (error "No row for %s" id))))
 
 (ert-deftest tray-test-list-columns ()
-  "The list shows date, source, state, voice and text in that order.
-The date is local time, the voice column shows the duration, a pending
-transcript shows (transcribing) and an empty first line falls back to
-the bracketed hint.  Rejects column drift and UTC dates."
+  "The list shows date, source, state, holds and text in that order.
+The date is local time, the holds column says what the note holds with
+its recording's duration, a pending transcript shows (transcribing) and
+an empty first line falls back to the bracketed hint.  Rejects column
+drift and UTC dates."
   (tray-test--with-zone "<+03>-3"
     (tray-test--with-stub nil
       (tray-list)
       (should (eq major-mode 'tray-list-mode))
       (should (equal (mapcar #'car tabulated-list-format)
-                     '("Date" "Source" "State" "Voice" "Text")))
+                     '("Date" "Source" "State" "Holds" "Text")))
       (should (equal (tray-test--rows)
                      '(["2026-11-04 02:16" "cli" "open" ""
                         "Buy more coffee filters"]
-                       ["2026-11-05 11:15" "phone" "open" "0:42"
+                       ["2026-11-05 11:15" "phone" "open" "voice 0:42"
                         "(transcribing)"]
                        ["2026-11-07 22:02" "emacs" "open" "" "[karst]"])))
-      (should (string-match-p "2026-11-05 11:15 +phone +open +0:42 +(transcribing)"
-                              (buffer-string))))))
+      (should (string-match-p
+               "2026-11-05 11:15 +phone +open +voice 0:42 +(transcribing)"
+               (buffer-string))))))
+
+(ert-deftest tray-test-read-view-shows-transcripts-and-photos ()
+  "RET on a row opens the note's read view: its transcript in full and
+its photo, inline where images display and as a line naming the file
+where they do not; `f' on the photo visits its raw file and `e' the
+note's file.  Rejects a view without the transcript, a photo shown only
+as a path where Emacs can display it, and a raw file out of reach."
+  (tray-test--with-stub nil
+    (tray-list)
+    (tray-test--goto-item "20261105T081500Z-c3d4")
+    (tray-test--key "RET")
+    (should (eq major-mode 'tray-view-mode))
+    (should (equal (alist-get 'argv (car (tray-test--calls "show")))
+                   '("show" "20261105T081500Z-c3d4" "--json")))
+    (let ((text (buffer-string))
+          (photo (expand-file-name "fixtures/photo.png" tray-test--dir)))
+      (should (string-search "Pick up the prints\n\nbefore the shop closes.\n" text))
+      (should (string-search "Part 1: recording, audio/webm, 0:42, transcript done"
+                             text))
+      (should (string-search "Part 2: photo, image/png, 4x3" text))
+      (unless (display-images-p)
+        (should (string-search (format "[photo: %s]" photo) text)))
+      (goto-char (point-min))
+      (tray-test--key "n")
+      (tray-test--key "n")
+      (should (equal (alist-get 'kind (get-text-property (point) 'tray-part))
+                     "image"))
+      (let (visited)
+        (cl-letf (((symbol-function 'find-file)
+                   (lambda (file &rest _) (push file visited))))
+          (tray-test--key "f")
+          (tray-test--key "e"))
+        (should (equal visited
+                       (list "/srv/tray/items/20261105T081500Z-c3d4.md" photo)))))
+    (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t))
+              ((symbol-function 'image-type-available-p) (lambda (_) t)))
+      (revert-buffer)
+      (let ((shown nil))
+        (goto-char (point-min))
+        (while (not (eobp))
+          (when (eq (car-safe (get-text-property (point) 'display)) 'image)
+            (setq shown (get-text-property (point) 'display)))
+          (forward-char 1))
+        (should shown)
+        (should (equal (plist-get (cdr shown) :file)
+                       (expand-file-name "fixtures/photo.png" tray-test--dir)))))))
 
 (ert-deftest tray-test-list-discard-and-filter ()
   "`d' discards the item at point, and `/' filters rows until cleared.

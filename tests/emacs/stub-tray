@@ -61,6 +61,9 @@ case "$command_name" in
   list)
     cat "${TRAY_STUB_LIST:-$fixtures/list.json}"
     ;;
+  show)
+    sed -e "s|@FIXTURES@|${fixtures//|/\\|}|g" "$fixtures/item.json"
+    ;;
   triage)
     ;;
   *)

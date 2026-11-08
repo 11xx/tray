@@ -10,17 +10,24 @@
 
 ;; A front end to the `tray' command line program.
 ;;
-;; `tray-capture' opens a buffer for a new item.  `C-c C-c' sends its
-;; text to `tray add', `C-c C-k' aborts and `C-c C-h' sets the hint.
+;; `tray-capture' opens a buffer for a new note.  `C-c C-c' sends its
+;; text and attached files to `tray add', `C-c C-a' attaches a recording
+;; or photo, `C-c C-k' aborts and `C-c C-h' sets the hint.
 ;; When the capture runs in a frame named "tray-capture", finishing it
 ;; deletes that frame, so a window manager binding can open one with:
 ;;
 ;;   emacsclient -c -F '((name . "tray-capture"))' -e '(tray-capture)'
 ;;
-;; `tray-list' shows the items in a tabulated list: `RET' opens the item
-;; file, `p' plays its audio, `d' discards it, `g' refreshes and `/'
-;; filters.  While the list is open it refreshes itself whenever the
-;; items directory changes, where Emacs has file notification.
+;; `tray-list' shows the notes in a tabulated list with what each holds:
+;; `RET' opens a note's read view, `e' its file, `p' plays its first
+;; recording, `d' discards it, `g' refreshes and `/' filters.  While the
+;; list is open it refreshes itself whenever the items directory changes,
+;; where Emacs has file notification.
+;;
+;; The read view shows a note's text, each recording with its transcript
+;; and each photo, inline where Emacs can display it.  `RET' or `f' on a
+;; part visits its raw file, `p' plays a recording, `e' visits the note's
+;; file, `g' refreshes and `q' quits.
 ;;
 ;; Every read and write goes through `tray-program'; the package parses
 ;; no item files.
@@ -31,6 +38,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'tabulated-list)
+(require 'text-property-search)
 (require 'iso8601)
 
 (defgroup tray nil
@@ -106,16 +114,27 @@ exit signals a `user-error' carrying the program's standard error."
 (defvar-local tray--capture-frame nil
   "Frame the capture was opened in.")
 
+(defvar-local tray--capture-attachments nil
+  "Absolute file names attached to the capture, in the order attached.")
+
 (defvar-keymap tray-capture-mode-map
   :doc "Keymap for `tray-capture-mode'."
   "C-c C-c" #'tray-capture-finish
   "C-c C-k" #'tray-capture-abort
-  "C-c C-h" #'tray-capture-set-hint)
+  "C-c C-h" #'tray-capture-set-hint
+  "C-c C-a" #'tray-capture-attach)
 
 (defun tray--capture-header-line ()
   "Return the header line of the capture buffer."
-  (format "Tray | hint: %s | C-c C-c send | C-c C-k abort | C-c C-h hint"
-          (string-replace "%" "%%" (or tray--capture-hint "no hint"))))
+  (string-replace
+   "%" "%%"
+   (format "Tray | hint: %s | %s | C-c C-c send | C-c C-k abort | C-c C-h hint | C-c C-a attach"
+           (or tray--capture-hint "no hint")
+           (if tray--capture-attachments
+               (concat "attached: "
+                       (mapconcat #'file-name-nondirectory
+                                  tray--capture-attachments ", "))
+             "nothing attached"))))
 
 (define-minor-mode tray-capture-mode
   "Minor mode for the tray capture buffer.
@@ -158,19 +177,38 @@ The major mode follows the configured item format."
       (delete-frame frame))))
 
 (defun tray-capture-finish ()
-  "Send the buffer's text to tray, then close the capture.
-Whitespace-only text is not sent.  On failure the buffer stays."
+  "Send the buffer's text and attached files to tray, then close the capture.
+Whitespace-only text with nothing attached is not sent.  On failure the
+buffer stays."
   (interactive)
   (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-    (if (string-match-p "\\`[[:space:]]*\\'" text)
+    (if (and (string-match-p "\\`[[:space:]]*\\'" text)
+             (not tray--capture-attachments))
         (message "Tray: nothing to send")
       (let ((id (string-trim
                  (tray--call (append '("add" "--source" "emacs")
                                      (and tray--capture-hint
-                                          (list "--hint" tray--capture-hint)))
+                                          (list "--hint" tray--capture-hint))
+                                     (mapcan (lambda (file) (list "--attach" file))
+                                             tray--capture-attachments))
                              text))))
         (tray--capture-close)
         (message "Tray: %s" id)))))
+
+(defun tray-capture-attach (file)
+  "Attach FILE, a recording or photo, to the capture.
+With a prefix argument, remove every attachment instead."
+  (interactive
+   (list (and (not current-prefix-arg)
+              (read-file-name "Attach: " nil nil t))))
+  (if (null file)
+      (setq tray--capture-attachments nil)
+    (let ((name (expand-file-name file)))
+      (unless (file-regular-p name)
+        (user-error "Not a file: %s" name))
+      (setq tray--capture-attachments
+            (append tray--capture-attachments (list name)))))
+  (force-mode-line-update))
 
 (defun tray-capture-abort ()
   "Close the capture without sending it."
@@ -209,6 +247,7 @@ Any text is accepted; an empty HINT clears it."
   :doc "Keymap for `tray-list-mode'."
   :parent tabulated-list-mode-map
   "RET" #'tray-list-open
+  "e" #'tray-list-edit
   "p" #'tray-list-play
   "d" #'tray-list-discard
   "/" #'tray-list-filter)
@@ -220,13 +259,48 @@ Any text is accepted; an empty HINT clears it."
                           (encode-time (iso8601-parse created)))
     ""))
 
+(defun tray--duration (seconds)
+  "Return SECONDS as M:SS, or H:MM:SS from an hour."
+  (if (>= seconds 3600)
+      (format "%d:%02d:%02d" (/ seconds 3600) (% (/ seconds 60) 60) (% seconds 60))
+    (format "%d:%02d" (/ seconds 60) (% seconds 60))))
+
+(defun tray--parts-of (item kind)
+  "Return ITEM's parts of KIND, \"audio\" or \"image\"."
+  (seq-filter (lambda (part) (equal (alist-get 'kind part) kind))
+              (alist-get 'parts item)))
+
+(defun tray--count (count one many)
+  "Return COUNT of a thing called ONE, or MANY when COUNT is not 1."
+  (if (= count 1) one (format "%d %s" count many)))
+
+(defun tray-list--holds (item)
+  "Return what ITEM holds: its recordings with the first one's duration,
+and its photos."
+  (let* ((audio (tray--parts-of item "audio"))
+         (images (length (tray--parts-of item "image")))
+         (duration (and audio (alist-get 'duration (car audio))))
+         (words nil))
+    (when audio
+      (push (concat (tray--count (length audio) "voice" "voices")
+                    (if duration (concat " " (tray--duration duration)) ""))
+            words))
+    (when (> images 0)
+      (push (tray--count images "photo" "photos") words))
+    (string-join (nreverse words) ", ")))
+
 (defun tray-list--text (item)
-  "Return the text column for ITEM."
+  "Return the text column for ITEM: its first line, else the bracketed
+hint, else what stands in for a first line."
   (let ((first-line (alist-get 'first_line item))
-        (hint (alist-get 'hint item)))
+        (hint (alist-get 'hint item))
+        (states (mapcar (lambda (part) (alist-get 'transcript part))
+                        (tray--parts-of item "audio"))))
     (cond ((and first-line (not (string-empty-p first-line))) first-line)
           ((and hint (not (string-empty-p hint))) (format "[%s]" hint))
-          ((equal (alist-get 'transcript item) "pending") "(transcribing)")
+          ((member "pending" states) "(transcribing)")
+          ((member "failed" states) "(transcription failed)")
+          ((tray--parts-of item "image") "(photo)")
           (t ""))))
 
 (defun tray-list--entry (item)
@@ -235,7 +309,7 @@ Any text is accepted; an empty HINT clears it."
         (vector (tray-list--date (alist-get 'created item))
                 (or (alist-get 'source item) "")
                 (or (alist-get 'state item) "")
-                (or (alist-get 'duration item) "")
+                (tray-list--holds item)
                 (tray-list--text item))))
 
 (defun tray-list--matches (item filter)
@@ -343,7 +417,7 @@ directory does not exist."
         [("Date" 16 t)
          ("Source" 11 t)
          ("State" 10 t)
-         ("Voice" 6 nil)
+         ("Holds" 18 nil)
          ("Text" 0 nil)])
   (setq tabulated-list-padding 1)
   (add-hook 'tabulated-list-revert-hook #'tray-list--refresh nil t)
@@ -367,20 +441,32 @@ directory does not exist."
       (user-error "No item at point")))
 
 (defun tray-list-open ()
+  "Open the read view of the item at point."
+  (interactive)
+  (tray-view (alist-get 'id (tray-list--item))))
+
+(defun tray-list-edit ()
   "Visit the file of the item at point."
   (interactive)
   (find-file (alist-get 'path (tray-list--item))))
 
-(defun tray-list-play ()
-  "Play the audio of the item at point with `tray-audio-player'."
-  (interactive)
-  (let ((audio (alist-get 'audio (tray-list--item))))
-    (if (not audio)
-        (message "Tray: this item has no audio")
+(defun tray--play (part)
+  "Play the recording PART with `tray-audio-player'."
+  (let ((file (alist-get 'path part)))
+    (if (not file)
+        (message "Tray: this recording has been purged")
       (make-process :name "tray-audio"
-                    :command (append tray-audio-player (list audio))
+                    :command (append tray-audio-player (list file))
                     :noquery t)
-      (message "Tray: playing %s" (file-name-nondirectory audio)))))
+      (message "Tray: playing %s" (file-name-nondirectory file)))))
+
+(defun tray-list-play ()
+  "Play the first recording of the item at point."
+  (interactive)
+  (let ((audio (car (tray--parts-of (tray-list--item) "audio"))))
+    (if audio
+        (tray--play audio)
+      (message "Tray: this item has no recording"))))
 
 (defun tray-list-discard ()
   "Discard the item at point after confirmation, then refresh."
@@ -397,6 +483,149 @@ The match ignores case.  An empty FILTER shows every row."
   (interactive (list (read-string "Filter: " tray-list--filter)))
   (setq tray-list--filter (and (not (string-empty-p filter)) filter))
   (revert-buffer))
+
+;;;; Read view
+
+(defvar-local tray-view--item nil
+  "The item the read view shows, as `tray show --json' gives it.")
+
+(defvar-keymap tray-view-mode-map
+  :doc "Keymap for `tray-view-mode'."
+  :parent special-mode-map
+  "RET" #'tray-view-open-part
+  "f" #'tray-view-open-part
+  "p" #'tray-view-play
+  "e" #'tray-view-edit
+  "n" #'tray-view-next-part
+  "TAB" #'tray-view-next-part)
+
+(define-derived-mode tray-view-mode special-mode "Tray-View"
+  "Major mode reading one tray item: its text, transcripts and photos.
+
+\\{tray-view-mode-map}"
+  (setq-local revert-buffer-function #'tray-view--revert)
+  (setq-local truncate-lines nil)
+  (visual-line-mode 1))
+
+(defun tray-view--heading (text)
+  "Insert TEXT as a heading line."
+  (insert (propertize text 'face 'bold) "\n"))
+
+(defun tray-view--image (part)
+  "Insert the photo PART inline when Emacs can display it, else a line
+naming its file."
+  (let* ((file (alist-get 'path part))
+         (type (and file (image-supported-file-p file))))
+    (if (and type (display-images-p) (image-type-available-p type))
+        (insert-image (create-image file type nil :max-width 800 :max-height 600)
+                      "[photo]")
+      (insert (format "[photo: %s]" (or file "purged"))))
+    (insert "\n")))
+
+(defun tray-view--part (part number)
+  "Insert the part PART, the NUMBERth of its item."
+  (let ((start (point))
+        (audio (equal (alist-get 'kind part) "audio"))
+        (duration (alist-get 'duration part))
+        (width (alist-get 'width part))
+        (height (alist-get 'height part)))
+    (insert "\n")
+    (tray-view--heading
+     (string-join
+      (delq nil
+            (list (format "Part %d: %s" number (if audio "recording" "photo"))
+                  (alist-get 'type part)
+                  (and duration (tray--duration duration))
+                  (and width height (format "%dx%d" width height))
+                  (and audio (format "transcript %s"
+                                     (alist-get 'transcript part)))))
+      ", "))
+    (if (not audio)
+        (tray-view--image part)
+      (let ((text (alist-get 'transcript_text part)))
+        (insert (if (and text (not (string-empty-p (string-trim text))))
+                    (string-trim-right text)
+                  "(no transcript)")
+                "\n")))
+    (put-text-property start (point) 'tray-part part)))
+
+(defun tray-view--insert (item)
+  "Insert ITEM's read view."
+  (let ((targets (alist-get 'targets item))
+        (note (alist-get 'note item))
+        (hint (alist-get 'hint item)))
+    (tray-view--heading (format "%s  %s  %s"
+                                (tray-list--date (alist-get 'created item))
+                                (alist-get 'source item)
+                                (alist-get 'state item)))
+    (when hint (insert "Hint: " hint "\n"))
+    (when targets (insert "Targets: " (string-join targets " ") "\n"))
+    (when note (insert "Note: " note "\n"))
+    (insert "\n")
+    (let ((text (alist-get 'text item)))
+      (insert (if (string-empty-p (string-trim (or text ""))) "(no text)" text))
+      (unless (bolp) (insert "\n")))
+    (seq-do-indexed (lambda (part index) (tray-view--part part (1+ index)))
+                    (alist-get 'parts item))))
+
+(defun tray-view--revert (&rest _)
+  "Fetch the item again and redraw the read view."
+  (let ((item (tray--call-json (list "show" (alist-get 'id tray-view--item) "--json")))
+        (line (line-number-at-pos))
+        (inhibit-read-only t))
+    (setq tray-view--item item)
+    (erase-buffer)
+    (tray-view--insert item)
+    (goto-char (point-min))
+    (forward-line (1- line))))
+
+;;;###autoload
+(defun tray-view (id)
+  "Show the tray item ID: its text, each transcript and each photo."
+  (interactive "sItem ID: ")
+  (let ((buffer (get-buffer-create (format "*tray: %s*" id))))
+    (with-current-buffer buffer
+      (tray-view-mode)
+      (setq tray-view--item (list (cons 'id id)))
+      (revert-buffer))
+    (pop-to-buffer buffer)))
+
+(defun tray-view--part-at-point ()
+  "Return the part at point, or signal a `user-error'."
+  (or (get-text-property (point) 'tray-part)
+      (user-error "No part at point")))
+
+(defun tray-view-open-part ()
+  "Visit the raw file of the part at point."
+  (interactive)
+  (let ((file (alist-get 'path (tray-view--part-at-point))))
+    (if file
+        (find-file file)
+      (user-error "This part has been purged"))))
+
+(defun tray-view-play ()
+  "Play the recording at point, or the item's first recording."
+  (interactive)
+  (let ((part (or (get-text-property (point) 'tray-part)
+                  (car (tray--parts-of tray-view--item "audio")))))
+    (if (and part (equal (alist-get 'kind part) "audio"))
+        (tray--play part)
+      (message "Tray: no recording here"))))
+
+(defun tray-view-edit ()
+  "Visit the item's file."
+  (interactive)
+  (find-file (alist-get 'path tray-view--item)))
+
+(defun tray-view-next-part ()
+  "Move to the next part, wrapping to the first."
+  (interactive)
+  (let ((next (or (text-property-search-forward 'tray-part nil nil t)
+                  (progn (goto-char (point-min))
+                         (text-property-search-forward 'tray-part nil nil t)))))
+    (if next
+        (goto-char (prop-match-beginning next))
+      (message "Tray: this item has no parts"))))
 
 (provide 'tray)
 ;;; tray.el ends here

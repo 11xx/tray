@@ -1,1 +1,1 @@
-{"schema":"tray-config/1","format":"md","data_dir":"/srv/tray","audio_keep_days":30,"destinations":["arc","karst"],"transcriber":"ai-transcribe","bitrate":16000,"allowed_logins":[],"listen":"127.0.0.1:8740"}
+{"schema":"tray-config/2","format":"md","data_dir":"/srv/tray","media_keep_days":30,"destinations":["arc","karst"],"transcriber":"ai-transcribe","bitrate":16000,"allowed_logins":[],"listen":"127.0.0.1:8740"}

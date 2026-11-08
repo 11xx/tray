@@ -242,11 +242,21 @@ tried again later. The app itself opens offline.
 ## Emacs
 
 `emacs/tray.el` is a front end to the `tray` command. `tray-capture` opens a buffer for a
-new item, sent with `C-c C-c`. `tray-list` lists the items: `RET` opens an item's file, `p`
-plays its audio, `d` discards it, `g` refreshes and `/` filters. An open list refreshes
-itself half a second after the items directory changes, whoever changed it, and keeps point
-on its item; this needs Emacs with file notification, and without it the list refreshes on
-`g` alone.
+new note, sent with `C-c C-c`; `C-c C-a` attaches a recording or photo (with a prefix
+argument it removes every attachment), `C-c C-h` sets the hint and `C-c C-k` aborts. The
+header line lists them and names what is attached. A note of attached files alone needs no
+text.
+
+`tray-list` lists the notes with what each holds: `RET` opens a note's read view, `e` its
+file, `p` plays its first recording, `d` discards it, `g` refreshes and `/` filters. An open
+list refreshes itself half a second after the items directory changes, whoever changed it,
+and keeps point on its note; this needs Emacs with file notification, and without it the
+list refreshes on `g` alone.
+
+The read view shows the note's text, each recording with its whole transcript, and each
+photo, inline where Emacs can display it and as its file name elsewhere. `n` moves to the
+next part, `RET` or `f` on a part visits its raw file, `p` plays a recording, `e` visits the
+note's file, `g` refreshes and `q` quits.
 
 ## Transcription
 
