@@ -303,6 +303,23 @@ def test_triage_refuses_invalid_transitions(store, kwargs, message):
     assert store.item_path(ID).read_bytes() == before
 
 
+def test_a_target_is_a_kind_and_the_destinations_own_address(store):
+    """A target is <kind>:<address> with the address in the destination's
+    own grammar: arc's <project>::<artifact file> and <project>::<entry-id>,
+    and a Karst address of any shape, all kept exactly. Rejects a tray rule
+    that imposes a place:reference shape on every destination."""
+    targets = [
+        "arc:tray::20261108T202417Z-phone-scroll-performance-todo.md",
+        "arc:tray::evd-7f3k",
+        "karst:rec-12",
+    ]
+    note(store, "x", id=ID)
+    assert store.triage(ID, state="filed", targets=targets, now=NOW).targets == tuple(
+        targets
+    )
+    assert store.get(ID).targets == tuple(targets)
+
+
 def test_triage_refuses_an_item_that_is_not_open(store):
     """Only an open item can be triaged without amend, and the refusal
     names --amend. Rejects refiling a filed item by accident."""
