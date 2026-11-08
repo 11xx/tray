@@ -1,0 +1,526 @@
+/* The scene: Clay's arena and text measurement, the frame, the emitter that
+ * turns Clay's render commands into the kit's commands, and the tree and
+ * field rects the host mirrors. kit.h describes the contract.
+ *
+ * The measurement cache and one-line fitting follow mahaf's gui/cbits/scene.c
+ * (revision 7d1ad4778). */
+
+#define CLAY_IMPLEMENTATION
+#include "kit.h"
+
+enum {
+    MAX_ELEMENTS = 4096,
+    MAX_COMMANDS = 1536,
+    MAX_NODES = 256,
+    SCRATCH = 32768,
+    MEASURES = 4096, /* a power of two */
+    SIZES = 128,
+    CUT_STARTS = 512,
+    MAX_LINES = 512,
+    ARENA = 6 << 20,
+};
+
+static tray_state state;
+
+/* Clay's memory, sized for MAX_ELEMENTS; kit_frame checks it is enough. */
+static _Alignas(16) uint8_t arena[ARENA];
+
+static struct {
+    bool ready;
+    uint32_t error;
+    char scratch[SCRATCH]; /* the frame's strings */
+    uint32_t used;
+    uint32_t string_start;
+    struct {
+        kit_frame_header header;
+        kit_command commands[MAX_COMMANDS];
+    } frame;
+    struct {
+        kit_tree_header header;
+        kit_node nodes[MAX_NODES];
+    } tree;
+    Clay_ElementId node_ids[MAX_NODES];
+    uint32_t node_actions[MAX_NODES];
+    Clay_ElementId field_ids[KIT_FIELDS];
+    bool field_shown[KIT_FIELDS];
+    float fields[KIT_FIELDS][4];
+    uint32_t pressed;
+    Clay_ElementId lines[MAX_LINES]; /* the boxes of the frame's scene_line texts */
+    uint32_t line_count;
+} scene;
+
+static void fail(uint32_t code) {
+    if (scene.error == KIT_OK) {
+        scene.error = code;
+    }
+}
+
+static void layout_error(Clay_ErrorData error) {
+    switch (error.errorType) {
+    case CLAY_ERROR_TYPE_ARENA_CAPACITY_EXCEEDED:
+        fail(KIT_ERROR_ARENA);
+        break;
+    case CLAY_ERROR_TYPE_ELEMENTS_CAPACITY_EXCEEDED:
+        fail(KIT_ERROR_ELEMENTS);
+        break;
+    case CLAY_ERROR_TYPE_TEXT_MEASUREMENT_CAPACITY_EXCEEDED:
+        fail(KIT_ERROR_TEXT);
+        break;
+    case CLAY_ERROR_TYPE_DUPLICATE_ID:
+        fail(KIT_ERROR_DUPLICATE_ID);
+        break;
+    default:
+        fail(KIT_ERROR_LAYOUT);
+        break;
+    }
+}
+
+/* Measurements kept ------------------------------------------------------
+ *
+ * Each crossing to the host costs a call and a canvas measurement, so a
+ * width is measured once and kept under its text's bytes, size and weight
+ * while frames keep using it. */
+
+typedef struct measure {
+    uint64_t key; /* 0 for an empty slot */
+    float width;
+    uint32_t frame; /* the last frame that used it */
+} measure;
+
+static struct {
+    measure slots[MEASURES];
+    uint32_t count;
+    uint32_t frame;
+    float line[SIZES]; /* line_height by size, 0 until asked */
+} measures;
+
+static uint64_t measure_key(const char *chars, uint32_t length, uint32_t size, uint32_t weight, uint32_t salt) {
+    uint64_t h = 1469598103934665603ULL ^ ((uint64_t)size << 48 ^ (uint64_t)weight << 32 ^ (uint64_t)length);
+    for (uint32_t i = 0; i < length; i++) {
+        h = (h ^ (uint8_t)chars[i]) * 1099511628211ULL;
+    }
+    h = (h ^ salt) * 1099511628211ULL;
+    return h == 0 ? 1 : h;
+}
+
+/* The slot a measurement is kept in, or the empty slot it would take; NULL
+ * once the table holds seven eighths of its slots, so a search always ends
+ * at an empty one. */
+static measure *measure_slot(uint64_t key) {
+    for (uint32_t i = (uint32_t)key & (MEASURES - 1);; i = (i + 1) & (MEASURES - 1)) {
+        if (measures.slots[i].key == key) {
+            return &measures.slots[i];
+        }
+        if (measures.slots[i].key == 0) {
+            return measures.count < MEASURES / 8 * 7 ? &measures.slots[i] : NULL;
+        }
+    }
+}
+
+/* Starts a frame's measuring: once the kept measurements fill most of their
+ * table, only those the last frame used stay. */
+static void measures_begin(void) {
+    measures.frame++;
+    if (measures.count < MEASURES / 4 * 3) {
+        return;
+    }
+    static measure was[MEASURES];
+    __builtin_memcpy(was, measures.slots, sizeof was);
+    __builtin_memset(measures.slots, 0, sizeof measures.slots);
+    measures.count = 0;
+    for (uint32_t i = 0; i < MEASURES; i++) {
+        measure *m = was[i].key != 0 && was[i].frame + 1 == measures.frame ? measure_slot(was[i].key) : NULL;
+        if (m != NULL) {
+            *m = was[i];
+            measures.count++;
+        }
+    }
+}
+
+static uint32_t weight_of(uint16_t font) { return font == KIT_BOLD ? 700 : 400; }
+
+static float line_of(uint32_t size) {
+    if (size >= SIZES) {
+        return line_height(size);
+    }
+    if (measures.line[size] == 0) {
+        measures.line[size] = line_height(size);
+    }
+    return measures.line[size];
+}
+
+/* The width of LENGTH bytes at CHARS, from the host once while it is kept. */
+static float width_of(const char *chars, uint32_t length, uint32_t size, uint32_t weight, uint32_t salt) {
+    uint64_t key = measure_key(chars, length, size, weight, salt);
+    measure *m = measure_slot(key);
+    if (m == NULL) {
+        return measure_text(chars, length, size, weight);
+    }
+    if (m->key == 0) {
+        m->width = measure_text(chars, length, size, weight);
+        m->key = key;
+        measures.count++;
+    }
+    m->frame = measures.frame;
+    return m->width;
+}
+
+/* Clay's measurement of a text. Layout sizes a text from its words and the
+ * spaces after them, each measured on its own, and a line shaped whole can
+ * measure wider than that sum, so a line drawn at the width layout gave it
+ * would overrun it. A word after a space therefore measures as its
+ * paragraph up to the word's end, less its paragraph up to that space and
+ * less a space: a paragraph's words and spaces then sum to its own measure. */
+static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *user) {
+    (void)user;
+    uint32_t size = config->fontSize, weight = weight_of(config->fontId);
+    float height = config->lineHeight > 0 ? config->lineHeight : line_of(size);
+    int32_t start = (int32_t)(text.chars - text.baseChars);
+    if (start == 0 || text.baseChars[start - 1] != ' ') {
+        return (Clay_Dimensions){width_of(text.chars, (uint32_t)text.length, size, weight, 0), height};
+    }
+    int32_t from = start - 1;
+    while (from > 0 && text.baseChars[from - 1] != '\n') {
+        from--;
+    }
+    const char *paragraph = text.baseChars + from;
+    float through = width_of(paragraph, (uint32_t)(start - from + text.length), size, weight, 0);
+    float before = width_of(paragraph, (uint32_t)(start - from - 1), size, weight, 0);
+    float space = width_of(" ", 1, size, weight, 0);
+    float width = through - before - space;
+    return (Clay_Dimensions){width > 0 ? width : 0, height};
+}
+
+/* Strings ---------------------------------------------------------------- */
+
+static char *scratch_take(uint32_t length) {
+    if (scene.used + length > SCRATCH) {
+        fail(KIT_ERROR_COMMANDS);
+        return NULL;
+    }
+    char *at = scene.scratch + scene.used;
+    scene.used += length;
+    return at;
+}
+
+void scene_begin_string(void) { scene.string_start = scene.used; }
+
+void scene_append(const char *chars, uint32_t length) {
+    char *to = scratch_take(length);
+    if (to != NULL) {
+        __builtin_memcpy(to, chars, length);
+    }
+}
+
+void scene_append_text(Clay_String text) { scene_append(text.chars, (uint32_t)text.length); }
+
+void scene_append_uint(uint32_t value) {
+    char digits[10];
+    uint32_t n = 0;
+    do {
+        digits[n++] = (char)('0' + value % 10);
+        value /= 10;
+    } while (value > 0);
+    char *to = scratch_take(n);
+    for (uint32_t i = 0; to != NULL && i < n; i++) {
+        to[i] = digits[n - 1 - i];
+    }
+}
+
+Clay_String scene_end_string(void) {
+    return (Clay_String){.length = (int32_t)(scene.used - scene.string_start), .chars = scene.scratch + scene.string_start};
+}
+
+Clay_String scene_string(const char *chars, uint32_t length) {
+    return (Clay_String){.length = (int32_t)length, .chars = chars};
+}
+
+float scene_width(Clay_String text, uint16_t size, uint16_t font) {
+    return width_of(text.chars, (uint32_t)text.length, size, weight_of(font), 0);
+}
+
+/* A box that sizes like the text and gives way to nothing, and the text
+ * floating over it, so the text's own width never holds its row open; its
+ * config's userData names the box the emitter cuts the text to. Clay keeps
+ * at most ten clipping elements, too few to clip each line. */
+void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
+    float natural = width_of(text.chars, (uint32_t)text.length, config.fontSize, weight_of(config.fontId), 0);
+    float height = config.lineHeight > 0 ? config.lineHeight : line_of(config.fontSize);
+    Clay_ElementId box = Clay__HashString(CLAY_STRING("kit-line"), scene.line_count, 0);
+    if (scene.line_count < MAX_LINES) {
+        scene.lines[scene.line_count] = box;
+        config.userData = &scene.lines[scene.line_count++];
+    } else {
+        fail(KIT_ERROR_TREE);
+    }
+    config.wrapMode = CLAY_TEXT_WRAP_NONE;
+    CLAY({.id = box, .layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, natural),
+                                           CLAY_SIZING_FIXED(height)}}}) {
+        CLAY({.floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {
+            CLAY_TEXT(text, Clay__StoreTextElementConfig(config));
+        }
+    }
+}
+
+/* The tree and the fields --------------------------------------------------- */
+
+int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
+                   Clay_ElementId id) {
+    uint32_t n = scene.tree.header.count;
+    if (n == MAX_NODES) {
+        fail(KIT_ERROR_TREE);
+        return parent;
+    }
+    scene.tree.header.count = n + 1;
+    scene.tree.nodes[n] = (kit_node){.role = role,
+                                     .flags = flags,
+                                     .parent = parent,
+                                     .key = id.id,
+                                     .name = (uint32_t)(uintptr_t)name.chars,
+                                     .length = (uint32_t)name.length};
+    scene.node_ids[n] = id;
+    scene.node_actions[n] = action;
+    return (int32_t)n;
+}
+
+void scene_field(uint32_t field, Clay_ElementId id) {
+    if (field < KIT_FIELDS) {
+        scene.field_ids[field] = id;
+        scene.field_shown[field] = true;
+    }
+}
+
+uint32_t scene_pressed(void) { return scene.pressed; }
+
+/* The emitter -------------------------------------------------------------- */
+
+static uint32_t rgba(Clay_Color c) {
+    return (uint32_t)c.r << 24 | (uint32_t)c.g << 16 | (uint32_t)c.b << 8 | (uint32_t)c.a;
+}
+
+static kit_command *emit(uint32_t kind, Clay_BoundingBox box, float scroll) {
+    kit_frame_header *h = &scene.frame.header;
+    if (h->count == MAX_COMMANDS) {
+        fail(KIT_ERROR_COMMANDS);
+        return NULL;
+    }
+    kit_command *c = &scene.frame.commands[h->count++];
+    *c = (kit_command){.kind = kind, .x = box.x, .y = box.y - scroll, .w = box.width, .h = box.height};
+    return c;
+}
+
+/* The length of the longest start of TEXT, at a character's boundary,
+ * that fits WIDTH with an ellipsis after it. */
+static uint32_t cut_length(Clay_StringSlice text, uint32_t size, uint32_t weight, float width) {
+    float ellipsis = width_of("\xe2\x80\xa6", 3, size, weight, 0);
+    uint32_t starts[CUT_STARTS];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < (uint32_t)text.length && n < CUT_STARTS; i++) {
+        if (((uint8_t)text.chars[i] & 0xc0) != 0x80) {
+            starts[n++] = i;
+        }
+    }
+    uint32_t lo = 0, hi = n > 0 ? n - 1 : 0;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi + 1) / 2;
+        if (width_of(text.chars, starts[mid], size, weight, 0) + ellipsis <= width + 0.5f) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    uint32_t kept = n > 0 ? starts[lo] : 0;
+    while (kept > 0 && text.chars[kept - 1] == ' ') {
+        kept--;
+    }
+    return kept;
+}
+
+/* The box a scene_line text is cut to, or NULL for any other text. */
+static const Clay_BoundingBox *line_box(void *user, Clay_BoundingBox *out) {
+    Clay_ElementId *id = user;
+    if (id < scene.lines || id >= scene.lines + scene.line_count) {
+        return NULL;
+    }
+    *out = Clay_GetElementData(*id).boundingBox;
+    return out;
+}
+
+static void emit_text(Clay_RenderCommand *r, float scroll) {
+    Clay_TextRenderData *t = &r->renderData.text;
+    const char *chars = t->stringContents.chars;
+    uint32_t length = (uint32_t)t->stringContents.length;
+    Clay_BoundingBox box = r->boundingBox, limit;
+    uint32_t weight = weight_of(t->fontId);
+    const Clay_BoundingBox *clip = line_box(r->userData, &limit);
+    if (clip != NULL && box.x + box.width > clip->x + clip->width + 0.5f) {
+        float room = clip->x + clip->width - box.x;
+        uint32_t kept = cut_length(t->stringContents, t->fontSize, weight, room);
+        char *cut = scratch_take(kept + 3);
+        if (cut == NULL) {
+            return;
+        }
+        __builtin_memcpy(cut, chars, kept);
+        __builtin_memcpy(cut + kept, "\xe2\x80\xa6", 3);
+        chars = cut;
+        length = kept + 3;
+        box.width = room;
+    }
+    kit_command *c = emit(KIT_TEXT, box, scroll);
+    if (c != NULL) {
+        c->color = rgba(t->textColor);
+        c->size = t->fontSize;
+        c->weight = weight;
+        c->text = (uint32_t)(uintptr_t)chars;
+        c->length = length;
+    }
+}
+
+static bool visible(Clay_BoundingBox box, float scroll, float height) {
+    return box.y + box.height > scroll && box.y < scroll + height;
+}
+
+static void emit_all(Clay_RenderCommandArray commands, float scroll, float height) {
+    for (int32_t i = 0; i < commands.length; i++) {
+        Clay_RenderCommand *r = Clay_RenderCommandArray_Get(&commands, i);
+        Clay_BoundingBox box = r->boundingBox;
+        switch (r->commandType) {
+        case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
+            if (!visible(box, scroll, height)) {
+                break;
+            }
+            kit_command *c = emit(KIT_RECT, box, scroll);
+            if (c != NULL) {
+                c->color = rgba(r->renderData.rectangle.backgroundColor);
+                c->radius = r->renderData.rectangle.cornerRadius.topLeft;
+            }
+            break;
+        }
+        case CLAY_RENDER_COMMAND_TYPE_BORDER: {
+            if (!visible(box, scroll, height)) {
+                break;
+            }
+            kit_command *c = emit(KIT_BORDER, box, scroll);
+            if (c != NULL) {
+                c->color = rgba(r->renderData.border.color);
+                c->radius = r->renderData.border.cornerRadius.topLeft;
+                c->size = r->renderData.border.width.left;
+            }
+            break;
+        }
+        case CLAY_RENDER_COMMAND_TYPE_TEXT:
+            if (visible(box, scroll, height)) {
+                emit_text(r, scroll);
+            }
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
+            emit(KIT_CLIP, box, scroll);
+            break;
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
+            emit(KIT_UNCLIP, (Clay_BoundingBox){0}, scroll);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* Exports ------------------------------------------------------------------ */
+
+KIT_EXPORT(kit_state) tray_state *kit_state(void) { return &state; }
+
+KIT_EXPORT(kit_error) uint32_t kit_error(void) { return scene.error; }
+
+static bool start(float width, float height) {
+    Clay_SetMaxElementCount(MAX_ELEMENTS);
+    Clay_SetMaxMeasureTextCacheWordCount(MAX_ELEMENTS * 4);
+    uint32_t size = Clay_MinMemorySize();
+    if (size > ARENA) {
+        fail(KIT_ERROR_ARENA);
+        return false;
+    }
+    Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(size, arena), (Clay_Dimensions){width, height},
+                    (Clay_ErrorHandler){.errorHandlerFunction = layout_error});
+    Clay_SetMeasureTextFunction(clay_measure, NULL);
+    Clay_SetCullingEnabled(false);
+    return true;
+}
+
+KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float height, float scroll) {
+    kit_frame_header *h = &scene.frame.header;
+    h->count = 0;
+    if (!scene.ready && !(scene.ready = start(width, height))) {
+        return h;
+    }
+    measures_begin();
+    /* Forgets the clipping elements the last frame closed: Clay keeps ten. */
+    Clay_UpdateScrollContainers(false, (Clay_Vector2){0, 0}, 0);
+    scene.used = 0;
+    scene.line_count = 0;
+    scene.tree.header.count = 0;
+    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
+        scene.field_shown[f] = false;
+    }
+    Clay_SetLayoutDimensions((Clay_Dimensions){width, height});
+    Clay_BeginLayout();
+    ui_frame(&state, width, height);
+    Clay_RenderCommandArray commands = Clay_EndLayout();
+
+    Clay_ElementData screen = Clay_GetElementData(CLAY_ID("screen"));
+    h->content_height = screen.found ? screen.boundingBox.height : height;
+    h->background = ui_palette(&state)[KIT_PAPER];
+    for (uint32_t n = 0; n < scene.tree.header.count; n++) {
+        Clay_BoundingBox b = Clay_GetElementData(scene.node_ids[n]).boundingBox;
+        kit_node *node = &scene.tree.nodes[n];
+        node->x = b.x;
+        node->y = b.y;
+        node->w = b.width;
+        node->h = b.height;
+    }
+    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
+        Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
+                                                  : (Clay_BoundingBox){0};
+        scene.fields[f][0] = b.x;
+        scene.fields[f][1] = b.y;
+        scene.fields[f][2] = b.width;
+        scene.fields[f][3] = b.height;
+    }
+    emit_all(commands, scroll, height);
+    return h;
+}
+
+KIT_EXPORT(kit_tree) const kit_tree_header *kit_tree(void) { return &scene.tree.header; }
+
+KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
+    static const float none[4];
+    return field < KIT_FIELDS ? scene.fields[field] : none;
+}
+
+KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
+    if (node >= scene.tree.header.count) {
+        return 0;
+    }
+    uint32_t action = scene.node_actions[node];
+    if (action != 0) {
+        ui_activated(action);
+    }
+    return action;
+}
+
+KIT_EXPORT(kit_pointer) uint32_t kit_pointer(float x, float y, uint32_t down) {
+    uint32_t pressed = 0;
+    for (uint32_t n = 0; down && n < scene.tree.header.count; n++) {
+        const kit_node *node = &scene.tree.nodes[n];
+        if (scene.node_actions[n] != 0 && x >= node->x && x < node->x + node->w && y >= node->y &&
+            y < node->y + node->h) {
+            pressed = scene.node_actions[n];
+        }
+    }
+    uint32_t changed = pressed != scene.pressed;
+    scene.pressed = pressed;
+    return changed;
+}
+
+KIT_EXPORT(kit_wake) double kit_wake(void) { return ui_wake(&state); }
+
+KIT_EXPORT(kit_palette) const uint32_t *kit_palette(void) { return ui_palette(&state); }

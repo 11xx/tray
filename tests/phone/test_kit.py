@@ -1,0 +1,313 @@
+"""The screen module (phone/), its build and its host contract, under node
+with stub imports."""
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[2]
+PHONE = ROOT / "src" / "tray" / "phone"
+WASM = PHONE / "tray.wasm"
+KIT_H = ROOT / "phone" / "kit" / "kit.h"
+BUILD = ROOT / "phone" / "build.sh"
+HARNESS = Path(__file__).parent / "kit.mjs"
+WIDTH, HEIGHT = 412, 915
+BUDGET = 150 * 1024
+CLOCK = re.compile(r"^\d+:\d\d$")
+DESTINATIONS = ["arc", "karst"]
+STROKE = 3  # a trace bar's width in ui/tray.c
+
+
+@pytest.fixture(scope="module")
+def node():
+    found = shutil.which("node")
+    if found is None:
+        pytest.skip("node is not installed")
+    return found
+
+
+def run(node, steps):
+    """The frames the module draws for STEPS (see kit.mjs)."""
+    done = subprocess.run(
+        [node, str(HARNESS), str(WASM)],
+        input=json.dumps({"steps": steps}),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    frames = json.loads(done.stdout)
+    assert all(frame["error"] == 0 for frame in frames)
+    return frames
+
+
+def state(**changes):
+    return {
+        "flags": 0,
+        "picked": -1,
+        "bitrate": 24000,
+        "destinations": DESTINATIONS,
+        **changes,
+    }
+
+
+def node_named(frame, name):
+    [found] = [n for n in frame["tree"] if n["name"] == name]
+    return found
+
+
+def inside(command, box):
+    return (
+        command["x"] >= box["x"] - 0.5
+        and command["y"] >= box["y"] - 0.5
+        and command["x"] + command["w"] <= box["x"] + box["w"] + 0.5
+        and command["y"] + command["h"] <= box["y"] + box["h"] + 0.5
+    )
+
+
+def overlaps(command, x, y, w, h):
+    return (
+        command["x"] < x + w
+        and command["x"] + command["w"] > x
+        and command["y"] < y + h
+        and command["y"] + command["h"] > y
+    )
+
+
+def drawn(command):
+    return command["kind"] in (1, 2, 3)  # RECT, BORDER, TEXT
+
+
+def meter_bars(frame, bar):
+    return [
+        c
+        for c in frame["commands"]
+        if c["kind"] == 1 and c["w"] == STROKE and inside(c, bar) and c["h"] > 0
+    ]
+
+
+def recording_steps(levels, start=1000.0):
+    """A recording from START, fed LEVELS as (time, level) pairs."""
+    steps = [{"state": state(flags=4, picked=0, started=start)}]
+    for at, level in levels:
+        steps += [{"clock": at}, {"level": level}]
+    return steps
+
+
+def test_recording_draws_a_timer_and_a_meter(node):
+    """At rest the record bar says Record, with no timer and no meter; while
+    recording it shows the elapsed time from the recording's start and a
+    bar per moment of input whose heights follow the level. Rejects a
+    missing meter and a missing or wrong timer."""
+    levels = [(1000 + 40 * i, 0.9 if (i // 10) % 2 else 0.1) for i in range(176)]
+    idle, recording = run(
+        node,
+        [{"state": state()}, {"clock": 5000}, {"frame": [WIDTH, HEIGHT, 0]}]
+        + recording_steps(levels)
+        + [{"clock": 8040}, {"frame": [WIDTH, HEIGHT, 0]}],
+    )
+    rest = node_named(idle, "Start recording")
+    texts = [c["text"] for c in idle["commands"] if c["kind"] == 3 and inside(c, rest)]
+    assert "Record" in texts and not [t for t in texts if CLOCK.match(t)]
+    assert meter_bars(idle, rest) == []
+
+    bar = node_named(recording, "Stop recording")
+    texts = [
+        c["text"] for c in recording["commands"] if c["kind"] == 3 and inside(c, bar)
+    ]
+    assert [t for t in texts if CLOCK.match(t)] == ["0:07"]
+    heights = [c["h"] for c in meter_bars(recording, bar)]
+    assert len(heights) >= 20
+    assert max(heights) > 40 and min(heights) < 12
+    assert recording["wake"] == 0 and idle["wake"] == -1
+
+
+@pytest.mark.parametrize("scroll", [0, 30])
+def test_the_note_field_is_the_gap_the_canvas_leaves(node, scroll):
+    """kit_field_rect gives the note field's place in content coordinates:
+    the canvas draws nothing inside it, at any scroll, and the commands
+    around it come right up to it. Rejects a field rect that the canvas
+    draws over or that is not where the layout left room."""
+    [frame] = run(node, [{"state": state()}, {"frame": [WIDTH, HEIGHT, scroll]}])
+    x, y, w, h = frame["fields"][0]
+    assert w > WIDTH / 2 and h > 96
+    y -= scroll
+    commands = [c for c in frame["commands"] if drawn(c)]
+    assert not [c for c in commands if overlaps(c, x, y, w, h)]
+    column = [c for c in commands if c["x"] < x + w and c["x"] + c["w"] > x]
+    above = max(c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y)
+    below = min(c["y"] for c in column if c["y"] >= y + h)
+    assert y - above <= 24 and below - (y + h) <= 24
+
+
+def test_every_control_has_a_named_node(node):
+    """Every control the module draws has a tree node with a button role
+    and a name, and nothing else carries an action: each destination, the
+    record bar, Send, Retry and Discard of each refused or conflicting
+    entry, and Settings. Rejects a control drawn on the canvas alone."""
+    queue = [
+        {"what": "buy oat milk", "when": "12:01", "state": "ready"},
+        {
+            "voice": True,
+            "duration": 12,
+            "when": "12:02",
+            "state": "conflict",
+            "error": "a different body",
+        },
+        {"what": "x", "when": "12:03", "state": "refused", "error": "too large"},
+    ]
+    _, frame = run(
+        node,
+        [
+            {"state": state(queue=queue)},
+            {"frame": [WIDTH, HEIGHT, 0]},
+            {"activate": "Settings"},
+            {"frame": [WIDTH, HEIGHT, 0]},
+        ],
+    )
+    controls = {(n["role"], n["name"]) for n in frame["tree"] if n["role"] in (2, 3)}
+    assert controls == {
+        (3, "arc"),
+        (3, "karst"),
+        (2, "Start recording"),
+        (2, "Send"),
+        (2, "Retry Voice note 0:12"),
+        (2, "Discard Voice note 0:12"),
+        (2, "Retry x"),
+        (2, "Discard x"),
+        (2, "Settings"),
+    }
+    for n in frame["tree"]:
+        assert n["name"].strip() and n["w"] >= 1 and n["h"] >= 1, n
+        if n["role"] in (2, 3):
+            assert n["h"] >= 48, n
+    settings = node_named(frame, "Settings")
+    assert settings["flags"] & 2  # expanded
+    assert frame["fields"][1][2] > 0  # the microphone picker is shown
+
+
+def simulate(node, fps, until):
+    """A recording run at FPS frames a second until UNTIL ms after its start,
+    the level changing every 400 ms; its last frame, drawn at UNTIL."""
+    start, steps, at = 1000.0, [], 0.0
+
+    def level(t):
+        return (int(t // 400) % 5) / 4
+
+    steps.append({"state": state(flags=4, started=start)})
+    while at < until:
+        steps += [
+            {"clock": start + at},
+            {"level": level(at)},
+            {"frame": [WIDTH, HEIGHT, 0]},
+        ]
+        at += 1000 / fps
+    steps += [{"clock": start + until}, {"level": level(until)}]
+    steps.append({"frame": [WIDTH, HEIGHT, 0]})
+    return run(node, steps)[-1]
+
+
+def test_the_timer_and_meter_follow_real_time_not_frames(node):
+    """Under a stubbed clock, the same 5.25 s of recording reads the same
+    time, and draws the same meter, at 30 and at 120 frames a second.
+    Rejects time counted in frames."""
+    slow, fast = simulate(node, 30, 5250), simulate(node, 120, 5250)
+    bar = node_named(slow, "Stop recording")
+    clocks = [
+        [c["text"] for c in f["commands"] if c["kind"] == 3 and CLOCK.match(c["text"])]
+        for f in (slow, fast)
+    ]
+    assert clocks == [["0:05"], ["0:05"]]
+    assert [(c["x"], c["h"]) for c in meter_bars(slow, bar)] == [
+        (c["x"], c["h"]) for c in meter_bars(fast, bar)
+    ]
+
+
+def leb(data, at):
+    value = shift = 0
+    while True:
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return value, at
+
+
+def wasm_interface(data):
+    """The module's imports as {(module, name)} and exports as {name}."""
+    assert data[:8] == b"\0asm\1\0\0\0"
+    at, imports, exports = 8, set(), set()
+
+    def name(at):
+        length, at = leb(data, at)
+        return data[at : at + length].decode(), at + length
+
+    while at < len(data):
+        section, size = data[at], 0
+        size, at = leb(data, at + 1)
+        end = at + size
+        if section in (2, 7):
+            count, cursor = leb(data, at)
+            for _ in range(count):
+                if section == 2:
+                    module, cursor = name(cursor)
+                    field, cursor = name(cursor)
+                    kind = data[cursor]
+                    assert kind == 0, f"{module}.{field} is not a function"
+                    _, cursor = leb(data, cursor + 1)
+                    imports.add((module, field))
+                else:
+                    field, cursor = name(cursor)
+                    _, cursor = leb(data, cursor + 1)
+                    exports.add(field)
+        at = end
+    return imports, exports
+
+
+def test_the_module_fits_its_budget_and_imports_only_the_contract():
+    """tray.wasm is at most 150 KB, imports exactly the functions kit.h
+    declares with KIT_IMPORT, and exports exactly kit.h's kit_ functions
+    and its memory. Rejects a stray libc or WASI dependency and an export
+    the contract does not describe."""
+    data = WASM.read_bytes()
+    assert len(data) <= BUDGET, len(data)
+    header = KIT_H.read_text()
+    declared = {
+        ("kit", n) for n in re.findall(r"^KIT_IMPORT\((\w+)\)", header, re.MULTILINE)
+    }
+    assert declared == {
+        ("kit", "measure_text"),
+        ("kit", "line_height"),
+        ("kit", "now_ms"),
+    }
+    contract = set(re.findall(r"^[^/*\n].*?\b(kit_\w+)\(", header, re.MULTILINE))
+    imports, exports = wasm_interface(data)
+    assert imports == declared
+    assert exports == contract | {"memory"}
+
+
+def recorded_toolchain():
+    return re.search(r'^TOOLCHAIN="(.+)"$', BUILD.read_text(), re.MULTILINE).group(1)
+
+
+def test_the_committed_module_is_what_the_sources_build(tmp_path):
+    """phone/build.sh, run on the committed sources with the recorded clang,
+    makes the committed tray.wasm byte for byte. Rejects a module edited or
+    built from sources other than the committed ones."""
+    recorded = recorded_toolchain()
+    clang, linker = shutil.which("clang"), shutil.which("wasm-ld")
+    if clang is None or linker is None:
+        pytest.skip(
+            f"clang or wasm-ld is not installed; the module is built with {recorded}"
+        )
+    installed = subprocess.run(
+        [clang, "--version"], capture_output=True, text=True, check=True
+    ).stdout.splitlines()[0]
+    if recorded not in installed:
+        pytest.skip(f"installed {installed!r}, the module is built with {recorded!r}")
+    subprocess.run(["bash", str(BUILD), str(tmp_path)], check=True, capture_output=True)
+    assert (tmp_path / "tray.wasm").read_bytes() == WASM.read_bytes()

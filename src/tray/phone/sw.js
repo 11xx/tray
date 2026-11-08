@@ -8,10 +8,11 @@
 
 import {drain} from "./upload.js";
 
-const VERSION = 1;
+const VERSION = 2;
 const CACHE = `tray-shell-${VERSION}`;
 const SHELL = [
   "/index.html", "/app.css", "/app.js", "/record.js", "/queue.js", "/upload.js", "/id.js",
+  "/draw.js", "/tree.js", "/state.js", "/tray.wasm",
   "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
   "/icon-maskable-192.png", "/icon-maskable-512.png",
 ];

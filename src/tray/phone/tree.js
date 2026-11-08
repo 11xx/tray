@@ -1,0 +1,115 @@
+// The module's accessibility tree (phone/kit/kit.h) as DOM nodes over the
+// canvas: one element per node, nested as the nodes are, placed where the
+// canvas draws it, with a real role and its name as its own text, and
+// invisible. Controls are <button>s, so focus, Enter, Space and a screen
+// reader's activation are the browser's own, and each click activates its
+// node. Each node keeps its element from frame to frame by its key, so
+// focus stays on a control while the screen changes around it, and only
+// what differs from the page is written.
+
+const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7;
+const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8;
+const NODE = 40, HEADER = 8;
+const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
+              [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
+
+/** The tree header at ADDRESS in MEMORY as nodes: {role, flags, parent,
+ *  key, x, y, w, h, name}. */
+export function readTree(memory, address) {
+  const view = new DataView(memory.buffer);
+  const bytes = new Uint8Array(memory.buffer);
+  const decoder = new TextDecoder();
+  const count = view.getUint32(address, true);
+  const nodes = [];
+  for (let i = 0; i < count; i++) {
+    const at = address + HEADER + NODE * i;
+    const u = (o) => view.getUint32(at + o, true);
+    const f = (o) => view.getFloat32(at + o, true);
+    nodes.push({
+      role: u(0), flags: u(4), parent: view.getInt32(at + 8, true), key: u(12),
+      x: f(16), y: f(20), w: f(24), h: f(28), name: decoder.decode(bytes.subarray(u(32), u(32) + u(36))),
+    });
+  }
+  return nodes;
+}
+
+const attribute = (e, key, value) => {
+  if (value === null) {
+    if (e.hasAttribute(key)) e.removeAttribute(key);
+  } else if (e.getAttribute(key) !== value) {
+    e.setAttribute(key, value);
+  }
+};
+
+/** A mirror inside ROOT, whose controls call ACTIVATE(index) with their
+ *  node's index in the last tree shown and PRESS(x, y, down) as a pointer
+ *  goes down on them and comes up. */
+export function mirror(root, activate, press) {
+  const shown = new Map();
+  let indexOf = new Map();
+
+  const element = (node) => {
+    const key = `${node.role}:${node.key}`;
+    let e = shown.get(key);
+    if (e === undefined) {
+      e = document.createElement(TAGS[node.role] ?? "div");
+      e.className = "node";
+      if (node.role === GROUP) e.setAttribute("role", "group");
+      if (node.role === BUTTON || node.role === TOGGLE) {
+        e.type = "button";
+        e.addEventListener("click", () => {
+          const index = indexOf.get(key);
+          if (index !== undefined) activate(index);
+        });
+        e.addEventListener("pointerdown", (event) => press(event, true));
+        for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
+          e.addEventListener(end, (event) => press(event, false));
+        }
+      }
+      shown.set(key, e);
+    }
+    return [key, e];
+  };
+
+  return function show(nodes) {
+    const boxes = [];
+    const seen = new Set();
+    // The element last placed in each parent, so siblings keep the tree's order.
+    const placed = new Map();
+    indexOf = new Map();
+    nodes.forEach((node, index) => {
+      const [key, e] = element(node);
+      seen.add(key);
+      indexOf.set(key, index);
+      if (node.role === GROUP || node.role === LIST) {
+        attribute(e, "aria-label", node.name);
+      } else {
+        const label = e.firstChild?.nodeType === Node.TEXT_NODE ? e.firstChild : null;
+        if (label === null) e.prepend(node.name);
+        else if (label.data !== node.name) label.data = node.name;
+      }
+      attribute(e, "aria-pressed", node.role === TOGGLE ? String((node.flags & PRESSED) !== 0) : null);
+      attribute(e, "aria-expanded", node.flags & EXPANDED ? "true" : node.flags & COLLAPSED ? "false" : null);
+      attribute(e, "aria-disabled", node.flags & DISABLED ? "true" : null);
+      const outer = node.parent >= 0 ? boxes[node.parent] : {x: 0, y: 0};
+      boxes[index] = node;
+      const place = `left:${node.x - outer.x}px;top:${node.y - outer.y}px;width:${node.w}px;height:${node.h}px`;
+      if (e.dataset.place !== place) {
+        e.dataset.place = place;
+        e.style.cssText = place;
+      }
+      const home = node.parent >= 0 ? element(nodes[node.parent])[1] : root;
+      const previous = placed.get(home) ?? null;
+      if (e.parentElement !== home || e.previousElementSibling !== previous) {
+        home.insertBefore(e, previous ? previous.nextSibling : home.firstElementChild);
+      }
+      placed.set(home, e);
+    });
+    for (const [key, e] of shown) {
+      if (!seen.has(key)) {
+        e.remove();
+        shown.delete(key);
+      }
+    }
+  };
+}
