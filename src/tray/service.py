@@ -5,6 +5,7 @@ Every route but GET /readyz needs a login from allowed_logins. A request made
 straight to loopback carries no login and is refused like any other.
 """
 
+import gzip
 import json
 import os
 import re
@@ -50,6 +51,10 @@ STATIC_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".json": "application/json",
 }
+# Static files worth compressing for a client that takes gzip.
+COMPRESSED = frozenset(
+    {".html", ".js", ".mjs", ".css", ".webmanifest", ".svg", ".wasm", ".txt", ".json"}
+)
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}
 API_CACHE = "no-store"
 # A blob's bytes never change under its digest.
@@ -113,11 +118,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
-    def send(self, status, body, media, cache):
+    def send(self, status, body, media, cache, headers=()):
         self.send_response(status)
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
+        for key, value in headers:
+            self.send_header(key, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -365,9 +372,21 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    def takes_gzip(self):
+        """Whether the request's Accept-Encoding takes gzip."""
+        for coding in (self.headers.get("Accept-Encoding") or "").split(","):
+            name, _, quality = coding.replace(" ", "").lower().partition(";q=")
+            if name == "gzip":
+                return not quality or quality.strip("0.") != ""
+        return False
+
     def static(self, path):
         """Serve a regular file under the static directory. Dot segments,
-        hidden names and symlinks anywhere below the directory are refused."""
+        hidden names and symlinks anywhere below the directory are refused.
+        Text and the screen module go gzipped to a client that takes it.
+        Each answer carries an ETag of the file's version and encoding, and
+        a request naming it gets 304 Not Modified, so a cached copy is
+        checked for the price of a round trip."""
         try:
             path = urllib.parse.unquote(STATIC_ALIASES.get(path, path), errors="strict")
         except UnicodeDecodeError:
@@ -383,11 +402,26 @@ class Handler(BaseHTTPRequestHandler):
         if not target.is_file():
             raise HTTPError(404, "not found")
         try:
+            stat = target.stat()
             data = target.read_bytes()
         except OSError:
             raise HTTPError(404, "not found") from None
         media = STATIC_TYPES.get(target.suffix, "application/octet-stream")
-        self.send(200, data, media, STATIC_CACHE)
+        compress = target.suffix in COMPRESSED and self.takes_gzip()
+        tag = f'"{stat.st_mtime_ns:x}-{len(data):x}{"-gzip" if compress else ""}"'
+        headers = [("ETag", tag), ("Vary", "Accept-Encoding")]
+        known = (self.headers.get("If-None-Match") or "").replace(" ", "").split(",")
+        if tag in known:
+            self.send_response(304)
+            self.send_header("Cache-Control", STATIC_CACHE)
+            for key, value in headers:
+                self.send_header(key, value)
+            self.end_headers()
+            return
+        if compress:
+            data = gzip.compress(data, mtime=0)
+            headers.append(("Content-Encoding", "gzip"))
+        self.send(200, data, media, STATIC_CACHE, headers)
 
 
 class Server(ThreadingHTTPServer):

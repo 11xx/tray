@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import json
 import os
@@ -642,3 +643,34 @@ def test_tray_serve_refuses_a_tray_store_1_data_dir(tmp_path, env):
     assert "tray-store/1" in result.stderr and "migrate_store.py" in result.stderr
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def test_static_files_go_gzipped_and_revalidate_for_a_round_trip(service):
+    """A client that takes gzip gets the screen module and the scripts
+    gzipped, decoding to the files' bytes, and the font as it is; sending an
+    answer's ETag back gets 304 with no body, and the gzipped answer's ETag
+    is not the plain one's. Rejects an uncompressed module on a slow link
+    and a cached copy downloaded again whole."""
+    app = Path(__file__).parents[1] / "src" / "tray" / "phone"
+    _, port, _ = service(static_dir=app)
+    gzipped = [("Accept-Encoding", "gzip, deflate")]
+    for name, compressed in (
+        ("tray.wasm", True),
+        ("app.js", True),
+        ("cantarell.woff2", False),
+    ):
+        status, response, data = request(port, "GET", f"/{name}", headers=gzipped)
+        assert status == 200 and response["Vary"] == "Accept-Encoding"
+        assert (response["Content-Encoding"] == "gzip") is compressed
+        body = gzip.decompress(data) if compressed else data
+        assert body == (app / name).read_bytes()
+        assert not compressed or len(data) < len(body) / 2
+        tag = [("If-None-Match", f'"x", {response["ETag"]}')]
+        status, again, data = request(port, "GET", f"/{name}", headers=gzipped + tag)
+        assert (status, data, again["ETag"]) == (304, b"", response["ETag"])
+        status, _, _ = request(port, "GET", f"/{name}", headers=tag)
+        assert (status == 304) is not compressed
+    status, response, data = request(
+        port, "GET", "/app.js", headers=[("Accept-Encoding", "gzip;q=0")]
+    )
+    assert "Content-Encoding" not in response and data == (app / "app.js").read_bytes()
