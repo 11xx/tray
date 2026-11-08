@@ -26,6 +26,7 @@ in `<data_dir>/audio/` and is purged some days after triage; the item itself is 
   where an item went.
 - `tray purge [--dry-run]`: delete the audio of items triaged more than
   `audio_keep_days` ago.
+- `tray serve`: run the intake service in the foreground (see Service).
 - `tray transcribe [ID] [--force] [--json]`: transcribe voice items now (see
   Transcription).
 - `tray config --json`: print the effective configuration.
@@ -41,7 +42,47 @@ given with `tray --config PATH`. Every key is optional:
 - `data_dir`: default `${XDG_AI_HOME:-~/.local/ai}/tray`.
 - `audio_keep_days`: default `30`.
 - `destinations`: the hints offered on the phone and in Emacs, default `["arc", "karst"]`.
-- `transcriber`, `bitrate`, `allowed_logins`, `listen`: settings of the intake service.
+- `transcriber`: the transcription program, default `"ai-transcribe"`. Give an absolute path
+  when the service's `PATH` does not include it.
+- `allowed_logins`: the tailnet logins the service accepts, default none.
+- `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
+- `bitrate`: the phone's recording bitrate, `16000` (default) or `24000`.
+
+## Service
+
+`tray serve` runs the intake service on `listen`, which is always a loopback address. `tailscale
+serve` publishes it to the tailnet over HTTPS and adds the caller's `Tailscale-User-Login`
+header. It is configured once, outside tray:
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:8740
+```
+
+Every route but `GET /readyz` needs exactly one `Tailscale-User-Login` whose value is listed in
+`allowed_logins`, compared exactly; anything else is 403 with `{"error": "..."}`. A request
+made straight to loopback carries no login and is refused too. With `allowed_logins` empty
+every such request is refused, and `tray serve` warns on start.
+
+- `PUT /items/<ID>`: the body is the capture itself, at most 32 MiB, sent with
+  `Content-Length`.
+  - `audio/webm` makes a `phone-voice` item; the audio is stored exactly as received.
+  - `text/plain` in UTF-8 makes a `phone-text` item.
+  - Headers: `Tray-SHA256`, the lowercase hex digest of the body, is required.
+    `Tray-Source` must agree with the type when given. `Tray-Hint` is percent-encoded UTF-8.
+    `Tray-Duration` is whole seconds, for audio. `Tray-Created` is ISO 8601 UTC ending in `Z`;
+    without it the item is created at the time its ID encodes.
+  - The answer is a `tray-receipt/1` object with `id`, `sha256`, `state` and `transcript`:
+    201 when the item is created, 200 with the same receipt for a repeat of the same ID and
+    body, 409 for a different body under that ID.
+- `GET /items?recent=N`: the N newest items, 1 to 100 (default 20), as `tray-recent/1`. Each
+  has `id`, `created`, `source`, `hint`, `state`, `targets`, `note`, `transcript`,
+  `duration` and `first_line`, and never a body or a file path.
+- `GET /readyz`: `ready`.
+- Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
+
+New audio wakes the transcription worker, which also runs on start and at each retry time.
+`SIGTERM` or `SIGINT` stops the service, giving a running transcription 10 s to finish. Each
+request logs one line to stderr: method, path, status and login.
 
 ## Transcription
 

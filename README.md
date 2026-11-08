@@ -21,3 +21,13 @@ tray list --open
 
 `tray` with no arguments prints the guide: the commands, the configuration, and the triage
 procedure agents follow.
+
+## Service
+
+`tray serve` takes notes from the phone over HTTP on loopback and transcribes voice notes with
+`ai-transcribe`. `tailscale serve` publishes it on the tailnet, where only the logins in
+`allowed_logins` get in:
+
+```sh
+tailscale serve --bg --https=8443 http://127.0.0.1:8740
+```

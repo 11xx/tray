@@ -7,6 +7,7 @@ from importlib.metadata import version
 from importlib.resources import files
 
 from . import config as configuration
+from . import service
 from .item import MAX_BODY, first_line, one_line
 from .store import TRIAGE_STATES, Store, utc_now
 from .transcribe import Transcriber, due_ids
@@ -119,6 +120,10 @@ def transcribe(store, args, config):
             print(result.line())
 
 
+def serve(store, _args, config):
+    service.serve(store, config)
+
+
 def show_config(_store, args, config):
     if args.json:
         emit({"schema": "tray-config/1", **config})
@@ -170,6 +175,8 @@ def parser():
     purge.add_argument("--dry-run", action="store_true")
     purge.add_argument("--json", action="store_true")
 
+    commands.add_parser("serve", help="run the intake service in the foreground")
+
     transcribe = commands.add_parser(
         "transcribe", help="transcribe one item now, or every due item"
     )
@@ -191,6 +198,7 @@ COMMANDS = {
     "path": path,
     "triage": triage,
     "purge": purge,
+    "serve": serve,
     "transcribe": transcribe,
     "config": show_config,
 }
