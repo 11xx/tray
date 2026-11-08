@@ -53,7 +53,7 @@ export function mirror(root, activate, press, fields) {
   let indexOf = new Map();
 
   const element = (role, flags, nodeKey) => {
-    const key = `${role}:${nodeKey}`;
+    const key = role * 2 ** 32 + nodeKey;
     let e = shown.get(key);
     if (e === undefined && role === FIELD) {
       e = fields[nodeKey];

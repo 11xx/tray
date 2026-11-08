@@ -73,7 +73,8 @@ function itemHash(id) {
  *  each, and its body take the next BODY bytes; a body cut there is shown
  *  as cut. Free text (a row's words, error, targets and note) is cut to
  *  LONG bytes and written last, so it is free text the pool cuts short
- *  when it fills. */
+ *  when it fills. Answers how many bytes of the block it wrote; the rest
+ *  of the pool is not read. */
 export function writeState(memory, address, view) {
   const data = new DataView(memory.buffer, address, STATE_SIZE);
   const pool = new Uint8Array(memory.buffer, address + AT.pool, POOL);
@@ -142,4 +143,5 @@ export function writeState(memory, address, view) {
   if (bodyState === BODY_STATES.shown && read < body.length) bodyState = BODY_CUT;
   data.setUint32(AT.bodyState, bodyState, true);
   for (const [offset, value] of free) put(offset, value, LONG);
+  return AT.pool + used;
 }

@@ -37,6 +37,7 @@ const FONT = {url: "/cantarell.woff2", weight: "100 800"};
 const COLORS = ["paper", "slip", "ink", "quiet", "steel", "on-steel", "tally", "on-tally", "amber",
                 "canary", "rule", "focus"];
 export const TILE = 256, AHEAD = 256, KEEP = 512;
+const MAX_CLIPS = 32; // clips open at once
 // The keyboard is up when the visual viewport is less than this share of
 // the tallest it has been at this width.
 const KEYBOARD = 0.8;
@@ -55,29 +56,39 @@ async function loadFont() {
   }
 }
 
-/** The indices of HEADER's commands that draw in each tile, in their
- *  order, read in place from MEMORY: a clip's commands only where the clip
- *  reaches, and each clip's end with it. */
-function tileCommands(memory, header) {
-  const tiles = [];
-  const clips = [];
+/** Calls VISIT(c, first, last) for each of HEADER's commands, read in
+ *  place from MEMORY, with the first and last tiles it draws in: a clip's
+ *  commands only where the clip reaches, and each clip's end with it. */
+function eachTile(memory, header, visit) {
   const words = new Uint32Array(memory.buffer, header.at, header.count * 12);
-  const floats = new Float32Array(memory.buffer, header.at, header.count * 12);
+  const floats = new Float32Array(words.buffer, words.byteOffset, words.length);
+  const clips = new Int32Array(2 * MAX_CLIPS);
+  let depth = 0;
   for (let c = 0; c < header.count; c++) {
     const kind = words[c * 12], y = floats[c * 12 + 2], h = floats[c * 12 + 4];
     let first, last;
-    if (kind === UNCLIP) {
-      [first, last] = clips.pop() ?? [0, -1];
+    if (kind === UNCLIP && depth > 0) {
+      depth--;
+      first = clips[depth * 2];
+      last = clips[depth * 2 + 1];
+    } else if (kind === UNCLIP) {
+      first = 0;
+      last = -1;
     } else {
       first = Math.max(0, Math.floor(y / TILE));
       last = Math.max(first, Math.ceil((y + h) / TILE) - 1);
-      const inside = clips.at(-1);
-      if (inside) [first, last] = [Math.max(first, inside[0]), Math.min(last, inside[1])];
-      if (kind === CLIP) clips.push([first, last]);
+      if (depth > 0) {
+        first = Math.max(first, clips[depth * 2 - 2]);
+        last = Math.min(last, clips[depth * 2 - 1]);
+      }
+      if (kind === CLIP && depth < MAX_CLIPS) {
+        clips[depth * 2] = first;
+        clips[depth * 2 + 1] = last;
+        depth++;
+      }
     }
-    for (let i = first; i <= last; i++) (tiles[i] ??= []).push(c);
+    visit(c, first, last, words[c * 12 + 11]);
   }
-  return tiles;
 }
 
 /** Starts the host. ELEMENTS: {tiles, the content's tile layer; dock, the
@@ -123,17 +134,18 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let view = {};
   let viewed = false; // a view waits to be written
   let written = null; // the state as last written
+  let writtenSize = 0;
   let mirrored = null; // the hash of the tree the mirror shows
   let colors = "";
   let wanted = 0;
   let raf = null;
   let timer = null;
   // The last layout: its width, density and content's header, and each
-  // tile's commands and a key that is the same for tiles that draw the
-  // same. The content's commands are read where the module left them,
+  // tile's key, the same for tiles that draw the same. The content's
+  // commands are read where the module left them,
   // which holds because the state is written only right before a layout.
   let laid = {width: 0, density: 0, header: {count: 0, height: 0, background: 0, generation: 0, at: 0},
-              tiles: [], keys: [], blank: ""};
+              keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, key}
   let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows
   let pressing = null; // the timer that draws a control pressed
@@ -151,12 +163,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // Writes the state, and says whether it differs from what was written last.
   const write = () => {
     const flags = (view.flags ?? 0) | (dark.matches ? FLAGS.dark : 0) | (still.matches ? FLAGS.reducedMotion : 0);
-    writeState(memory, kit.kit_state(), {...view, flags});
-    const now = new Uint32Array(memory.buffer, kit.kit_state(), STATE_SIZE / 4);
+    const size = writeState(memory, kit.kit_state(), {...view, flags});
+    const now = new Uint32Array(memory.buffer, kit.kit_state(), Math.ceil(size / 4));
     let i = 0;
-    if (written !== null) while (i < now.length && now[i] === written[i]) i++;
+    if (written !== null && size === writtenSize) while (i < now.length && now[i] === written[i]) i++;
     if (i === now.length) return false;
-    (written ??= new Uint32Array(now.length)).set(now);
+    (written ??= new Uint32Array(STATE_SIZE / 4)).set(now);
+    writtenSize = size;
     return true;
   };
 
@@ -223,7 +236,10 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       tile = {canvas, key: ""};
       live.set(i, tile);
     }
-    const commands = (laid.tiles[i] ?? []).map((c) => readCommand(memory, laid.header, c));
+    const commands = [];
+    eachTile(memory, laid.header, (c, first, last) => {
+      if (first <= i && i <= last) commands.push(readCommand(memory, laid.header, c));
+    });
     draw(tile.canvas, commands, laid.header.background, i * TILE, laid.width, TILE, laid.density);
     tile.key = key;
   }
@@ -242,21 +258,22 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     showTree();
   }
 
-  // Each tile's commands, and a key from the width, the density, the
-  // background and the hashes of its commands.
+  // Each tile's key, from the width, the density, the background and the
+  // hashes of the commands it draws.
   function tileKeys(header) {
-    const tiled = tileCommands(memory, header);
-    const hashes = readHashes(memory, header);
-    const blank = `${width()} ${density()} ${header.background}`;
-    const keys = Array.from(tiled, (list) => {
-      let a = 2166136261, b = 0x9e3779b9;
-      for (const c of list ?? []) {
-        a = Math.imul(a ^ hashes[c], 16777619);
-        b = Math.imul(b ^ hashes[c], 2246822519) ^ (b >>> 15);
+    const count = Math.ceil(header.height / TILE);
+    const a = new Uint32Array(count).fill(2166136261), b = new Uint32Array(count).fill(0x9e3779b9);
+    const n = new Uint32Array(count);
+    eachTile(memory, header, (c, first, last, hash) => {
+      for (let i = first; i <= last && i < count; i++) {
+        a[i] = Math.imul(a[i] ^ hash, 16777619);
+        b[i] = Math.imul(b[i] ^ hash, 2246822519) ^ (b[i] >>> 15);
+        n[i]++;
       }
-      return `${blank} ${a >>> 0}:${b >>> 0}:${list?.length ?? 0}`;
     });
-    return {tiles: tiled, keys, blank};
+    const blank = `${width()} ${density()} ${header.background}`;
+    const keys = Array.from(n, (drawn, i) => (drawn ? `${blank} ${a[i]}:${b[i]}:${drawn}` : blank));
+    return {keys, blank};
   }
 
   // The mirror follows the tree when it changed: a layout that moves
