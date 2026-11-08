@@ -13,7 +13,9 @@ from datetime import UTC, datetime
 
 ID = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-z]{4}")
 ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
-TARGET = re.compile(r"[a-z][a-z0-9-]*:[^\s:]+:\S+")
+# A target is <kind>:<address>, the address one token in the destination's own
+# grammar, which tray does not parse further.
+TARGET = re.compile(r"[a-z][a-z0-9-]*:\S+")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 CREATED_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 ORG_TIME = re.compile(r"\[(\d{4}-\d{2}-\d{2})(?: [^\s\d\]]+)? (\d{1,2}:\d{2})\]")

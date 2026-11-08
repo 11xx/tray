@@ -437,9 +437,9 @@ class Store:
         elif state == "filed" and not targets:
             raise ValueError("filed needs at least one target")
         for target in targets:
-            if not TARGET.fullmatch(target):
+            if not (TARGET.fullmatch(target) and target.isprintable()):
                 raise ValueError(
-                    f"invalid target {target!r}: expected kind:place:reference"
+                    f"invalid target {target!r}: expected <kind>:<address>"
                 )
         with self.locked():
             path, _, item = self.read(id)

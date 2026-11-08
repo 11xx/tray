@@ -257,7 +257,7 @@ def test_triage_rewrites_properties_and_keeps_the_body_bytes(tmp_path, fmt):
     updated = store.triage(
         ID,
         state="filed",
-        targets=["arc:tray:x.md", "karst:lib:rec"],
+        targets=["arc:tray::x.md", "karst:lib:rec"],
         note="split in two",
         now=later,
     )
@@ -268,7 +268,7 @@ def test_triage_rewrites_properties_and_keeps_the_body_bytes(tmp_path, fmt):
     item = parse(data, fmt)
     assert (item.state, item.targets, item.note, item.body) == (
         "filed",
-        ("arc:tray:x.md", "karst:lib:rec"),
+        ("arc:tray::x.md", "karst:lib:rec"),
         "split in two",
         edited,
     )
@@ -282,16 +282,19 @@ def test_triage_rewrites_properties_and_keeps_the_body_bytes(tmp_path, fmt):
         ({"state": "open", "note": "x"}, "state must be"),
         ({"state": "lost"}, "state must be"),
         ({}, "note"),
-        ({"targets": ["arc:tray:x"]}, "note"),
-        ({"state": "filed", "targets": ["arc:tray"]}, "invalid target"),
-        ({"state": "filed", "targets": ["Arc:tray:x"]}, "invalid target"),
-        ({"state": "filed", "targets": ["arc:tray:x y"]}, "invalid target"),
+        ({"targets": ["arc:tray::x.md"]}, "note"),
+        ({"state": "filed", "targets": ["arc"]}, "invalid target"),
+        ({"state": "filed", "targets": ["arc:"]}, "invalid target"),
+        ({"state": "filed", "targets": ["Arc:tray::x.md"]}, "invalid target"),
+        ({"state": "filed", "targets": ["arc:tray::x y.md"]}, "invalid target"),
+        ({"state": "filed", "targets": ["arc:tray::x\x7f.md"]}, "invalid target"),
     ],
 )
 def test_triage_refuses_invalid_transitions(store, kwargs, message):
     """filed needs a target, only filed, done and discarded are states, a
-    stateless triage needs a note, and targets must be kind:place:reference.
-    Rejects unvalidated transitions."""
+    stateless triage needs a note, and a target is <kind>:<address>, a
+    lowercase kind and one printable token of address. Rejects
+    unvalidated transitions."""
     note(store, "x", id=ID)
     before = store.item_path(ID).read_bytes()
     with pytest.raises(ValueError, match=message):
@@ -351,7 +354,7 @@ def test_purge_takes_only_media_no_newer_note_holds(store):
             created=long_ago,
         )
         if state != "open":
-            targets = ["arc:tray:x.md"] if state == "filed" else []
+            targets = ["arc:tray::x.md"] if state == "filed" else []
             store.triage(
                 id, state=state, targets=targets, now=NOW - timedelta(days=age)
             )

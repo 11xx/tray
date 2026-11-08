@@ -312,7 +312,7 @@ def parser():
         action="append",
         default=[],
         metavar="REF",
-        help="kind:place:reference, repeatable",
+        help="<kind>:<address>, the address as the destination printed it; repeatable",
     )
     triage.add_argument("--note", help="one line about the decision")
     triage.add_argument("--json", action="store_true")

@@ -37,7 +37,7 @@ ORG_FILE = """\
 :HINT:       the "phone app" idea: arc
 :PARTS:      {parts}
 :STATE:      filed
-:TARGET:     arc:mahaf:x.md karst:lib:rec
+:TARGET:     arc:mahaf::20261104T090000Z-x-todo.md karst:lib:rec
 :TRIAGED:    [2026-11-04 Wed 09:01]
 :NOTE:       filed under "plans": the hint said so
 :PURGED:     [2026-12-05 Sat 03:00]
@@ -60,7 +60,7 @@ def full_item(fmt, body):
         hint='the "phone app" idea: arc',
         parts=PARTS,
         state="filed",
-        targets=("arc:mahaf:x.md", "karst:lib:rec"),
+        targets=("arc:mahaf::20261104T090000Z-x-todo.md", "karst:lib:rec"),
         triaged=datetime(2026, 11, 4, 9, 1, tzinfo=UTC),
         note='filed under "plans": the hint said so',
         purged=datetime(2026, 12, 5, 3, 0, tzinfo=UTC),
@@ -162,7 +162,7 @@ def test_ids_are_checked_by_shape_and_real_date(value, ok):
     [
         (":STATE:      filed", ":STATE:      lost", "state"),
         (":SOURCE:     phone\n", "", "SOURCE"),
-        (":TARGET:     arc:mahaf:x.md", ":TARGET:     arc:mahaf", "targets"),
+        (":TARGET:     arc:mahaf::", ":TARGET:     Arc:mahaf::", "targets"),
         ('"duration": 42', '"duration": "0:42"', "duration"),
         ('"type": "image/jpeg"', '"type": "audio/ogg"', "type"),
         ('"transcript": "done"', '"transcript": "none"', "transcript"),

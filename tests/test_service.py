@@ -387,7 +387,7 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
     ids = [f"20261108T12000{n}Z-aaaa" for n in range(5)]
     for n, id in enumerate(ids):
         put(port, id, f"\n  line {n}  \nsecret rest {n}\n")
-    store.triage(ids[3], state="filed", targets=["arc:tray:x.md"], note="filed it")
+    store.triage(ids[3], state="filed", targets=["arc:tray::x.md"], note="filed it")
     put(port, OTHER, audio=[AUDIO], images=[png()])
     store.set_transcript(digest(AUDIO), "spoken words\nsecret spoken rest\n")
     status, response, data = request(port, "GET", "/items?recent=3")
@@ -402,7 +402,7 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
         "source": "phone",
         "hint": None,
         "state": "filed",
-        "targets": ["arc:tray:x.md"],
+        "targets": ["arc:tray::x.md"],
         "note": "filed it",
         "first_line": "line 3",
         "parts": [],

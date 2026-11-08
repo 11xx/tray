@@ -207,7 +207,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
     text = "first line\n\nand the whole rest of it\n"
     note(s.store, text, audio=[AUDIO], source="phone", id=ID, hint="arc")
     s.store.set_transcript(digest(AUDIO), "spoken words\n")
-    s.store.triage(ID, state="filed", targets=["arc:tray:x"], note="filed")
+    s.store.triage(ID, state="filed", targets=["arc:tray::x.md"], note="filed")
     status, response, data = request(port_of(s), "GET", f"/items/{ID}")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     item = json.loads(data)

@@ -13,6 +13,13 @@ which is where you think it belongs, in any words. It starts `open`; triage then
 `filed` (with targets naming where it went), `done` or `discarded`, and may add a one-line
 note.
 
+A target is `<kind>:<address>`: the kind names the destination (`arc`, `karst`), and the
+address is one token in the destination's own grammar, copied as the destination printed
+it, which tray does not parse further. An arc address is `<project>::<artifact file>`, the
+file name arc prints when it files, `.md` included, or `<project>::<entry-id>`, such as the
+`evd-` ID of evidence appended to an entry; `arc journal show <address>` opens it from any
+directory. A Karst address is whatever Karst prints.
+
 A note is one file under `<data_dir>/items/`, Markdown with front matter or Org with a
 property drawer. The file's body is the person's text, and machines never write it: a
 recording's transcript lives beside the recording. Edit your own note's text freely until it
@@ -360,7 +367,8 @@ argv = ["tray", "list", "--open", "--json"]
    - Ask arc what the item already produced, run in that project:
      `arc journal source --intake tray --item <ID>`.
    - When an entry already covers the item, append to it instead of filing a new entry,
-     and attach the item to it with the item's next unused key `<n>`:
+     and attach the item to it with the item's next unused key `<n>`; the evidence's
+     address, `<project>::<evd-ID>`, is what arc prints:
 
      ```sh
      arc journal evidence <entry> --body-file -
@@ -371,13 +379,17 @@ argv = ["tray", "list", "--open", "--json"]
    `--source 'intake=tray item=<ID>' --item-key <n>`. Number an item's entries from 1, in
    the order you file them. Arc identifies an entry by the item and the key, whichever
    session writes it, so a repeated pass records nothing new and prints the existing entry.
+   Keep the address arc prints for each entry, `<project>::<file>.md`: step 8 records it as
+   printed, never rebuilt from a title or a stem.
 
 7. **Unclear items.** When the item's project is unclear, leave it open and say what is
    missing: `tray triage ID --note "<what is missing>"`. Never guess a project.
 
 8. **Recording.** Write the outcome back:
-   - `tray triage ID --state filed --target arc:<project>:<entry>`, with one `--target` per
-     entry, and `karst:<library>:<record>` for a Karst note;
+   - `tray triage ID --state filed --target arc:<address>`, with one `--target` per entry,
+     each the address arc printed (`arc:tray::20261108T202417Z-phone-scroll-todo.md`, or
+     `arc:tray::evd-…` for appended evidence), and `karst:<address>` with the address Karst
+     printed for a Karst note;
    - or `tray triage ID --state done`, or `tray triage ID --state discarded`;
    - with `--note TEXT` whenever there is something to say.
 

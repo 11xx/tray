@@ -310,7 +310,7 @@ def test_triage_and_list_through_the_cli(tray):
         "--state",
         "filed",
         "--target",
-        "arc:tray:a.md",
+        "arc:tray::a.md",
         "--target",
         "karst:lib:rec",
         "--note",
@@ -319,7 +319,7 @@ def test_triage_and_list_through_the_cli(tray):
     )
     assert (result["state"], result["targets"], result["note"]) == (
         "filed",
-        ["arc:tray:a.md", "karst:lib:rec"],
+        ["arc:tray::a.md", "karst:lib:rec"],
         "two entries",
     )
     assert [item["id"] for item in tray("list", "--open", "--json")["items"]] == [other]
