@@ -40,6 +40,20 @@ const RECENT_WHOLE = new Set(["targets", "note"]);
 
 const encoder = new TextEncoder();
 
+// Texts as UTF-8, kept: a render writes the same texts again, most of them.
+const encoded = new Map();
+const KEPT = 4096;
+
+function bytesOf(text) {
+  let bytes = encoded.get(text);
+  if (bytes === undefined) {
+    if (encoded.size >= KEPT) encoded.clear();
+    bytes = encoder.encode(text);
+    encoded.set(text, bytes);
+  }
+  return bytes;
+}
+
 /** A nonzero 32-bit hash of an item's ID, or 0 for none. */
 function itemHash(id) {
   if (!id) return 0;
@@ -65,11 +79,21 @@ export function writeState(memory, address, view) {
   const pool = new Uint8Array(memory.buffer, address + AT.pool, POOL);
   let used = 0;
   const free = [];
+  // Writes VALUE's text, at most ROOM bytes of it, and answers how much of
+  // the text that was, in UTF-16 code units.
   const put = (offset, value, room) => {
-    const {written} = encoder.encodeInto(String(value ?? ""), pool.subarray(used, used + room));
+    const text = String(value ?? "");
+    const bytes = bytesOf(text);
+    let read = text.length, written = bytes.length;
+    if (written <= room && used + written <= POOL) {
+      pool.set(bytes, used);
+    } else {
+      ({read, written} = encoder.encodeInto(text, pool.subarray(used, used + room)));
+    }
     data.setUint32(offset, used, true);
     data.setUint32(offset + 4, written, true);
     used += written;
+    return read;
   };
   const text = (offset, value) => put(offset, value, POOL);
   const long = (offset, value) => free.push([offset, value]);
@@ -113,11 +137,9 @@ export function writeState(memory, address, view) {
   const allowance = used + BODY;
   for (const [offset, value] of whole) put(offset, value, WHOLE);
   const body = shown >= 0 ? String(view.body ?? "") : "";
-  put(AT.body, body, Math.max(0, allowance - used));
+  const read = put(AT.body, body, Math.max(0, allowance - used));
   let bodyState = BODY_STATES[view.bodyState] ?? BODY_STATES.shown;
-  if (bodyState === BODY_STATES.shown && data.getUint32(AT.body + 4, true) < encoder.encode(body).length) {
-    bodyState = BODY_CUT;
-  }
+  if (bodyState === BODY_STATES.shown && read < body.length) bodyState = BODY_CUT;
   data.setUint32(AT.bodyState, bodyState, true);
   for (const [offset, value] of free) put(offset, value, LONG);
 }

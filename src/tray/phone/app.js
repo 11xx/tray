@@ -62,10 +62,14 @@ const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).p
 // Dates as the screen shows them, formatted once each: formatting is slow,
 // and every render shows every row's. The formats and what counts as today
 // are made again when the day changes.
-const formats = {day: "", time: null, date: null, full: null, done: new Map()};
+const formats = {day: "", until: 0, time: null, date: null, full: null, done: new Map()};
 
-function formatted(kind, iso) {
-  const today = new Date().toDateString();
+// Starts the day's formats once the day has changed.
+function newDay() {
+  if (Date.now() < formats.until) return;
+  const now = new Date();
+  formats.until = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const today = now.toDateString();
   if (formats.day !== today) {
     formats.day = today;
     formats.time = new Intl.DateTimeFormat([], {hour: "numeric", minute: "2-digit"});
@@ -75,6 +79,11 @@ function formatted(kind, iso) {
     });
     formats.done.clear();
   }
+}
+
+function formatted(kind, iso) {
+  newDay();
+  const today = formats.day;
   const key = `${kind} ${iso}`;
   let text = formats.done.get(key);
   if (text === undefined) {
@@ -138,22 +147,38 @@ function view() {
     stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
     body: fetched?.body ?? "",
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
-    recent: recent.map((item) => {
-      const audio = item.parts.find((part) => part.kind === "audio");
-      return {
-        id: item.id,
-        text: item.first_line,
-        when: when(item.created),
-        source: item.source === "phone" ? (audio ? "voice" : "text") : item.source,
-        duration: audio?.duration == null ? null : clock(audio.duration),
-        hint: item.hint,
-        state: item.state,
-        targets: item.targets.join(", "),
-        note: item.note,
-        transcript: audio?.transcript ?? "none",
-      };
-    }),
+    recent: recent.map(row),
   };
+}
+
+// Each recent item as a row, made once for each item the service sends and
+// each day it is shown on, so a render reuses the rows it showed before.
+let rows = new WeakMap(), rowsDay = "";
+
+function row(item) {
+  newDay();
+  if (rowsDay !== formats.day) {
+    rows = new WeakMap();
+    rowsDay = formats.day;
+  }
+  let made = rows.get(item);
+  if (made === undefined) {
+    const audio = item.parts.find((part) => part.kind === "audio");
+    made = {
+      id: item.id,
+      text: item.first_line,
+      when: when(item.created),
+      source: item.source === "phone" ? (audio ? "voice" : "text") : item.source,
+      duration: audio?.duration == null ? null : clock(audio.duration),
+      hint: item.hint,
+      state: item.state,
+      targets: item.targets.join(", "),
+      note: item.note,
+      transcript: audio?.transcript ?? "none",
+    };
+    rows.set(item, made);
+  }
+  return made;
 }
 
 function render() {
