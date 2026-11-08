@@ -207,6 +207,34 @@ def test_the_worker_takes_pending_and_due_items_and_wakes(tmp_path, make_stub):
     assert not worker.thread.is_alive()
 
 
+def test_the_worker_takes_a_retry_scheduled_elsewhere(tmp_path, make_stub):
+    """A retry that tray transcribe scheduled in another process while the
+    worker was idle is taken once due, without a wake. Rejects a worker that
+    sleeps until the next upload."""
+    store = Store(tmp_path / "data")
+    voice(store)
+    transcriber(store, make_stub(exit=2, name="invalid")).attempt(ID)
+    stub = make_stub()
+    clock = [NOW]
+    worker = Worker(
+        Transcriber(store, str(stub), clock=lambda: clock[0]),
+        log=lambda _: None,
+        rescan=0.1,
+    )
+    worker.start()
+    try:
+        time.sleep(0.3)
+        transcriber(store, make_stub(exit=4, name="down")).attempt(ID)
+        next_at = datetime.fromisoformat(store.retries()[ID]["next_at"])
+        time.sleep(0.3)
+        assert store.get(ID).transcript == "failed" and runs(stub) == 0
+        clock[0] = next_at
+        wait_for(lambda: store.get(ID).transcript == "done")
+    finally:
+        worker.stop()
+    assert runs(stub) == 1
+
+
 def test_stopping_the_worker_kills_a_run_past_the_grace(tmp_path, make_stub):
     """stop() waits the grace period, then kills the running transcriber and
     records nothing, so the item is attempted again on the next start.

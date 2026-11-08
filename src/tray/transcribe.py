@@ -26,6 +26,7 @@ BACKOFF_LATER = 6 * 3600
 INVALID_REQUEST = 2
 PARAGRAPH_GAP = 2.0
 STDERR_TAIL = 4096
+RESCAN = 5 * 60
 
 
 def backoff(attempts):
@@ -257,11 +258,14 @@ def log(message):
 
 class Worker:
     """The service's transcription thread. Each pass attempts every due item,
-    one at a time; it then sleeps until woken or until the next retry time."""
+    one at a time; it then sleeps until woken, until the next retry time, or
+    at most rescan seconds, so retries scheduled by `tray transcribe` in
+    another process are taken too."""
 
-    def __init__(self, transcriber, log=log):
+    def __init__(self, transcriber, log=log, rescan=RESCAN):
         self.transcriber = transcriber
         self.log = log
+        self.rescan = rescan
         self.condition = threading.Condition()
         self.woken = True
         self.stopping = False
@@ -297,13 +301,12 @@ class Worker:
             delay = self._pass()
 
     def _pass(self):
-        """Attempt every due item; return the seconds until the next retry
-        time, or None when nothing is scheduled."""
+        """Attempt every due item; return the seconds until the next pass."""
         store = self.transcriber.store
         try:
             for id in due_ids(store, self.transcriber.clock(), self.log):
                 if self.stopping:
-                    return None
+                    return 0
                 result = self.transcriber.attempt(id, scheduled=True)
                 self.log(f"transcribe {result.line()}")
             now = self.transcriber.clock()
@@ -313,7 +316,7 @@ class Worker:
                 if entry.get("next_at")
             ]
             future = [wait for wait in waits if wait > 0]
-            return min(future) if future else None
+            return min([*future, self.rescan])
         except (OSError, ValueError) as error:
             self.log(f"transcription pass failed: {error}")
-            return 60
+            return self.rescan
