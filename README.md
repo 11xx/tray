@@ -1,10 +1,12 @@
 # tray
 
 Tray is the in-tray where a person drops a thought for agents to act on. Things arrive from the
-phone (voice or text), from Emacs, or from a terminal.
+phone, from Emacs, or from a terminal.
 
-An item is raw intake. It may carry a destination hint, but it has no fixed destination. When
-asked, an agent reads the open items, files each where it belongs, and writes back where it went.
+A note is raw intake: the person's text with any recordings and photos attached. A recording's
+transcript is kept beside it, never mixed into the person's words. A note may carry a
+destination hint, but it has no fixed destination. When asked, an agent reads the open notes,
+files each where it belongs, and writes back where it went.
 
 ## Install
 
@@ -16,6 +18,7 @@ uv tool install .
 
 ```sh
 tray add --hint arc "the list view should remember its filter"
+tray add --attach whiteboard.jpg --attach memo.m4a "from the planning call"
 tray list --open
 ```
 
@@ -24,10 +27,11 @@ procedure agents follow.
 
 ## Service
 
-`tray serve` takes notes from the phone over HTTP on loopback and transcribes voice notes with
-`ai-transcribe`. It also serves the phone app, an installable web app that records voice notes,
-takes typed or shared text, queues every capture on the phone until the service has it, and
-shows recent items as they change, each one readable whole. `tailscale serve` publishes it on
+`tray serve` takes notes from the phone over HTTP on loopback, each recording or photo uploaded
+by its digest before the note that holds it, and transcribes recordings with `ai-transcribe`.
+It also serves the phone app, an installable web app that records voice notes, takes typed or
+shared text, queues every capture on the phone until the service has it, and shows recent
+notes as they change, each one readable whole. `tailscale serve` publishes it on
 the tailnet, where only the logins in `allowed_logins` get in. Install it as user units, with a daily purge, and publish it:
 
 ```sh

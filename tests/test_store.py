@@ -2,9 +2,17 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from notes import AUDIO, digest, note, png
 
 from tray.item import parse
-from tray.store import ConflictError, Store
+from tray.store import (
+    NOTE_SCHEMA,
+    ConflictError,
+    MissingBlobs,
+    Store,
+    TypeRefused,
+    VersionError,
+)
 
 ID = "20261103T231620Z-7f3k"
 NOW = datetime(2026, 11, 3, 23, 16, 20, tzinfo=UTC)
@@ -14,56 +22,213 @@ def item_files(store):
     return sorted(path.name for path in store.path("items").iterdir())
 
 
+def files_under(path):
+    return sorted(str(p.relative_to(path)) for p in path.rglob("*") if p.is_file())
+
+
+def manifest(text="", parts=(), **fields):
+    return {
+        "schema": NOTE_SCHEMA,
+        "source": "cli",
+        "text": text,
+        "parts": list(parts),
+        **fields,
+    }
+
+
+def audio_part(data):
+    return {"kind": "audio", "blob": f"sha256:{digest(data)}", "type": "audio/webm"}
+
+
 @pytest.mark.parametrize("fmt", ["md", "org"])
 @pytest.mark.parametrize("kind", ["text", "audio"])
-def test_create_is_idempotent_and_refuses_a_different_payload(tmp_path, fmt, kind):
-    """The same ID and payload give one item and the stored receipt with
-    created false; a different payload under that ID is refused and the file
-    is unchanged. Rejects last-writer-wins."""
+def test_create_is_idempotent_and_refuses_a_different_manifest(tmp_path, fmt, kind):
+    """The same ID and manifest give one note and the stored receipt with
+    created false; a different manifest under that ID is refused and the
+    file is unchanged. Rejects last-writer-wins."""
     store = Store(tmp_path / "data", format=fmt)
-    payload, other = (
-        ("buy milk\n", "buy bread\n") if kind == "text" else (b"\x1aE\xdf\xa3", b"x")
-    )
-    key = "body_text" if kind == "text" else "audio"
-    first = store.create("cli", id=ID, now=NOW, **{key: payload})
+    other = AUDIO + b"more"
+    store.put_blob(AUDIO, "audio/webm")
+    store.put_blob(other, "audio/webm")
+    if kind == "text":
+        first, second = manifest("buy milk\n"), manifest("buy bread\n")
+    else:
+        first, second = (
+            manifest(parts=[audio_part(AUDIO)]),
+            manifest(parts=[audio_part(other)]),
+        )
+    stored_receipt, created = store.create(first, id=ID, now=NOW)
     path = store.item_path(ID)
     stored = path.read_bytes()
-    again = store.create("cli", id=ID, now=NOW + timedelta(hours=1), **{key: payload})
-    assert first["created"] is True
-    assert again == {**first, "created": False}
+    again = store.create(first, id=ID, now=NOW + timedelta(hours=1))
+    assert created is True
+    assert again == (stored_receipt, False)
+    assert stored_receipt == {
+        "schema": "tray-receipt/2",
+        "id": ID,
+        "digest": stored_receipt["digest"],
+        "state": "open",
+    }
     assert item_files(store) == [f"{ID}.{fmt}"]
     with pytest.raises(ConflictError):
-        store.create("cli", id=ID, now=NOW, **{key: other})
+        store.create(second, id=ID, now=NOW)
     assert path.read_bytes() == stored
     item = store.get(ID)
     if kind == "audio":
-        assert store.path("audio", f"{ID}.webm").read_bytes() == payload
-        assert (item.audio, item.transcript, item.body) == (
-            f"audio/{ID}.webm",
+        [part] = item.parts
+        assert (part.blob, part.transcript, part.size, item.body) == (
+            f"sha256:{digest(AUDIO)}",
             "pending",
+            len(AUDIO),
             "",
         )
     else:
-        assert (item.audio, item.transcript, item.body) == (None, "none", payload)
+        assert (item.parts, item.body) == ((), "buy milk\n")
     assert item.state == "open"
+    assert item.created.replace(second=0) == NOW.replace(second=0)
+
+
+def test_a_manifest_with_a_missing_blob_stores_nothing_until_the_blob_arrives(store):
+    """A manifest naming blobs the store lacks raises MissingBlobs with each
+    missing digest once and writes no note; once they are uploaded the same
+    manifest makes the note. Rejects a note whose media never arrived."""
+    photo = png()
+    wanted = manifest(
+        "look",
+        [
+            audio_part(AUDIO),
+            audio_part(AUDIO),
+            {"kind": "image", "type": "image/png", "blob": f"sha256:{digest(photo)}"},
+        ],
+    )
+    store.put_blob(photo, "image/png")
+    with pytest.raises(MissingBlobs) as raised:
+        store.create(wanted, id=ID)
+    assert raised.value.missing == [f"sha256:{digest(AUDIO)}"]
+    assert store.item_path(ID) is None
+    store.put_blob(AUDIO, "audio/webm")
+    _, created = store.create(wanted, id=ID)
+    assert created and [part.kind for part in store.get(ID).parts] == [
+        "audio",
+        "audio",
+        "image",
+    ]
+    image = store.get(ID).parts[2]
+    assert (image.width, image.height, image.size) == (3, 2, len(photo))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"text": "  \n"}, "text or a part"),
+        ({"schema": "tray-note/2"}, "schema"),
+        ({"source": "phone-voice"}, "source"),
+        ({"colour": "red"}, "unknown"),
+        ({"created": "2026-11-03T23:16:20+00:00"}, "created"),
+        (
+            {
+                "parts": [
+                    {
+                        "kind": "image",
+                        "type": "audio/webm",
+                        "blob": "sha256:" + "a" * 64,
+                    }
+                ]
+            },
+            "kind",
+        ),
+        (
+            {
+                "parts": [
+                    {"kind": "audio", "type": "audio/aac", "blob": "sha256:" + "a" * 64}
+                ]
+            },
+            "type",
+        ),
+        (
+            {"parts": [{"kind": "audio", "type": "audio/webm", "blob": "a" * 64}]},
+            "blob",
+        ),
+        (
+            {
+                "parts": [
+                    {
+                        "kind": "audio",
+                        "type": "audio/webm",
+                        "blob": "sha256:" + "a" * 64,
+                        "width": 3,
+                    }
+                ]
+            },
+            "no width",
+        ),
+        (
+            {
+                "parts": [
+                    {
+                        "kind": "audio",
+                        "type": "audio/webm",
+                        "blob": "sha256:" + "a" * 64,
+                        "duration": 1.5,
+                    }
+                ]
+            },
+            "duration",
+        ),
+    ],
+)
+def test_a_malformed_manifest_is_refused(store, changes, message):
+    """Each manifest rule refuses a manifest that breaks it, before anything
+    is written. Rejects storing what tray could not read back."""
+    with pytest.raises(ValueError, match=message):
+        store.create({**manifest("words"), **changes}, id=ID)
+    assert not store.root.exists() or item_files(store) == []
+
+
+def test_a_blob_is_verified_and_stored_once(store):
+    """put_blob refuses bytes that do not match the digest given, bytes of a
+    type outside the list, and bytes that are not the type named, writing
+    nothing; the same bytes twice give the same receipt and one file.
+    Rejects unverified or duplicated blobs."""
+    with pytest.raises(ValueError, match="digest"):
+        store.put_blob(AUDIO, "audio/webm", hex="0" * 64)
+    with pytest.raises(TypeRefused):
+        store.put_blob(b"%PDF-1.7 ...", "application/pdf")
+    with pytest.raises(TypeRefused, match="not image/png"):
+        store.put_blob(AUDIO, "image/png")
+    assert not store.root.exists() or files_under(store.path("blobs")) == []
+    first = store.put_blob(AUDIO, "audio/webm", hex=digest(AUDIO))
+    again = store.put_blob(AUDIO, "audio/webm")
+    assert first == (
+        {
+            "schema": "tray-blob/1",
+            "blob": f"sha256:{digest(AUDIO)}",
+            "type": "audio/webm",
+            "size": len(AUDIO),
+        },
+        True,
+    )
+    assert again == (first[0], False)
+    assert files_under(store.path("blobs")) == [f"{digest(AUDIO)}.webm"]
+    assert store.blob_path(digest(AUDIO)).read_bytes() == AUDIO
 
 
 def test_a_retried_create_matches_the_digest_not_the_edited_body(store):
-    """A retry is compared against DIGEST, the payload received at creation, so
-    a person's later edit to the body is not a conflict. Rejects comparing
-    against the current body."""
-    store.create("phone-text", body_text="call the bank", id=ID, now=NOW)
+    """A retry is compared against DIGEST, the manifest received at
+    creation, so a person's later edit to the body is not a conflict.
+    Rejects comparing against the current body."""
+    note(store, "call the bank", id=ID)
     path = store.item_path(ID)
     path.write_bytes(path.read_bytes().replace(b"call the bank", b"call the bank at 9"))
-    again = store.create("phone-text", body_text="call the bank", id=ID, now=NOW)
-    assert again["created"] is False
+    _, created = store.create(manifest("call the bank"), id=ID)
+    assert created is False
     assert store.get(ID).body == "call the bank at 9"
 
 
 def test_minted_ids_are_valid_and_distinct(store):
     """Without an ID, create mints one from the time and a random suffix and
     never reuses an existing one. Rejects colliding IDs within one second."""
-    ids = {store.create("cli", body_text=f"note {n}", now=NOW)["id"] for n in range(50)}
+    ids = {store.create(manifest(f"note {n}"), now=NOW)[0]["id"] for n in range(50)}
     assert len(ids) == 50
     assert all(value.startswith("20261103T231620Z-") for value in ids)
 
@@ -71,9 +236,9 @@ def test_minted_ids_are_valid_and_distinct(store):
 def test_hint_is_collapsed_to_one_line(store):
     """A hint keeps its words on one line, and a blank hint is absent. Rejects
     a hint that would break the header."""
-    store.create("cli", body_text="a", hint="  the\n phone\tapp  ", id=ID, now=NOW)
+    note(store, "a", hint="  the\n phone\tapp  ", id=ID)
     assert store.get(ID).hint == "the phone app"
-    other = store.create("cli", body_text="b", hint=" \n ", now=NOW)
+    other = note(store, "b", hint=" \n ")
     assert store.get(other["id"]).hint is None
 
 
@@ -83,7 +248,7 @@ def test_triage_rewrites_properties_and_keeps_the_body_bytes(tmp_path, fmt):
     byte, including an edit made by hand after the caller read the item.
     Rejects body rewriting."""
     store = Store(tmp_path / "data", format=fmt)
-    store.create("emacs", body_text="draft\n", id=ID, now=NOW)
+    store.create({**manifest("draft\n"), "source": "emacs"}, id=ID, now=NOW)
     stale = store.get(ID)
     path = store.item_path(ID)
     edited = "draft, edited by hand  \n\n\t trailing\n\n"
@@ -127,7 +292,7 @@ def test_triage_refuses_invalid_transitions(store, kwargs, message):
     """filed needs a target, only filed, done and discarded are states, a
     stateless triage needs a note, and targets must be kind:place:reference.
     Rejects unvalidated transitions."""
-    store.create("cli", body_text="x", id=ID, now=NOW)
+    note(store, "x", id=ID)
     before = store.item_path(ID).read_bytes()
     with pytest.raises(ValueError, match=message):
         store.triage(ID, **kwargs)
@@ -136,7 +301,7 @@ def test_triage_refuses_invalid_transitions(store, kwargs, message):
 
 def test_triage_refuses_an_item_that_is_not_open(store):
     """Only an open item can be triaged. Rejects refiling a filed item."""
-    store.create("cli", body_text="x", id=ID, now=NOW)
+    note(store, "x", id=ID)
     store.triage(ID, state="done", now=NOW)
     for kwargs in ({"state": "discarded"}, {"note": "more"}):
         with pytest.raises(ValueError, match="not open"):
@@ -147,7 +312,7 @@ def test_triage_refuses_an_item_that_is_not_open(store):
 def test_a_note_alone_keeps_the_item_open(store):
     """triage with only a note records it and leaves the item open and
     untriaged. Rejects a note that closes or dates the item."""
-    store.create("cli", body_text="x", id=ID, now=NOW)
+    note(store, "x", id=ID)
     item = store.triage(ID, note="which project?\nunclear", now=NOW)
     assert (item.state, item.note, item.triaged, item.targets) == (
         "open",
@@ -158,52 +323,127 @@ def test_a_note_alone_keeps_the_item_open(store):
     assert store.get(ID) == item
 
 
-def test_purge_follows_triage_age_and_never_touches_open_items(store):
-    """purge deletes audio and transcriber output only for non-open items
-    triaged more than keep_days ago, records PURGED, keeps every item, and is
-    idempotent. Rejects purging by creation age or touching open items."""
+def test_purge_takes_only_media_no_newer_note_holds(store):
+    """purge deletes the blobs and transcriber output that only notes
+    triaged more than keep_days ago hold, records PURGED on those notes,
+    keeps every transcript and item file, and is idempotent; a blob a newer
+    or open note also holds stays, as does one a malformed note names.
+    Rejects purging by creation age, touching open notes, or deleting media
+    another note still shows."""
     long_ago = NOW - timedelta(days=100)
+    shared, alone, recent, malformed = (AUDIO + bytes([n]) for n in range(4))
+    photo = png()
     cases = {
-        "20260701T000000Z-0001": ("filed", 40),  # purged
-        "20260701T000000Z-0002": ("discarded", 31),  # purged
-        "20260701T000000Z-0003": ("done", 10),  # triaged recently, kept
-        "20260701T000000Z-0004": ("open", None),  # open, kept
-        "20260701T000000Z-0005": ("open-noted", None),  # open with a note, kept
+        "20260701T000000Z-0001": ("filed", 40, [alone], [photo]),  # purged
+        "20260701T000000Z-0002": ("discarded", 31, [shared], []),  # shared, kept
+        "20260701T000000Z-0003": ("done", 10, [recent], []),  # recent, kept
+        "20260701T000000Z-0004": ("open", None, [shared], []),  # open, kept
+        "20260701T000000Z-0005": ("done", 40, [], []),  # text only, untouched
+        "20260701T000000Z-0006": ("done", 40, [malformed], []),  # see below
     }
-    for id, (state, age) in cases.items():
-        store.create("phone-voice", audio=b"ogg " + id.encode(), id=id, now=long_ago)
-        store.path("audio", f"{id}.transcript").mkdir()
-        (store.path("audio", f"{id}.transcript") / "segments.jsonl").write_text("{}")
-        if state == "open-noted":
-            store.triage(id, note="unclear", now=NOW - timedelta(days=90))
-        elif state != "open":
+    for id, (state, age, audio, images) in cases.items():
+        note(
+            store,
+            "words" if not audio else "",
+            audio=audio,
+            images=images,
+            id=id,
+            created=long_ago,
+        )
+        if state != "open":
             targets = ["arc:tray:x.md"] if state == "filed" else []
             store.triage(
                 id, state=state, targets=targets, now=NOW - timedelta(days=age)
             )
+    for data in (alone, shared, recent, malformed):
+        store.set_transcript(digest(data), "words\n")
+        store.path("transcripts", digest(data)).mkdir()
+    bad = store.path("items", "20260701T000000Z-0007.md")
+    bad.write_text(f"---\nbroken: sha256:{digest(malformed)}\n---\n")
     before = {id: store.item_path(id).read_bytes() for id in cases}
-    assert store.purge(30, now=NOW, dry_run=True) == list(cases)[:2]
-    assert {id: store.item_path(id).read_bytes() for id in cases} == before
+    blobs = files_under(store.path("blobs"))
 
-    assert store.purge(30, now=NOW) == list(cases)[:2]
+    expected = {"purged": ["20260701T000000Z-0001"], "orphans": []}
+    errors = []
+    assert store.purge(30, now=NOW, dry_run=True, on_error=errors.append) == expected
+    assert {id: store.item_path(id).read_bytes() for id in cases} == before
+    assert files_under(store.path("blobs")) == blobs and len(errors) == 1
+
+    assert store.purge(30, now=NOW, on_error=errors.append) == expected
+    for data in (alone, photo):
+        assert store.blob_path(digest(data)) is None
+    assert not store.path("transcripts", digest(alone)).exists()
+    for data in (shared, recent, malformed):
+        assert store.blob_path(digest(data)) is not None
+        assert store.path("transcripts", digest(data)).is_dir()
+    for data in (alone, shared, recent, malformed):
+        assert store.transcript_text(digest(data)) == "words\n"
     for id in cases:
-        purged = id in list(cases)[:2]
-        assert store.path("audio", f"{id}.webm").exists() is not purged
-        assert store.path("audio", f"{id}.transcript").exists() is not purged
         item = store.get(id)
-        assert item.purged == (NOW if purged else None)
-        assert item.audio == f"audio/{id}.webm"
-        if not purged:
+        assert item.purged == (NOW if id.endswith("1") else None)
+        if not id.endswith("1"):
             assert store.item_path(id).read_bytes() == before[id]
+    assert len(store.get("20260701T000000Z-0001").parts) == 2
     after = {id: store.item_path(id).read_bytes() for id in cases}
-    assert store.purge(30, now=NOW + timedelta(days=1)) == []
+    assert store.purge(30, now=NOW + timedelta(days=1), on_error=errors.append) == {
+        "purged": [],
+        "orphans": [],
+    }
     assert {id: store.item_path(id).read_bytes() for id in cases} == after
+
+
+def test_purge_removes_orphan_blobs_once_a_day_old(store):
+    """A blob no note holds is deleted once it is a day old, and kept while
+    younger, so an upload whose note is still on its way survives; storing
+    the same bytes again makes it young. Rejects abandoned uploads kept
+    forever and a purge racing a note's arrival."""
+    young, old = AUDIO + b"young", AUDIO + b"old"
+    for data in (young, old):
+        store.put_blob(data, "audio/webm")
+    day_ago = (NOW - timedelta(days=1, minutes=1)).timestamp()
+    os.utime(store.blob_path(digest(old)), (day_ago, day_ago))
+    expected = {"purged": [], "orphans": [f"sha256:{digest(old)}"]}
+    assert store.purge(30, now=NOW, dry_run=True) == expected
+    assert store.blob_path(digest(old)) is not None
+    os.utime(store.blob_path(digest(young)), (day_ago, day_ago))
+    store.put_blob(young, "audio/webm")
+    assert store.purge(30, now=datetime.now(UTC)) == expected
+    assert store.blob_path(digest(old)) is None
+    assert store.blob_path(digest(young)) is not None
+
+
+def test_the_store_version_is_recorded_and_enforced(tmp_path):
+    """A new store records tray-store/2; a data directory laid out as
+    tray-store/1, or naming another version, is refused by reads and writes
+    alike, with a message naming the migration. Rejects reading a store
+    whose layout tray does not know."""
+    store = Store(tmp_path / "data")
+    note(store, "x", id=ID)
+    assert store.path("version").read_text() == "tray-store/2\n"
+
+    legacy = Store(tmp_path / "legacy")
+    legacy.path().mkdir(mode=0o700)
+    (legacy.path() / "items").mkdir()
+    (legacy.path() / "audio").mkdir()
+    for attempt in (
+        legacy.scan,
+        lambda: legacy.get(ID),
+        lambda: legacy.put_blob(AUDIO, "audio/webm"),
+        lambda: note(legacy, "y"),
+    ):
+        with pytest.raises(VersionError, match="tray-store/1.*migrate_store.py"):
+            attempt()
+    assert sorted(os.listdir(legacy.path())) == [".lock", "audio", "items"]
+
+    store.path("version").write_text("tray-store/3\n")
+    with pytest.raises(VersionError, match="tray-store/3"):
+        store.scan()
 
 
 def test_a_failed_rename_leaves_the_previous_file_and_no_temp_files(store, monkeypatch):
     """A write that fails at the rename leaves the old file intact and removes
     its temp file. Rejects in-place writes."""
-    store.create("cli", body_text="keep me\n", id=ID, now=NOW)
+    note(store, "keep me\n", id=ID)
     path = store.item_path(ID)
     before = path.read_bytes()
 
@@ -215,20 +455,20 @@ def test_a_failed_rename_leaves_the_previous_file_and_no_temp_files(store, monke
     with pytest.raises(OSError, match="injected"):
         store.triage(ID, state="done", now=NOW)
     with pytest.raises(OSError, match="injected"):
-        store.create("cli", audio=b"sound", id="20261103T231621Z-0000", now=NOW)
+        store.put_blob(AUDIO, "audio/webm")
     assert path.read_bytes() == before
     assert item_files(store) == [f"{ID}.md"]
-    assert os.listdir(store.path("audio")) == []
+    assert os.listdir(store.path("blobs")) == []
 
 
 def test_the_store_refuses_lax_permissions(store):
     """The data directory must be owned by the user with mode 0700. Rejects a
     store readable by the group or others."""
-    store.create("cli", body_text="x", id=ID, now=NOW)
+    note(store, "x", id=ID)
     for mode in (0o750, 0o701, 0o707):
         store.root.chmod(mode)
         with pytest.raises(ValueError, match="0700"):
-            store.create("cli", body_text="y", now=NOW)
+            note(store, "y")
         with pytest.raises(ValueError, match="0700"):
             store.scan()
         with pytest.raises(ValueError, match="0700"):
@@ -241,7 +481,7 @@ def test_a_new_store_is_private(store):
     """A store created by tray has mode 0700. Rejects a umask-dependent mode."""
     old = os.umask(0o022)
     try:
-        store.create("cli", body_text="x", id=ID, now=NOW)
+        note(store, "x", id=ID)
     finally:
         os.umask(old)
     assert store.root.stat().st_mode & 0o777 == 0o700
@@ -253,13 +493,13 @@ def test_the_store_refuses_symlinks(tmp_path, where):
     """A symlinked data directory, items directory or item file is refused.
     Rejects following links out of the private store."""
     real = Store(tmp_path / "real")
-    real.create("cli", body_text="x", id=ID, now=NOW)
+    note(real, "x", id=ID)
     if where == "root":
         (tmp_path / "link").symlink_to(tmp_path / "real")
         store = Store(tmp_path / "link")
     else:
         store = Store(tmp_path / "data")
-        store.create("cli", body_text="y", now=NOW)
+        note(store, "y")
         if where == "items":
             store.path("items").rename(tmp_path / "moved")
             store.path().joinpath("items").symlink_to(tmp_path / "moved")

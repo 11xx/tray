@@ -6,6 +6,7 @@ import threading
 import time
 
 import pytest
+from notes import AUDIO, digest, note
 from test_service import ID, LOGIN, put, request
 
 from tray.item import id_time
@@ -121,16 +122,16 @@ def test_the_stream_moves_with_the_services_own_writes(server, make_stub):
     assert list(hello) == ["schema", "generation"]
     assert hello["schema"] == "tray-events/1"
 
-    assert put(port_of(s), ID, b"buy oat milk", "text/plain")[0] == 201
+    assert put(port_of(s), ID, "buy oat milk")[0] == 201
     after_put = stream.generation_after(hello["generation"], 2)
 
-    assert put(port_of(s), LATER, b"\x1aE\xdf\xa3 opus" * 64)[0] == 201
+    assert put(port_of(s), LATER, audio=[AUDIO])[0] == 201
     after_audio = stream.generation_after(after_put, 2)
     worker = Worker(Transcriber(s.store, str(make_stub())), log=lambda _: None)
     worker.start()
     try:
         landed = stream.generation_after(after_audio, 20)
-        while s.store.get(LATER).transcript != "done":
+        while s.store.get(LATER).parts[0].transcript != "done":
             landed = stream.generation_after(landed, 20)
     finally:
         worker.stop()
@@ -145,7 +146,7 @@ def test_the_stream_moves_with_other_processes_writes(server, tmp_path, tray, en
     config.parent.mkdir(parents=True)
     config.write_text(f"data_dir = {json.dumps(str(tmp_path / 'data'))}\n")
     s = server(watch_period=0.5)
-    s.store.create("cli", body_text="call the plumber", id=ID)
+    note(s.store, "call the plumber", id=ID)
     stream = Stream(port_of(s))
     first = stream.next(5)["generation"]
     time.sleep(0.6)
@@ -195,23 +196,34 @@ def test_an_idle_stream_beats_and_ends_with_its_client_or_the_server(server):
     assert time.monotonic() - started < 2
 
 
-def test_one_item_is_its_contract(server):
-    """GET /items/<ID> answers the item as `tray show ID --json` prints it,
-    never cached, only to an allowed login, and 404 for an unknown or
-    malformed ID. Rejects a phone that cannot read a note whole."""
+def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
+    """GET /items/<ID> answers the note as `tray show ID --json` prints it,
+    text and transcripts included, but naming no local path: no item path,
+    blob path, transcriber output or retry entry. It is never cached, only
+    for an allowed login, and 404 for an unknown or malformed ID. Rejects a
+    phone that cannot read a note whole, and a read that leaks the store's
+    layout."""
     s = server()
-    body = "first line\n\nand the whole rest of it\n"
-    s.store.create("phone-text", body_text=body, id=ID, hint="arc")
+    text = "first line\n\nand the whole rest of it\n"
+    note(s.store, text, audio=[AUDIO], source="phone", id=ID, hint="arc")
+    s.store.set_transcript(digest(AUDIO), "spoken words\n")
     s.store.triage(ID, state="filed", targets=["arc:tray:x"], note="filed")
     status, response, data = request(port_of(s), "GET", f"/items/{ID}")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     item = json.loads(data)
-    assert item == s.store.describe(s.store.get(ID))
-    assert (item["schema"], item["body"], item["note"]) == (
-        "tray-item/1",
-        body,
+    local = s.store.describe(s.store.get(ID))
+    del local["path"]
+    for part in local["parts"]:
+        for key in ("path", "transcriber_output", "transcribe"):
+            del part[key]
+    assert item == local
+    assert (item["schema"], item["text"], item["note"]) == (
+        "tray-item/2",
+        text,
         "filed",
     )
+    assert item["parts"][0]["transcript_text"] == "spoken words\n"
+    assert str(tmp_path) not in data.decode()
     assert request(port_of(s), "GET", f"/items/{ID}", login=None)[0] == 403
     for missing in (LATER, "not-an-id", "20261399T000000Z-aaaa"):
         status, _, data = request(port_of(s), "GET", f"/items/{missing}")
@@ -226,14 +238,14 @@ def test_before_pages_back_through_older_items(server):
     s = server()
     ids = [f"20261108T1200{n:02d}Z-aaaa" for n in range(7)]
     for id in ids:
-        s.store.create("cli", body_text=f"note {id}", id=id, now=id_time(id))
+        note(s.store, f"note {id}", id=id, created=id_time(id))
 
     def page(query):
         status, _, data = request(port_of(s), "GET", f"/items?{query}")
         assert status == 200
         answer = json.loads(data)
         assert list(answer) == ["schema", "items"]
-        assert answer["schema"] == "tray-recent/1"
+        assert answer["schema"] == "tray-recent/2"
         return [row["id"] for row in answer["items"]]
 
     newest = page("recent=3")

@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from conftest import control, mirrored_text
 
+from tray.store import NOTE_SCHEMA
+
 ROOT = Path(__file__).parents[2]
 PHONE = ROOT / "src" / "tray" / "phone"
 KIT = ROOT / "phone"
@@ -29,11 +31,23 @@ def queued_ids(phone, condition, what=None):
     return phone.browser.wait_for(entries_where(condition), what=what)["ids"]
 
 
+def store_note(store, text="", audio=None, source="cli", id=None):
+    """Store a note as a client would: its recording's blob, then its
+    manifest."""
+    parts = []
+    if audio is not None:
+        store.put_blob(audio, "audio/webm")
+        blob = "sha256:" + hashlib.sha256(audio).hexdigest()
+        parts.append({"kind": "audio", "blob": blob, "type": "audio/webm"})
+    manifest = {"schema": NOTE_SCHEMA, "source": source, "text": text, "parts": parts}
+    store.create(manifest, id=id)
+
+
 def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
-    """A capture of about 3 s becomes one phone-voice item whose stored audio
-    is byte-identical to the queued Blob, with the picked destination as its
-    hint and its duration set. Rejects a dropped or mangled hint and a body
-    re-encoded on the way."""
+    """A capture of about 3 s becomes one phone note whose one audio part's
+    blob is byte-identical to the queued Blob, with the picked destination
+    as its hint and its duration set. Rejects a dropped or mangled hint and
+    a body re-encoded on the way."""
     p = phone(destinations=["arc", "été"])
     p.proxy.fail_puts = True
     p.open()
@@ -55,13 +69,14 @@ def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
     p.browser.evaluate(ONLINE)
     [item] = p.wait_items(1)
     queued_ids(p, "(es) => es.length === 0")
-    stored = p.store.path("audio", f"{id}.webm").read_bytes()
+    stored = p.store.blob_path(blob["sha"]).read_bytes()
     assert hashlib.sha256(stored).hexdigest() == blob["sha"]
-    assert item.digest == "sha256:" + blob["sha"]
-    assert (item.id, item.source, item.hint) == (id, "phone-voice", "été")
-    assert item.duration in ("0:03", "0:04")
+    [part] = item.parts
+    assert part.blob == "sha256:" + blob["sha"]
+    assert (item.id, item.source, item.hint) == (id, "phone", "été")
+    assert part.duration in (3, 4)
     [put] = p.proxy.puts_to(id)
-    assert put["status"] == 201 and put["headers"]["Tray-Hint"] == "%C3%A9t%C3%A9"
+    assert put["status"] == 201
 
 
 def test_a_capture_made_offline_survives_a_reload_and_uploads_once(phone):
@@ -111,7 +126,7 @@ def test_drains_at_the_same_time_send_an_entry_once(phone):
 
 
 def test_a_receipt_with_another_digest_keeps_the_entry(phone):
-    """A 2xx whose receipt names a different sha256 leaves the entry queued,
+    """A 2xx whose receipt names a different digest leaves the entry queued,
     and only a matching receipt removes it. Rejects dequeueing on any 2xx."""
     p = phone()
     p.proxy.tamper = True
@@ -140,7 +155,7 @@ MediaRecorder.prototype.start = function (...args) {
 
 
 def test_a_share_or_a_launch_action_runs_once(phone):
-    """/share?title&text&url queues one phone-text item of those lines, and
+    """/share?title&text&url queues one phone note of those lines, and
     /?action=record starts exactly one recording; each leaves the address at
     / so a reload repeats nothing. Rejects launch parameters acted on again
     by a reload."""
@@ -149,7 +164,7 @@ def test_a_share_or_a_launch_action_runs_once(phone):
     p.open("/share?title=T&text=X&url=U")
     assert p.browser.evaluate("location.pathname + location.search") == "/"
     [item] = p.wait_items(1)
-    assert (item.source, item.body) == ("phone-text", "T\nX\nU")
+    assert (item.source, item.body, item.parts) == ("phone", "T\nX\nU", ())
     p.browser.reload()
     time.sleep(1)
     assert len(p.items()) == 1 and len(p.proxy.puts) == 1
@@ -177,9 +192,10 @@ def test_a_recording_cut_off_by_a_reload_is_kept(phone):
     time.sleep(2.5)
     p.browser.reload()
     [item] = p.wait_items(1)
-    audio = p.store.path("audio", f"{item.id}.webm").read_bytes()
-    assert item.source == "phone-voice" and list(audio[:4]) == EBML
-    assert item.duration in ("0:01", "0:02", "0:03")
+    [part] = item.parts
+    audio = p.store.blob_path(part.hex).read_bytes()
+    assert item.source == "phone" and list(audio[:4]) == EBML
+    assert part.duration in (1, 2, 3)
 
 
 DEVICE_STUBS = """
@@ -435,7 +451,7 @@ def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
     taps land on the content it covers."""
     p = phone()
     for n in range(12):
-        p.store.create("phone-text", body_text=f"note number {n}")
+        store_note(p.store, f"note number {n}", source="phone")
     p.open()
     p.browser.wait_for(f"{mirrored_text()}.filter(Boolean).length > 12")
     p.press("Settings")
@@ -473,13 +489,15 @@ def test_a_transcript_reaches_an_open_page_without_a_reload(phone):
     first line, with no reload and nothing else asking it to fetch. Rejects
     a list that refreshes only on open, upload or online."""
     p = phone()
-    p.store.create("phone-voice", audio=b"\x1aE\xdf\xa3 opus" * 64, id=VOICE)
+    audio = b"\x1aE\xdf\xa3 opus" * 64
+    store_note(p.store, audio=audio, source="phone", id=VOICE)
     p.open()
     p.browser.wait_for("navigator.serviceWorker.controller !== null")
     p.browser.reload()
     p.browser.wait_for(f"!!{control('(transcribing)')}", what="(transcribing)")
     p.browser.evaluate("window.__same = true")
-    p.store.set_transcript(VOICE, "Remember the oat milk.\n\nAnd the bread.\n")
+    blob = hashlib.sha256(audio).hexdigest()
+    p.store.set_transcript(blob, "Remember the oat milk.\n\nAnd the bread.\n")
     p.browser.wait_for(
         f"!!{control('Remember the oat milk.')}", timeout=10, what="the first line"
     )
@@ -496,10 +514,10 @@ def test_a_recent_row_opens_to_its_whole_text_and_older_pages_load(phone):
     p = phone()
     for n in range(24):
         stamp = f"20261107T1{n // 60:01d}{n % 60:02d}00Z"
-        p.store.create("cli", body_text=f"older note {n}", id=f"{stamp}-old{n % 10}")
+        store_note(p.store, f"older note {n}", id=f"{stamp}-old{n % 10}")
     walk = " ".join(f"step {n} along the north wall of the garden" for n in range(60))
     body = f"The garden plan\n\n{walk}\n\nThat is all.\n"
-    p.store.create("phone-text", body_text=body, id="20261108T130000Z-long")
+    store_note(p.store, body, source="phone", id="20261108T130000Z-long")
     p.open()
     name = "The garden plan"
     p.browser.wait_for(f"!!{control(name)}", what="the long note's row")

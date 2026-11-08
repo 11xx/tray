@@ -1,9 +1,13 @@
 import json
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from notes import AUDIO, digest, note, png
+
+from tray.store import Store
 
 ID = "20261103T231620Z-7f3k"
 
@@ -19,21 +23,31 @@ ITEM_KEYS = [
     "targets",
     "triaged",
     "note",
-    "transcript",
-    "audio",
-    "duration",
-    "duration_seconds",
-    "transcriber_output",
-    "transcribe",
     "purged",
     "digest",
-    "body",
+    "first_line",
+    "parts",
+    "text",
+]
+PART_KEYS = [
+    "kind",
+    "blob",
+    "type",
+    "size",
+    "duration",
+    "width",
+    "height",
+    "transcript",
+    "transcript_text",
+    "path",
+    "transcriber_output",
+    "transcribe",
 ]
 CONFIG_KEYS = [
     "schema",
     "format",
     "data_dir",
-    "audio_keep_days",
+    "media_keep_days",
     "destinations",
     "transcriber",
     "bitrate",
@@ -72,8 +86,8 @@ def test_add_from_arguments_and_stdin(tray, env):
     second = second.stdout.strip()
     one = tray("show", first, "--json")
     two = tray("show", second, "--json")
-    assert (one["body"], one["source"], one["hint"]) == ("buy milk", "cli", "arc mahaf")
-    assert (two["body"], two["source"], two["hint"]) == (
+    assert (one["text"], one["source"], one["hint"]) == ("buy milk", "cli", "arc mahaf")
+    assert (two["text"], two["source"], two["hint"]) == (
         "line one\n\nline two\n\n",
         "emacs",
         None,
@@ -87,14 +101,14 @@ def test_add_from_arguments_and_stdin(tray, env):
         ([], "", 1),
         ([], "  \n\t\n", 1),
         (["  ", ""], None, 1),
-        (["--source", "phone-voice", "hello"], None, 2),
-        (["--source", "phone-text", "hello"], None, 2),
+        (["--source", "phone", "hello"], None, 2),
         (["--id", "not-an-id", "hello"], None, 1),
     ],
 )
 def test_add_refuses_empty_text_and_phone_sources(tray, args, stdin, code):
-    """Empty or whitespace-only text is refused, and phone sources belong to
-    the service. Rejects empty items and spoofed phone intake."""
+    """Empty or whitespace-only text with nothing attached is refused, and
+    the phone source belongs to the service. Rejects empty notes and spoofed
+    phone intake."""
     result = tray("add", *args, input=stdin, check=False)
     assert result.returncode == code
     assert result.stderr.startswith("tray: " if code == 1 else "usage:")
@@ -107,28 +121,28 @@ def test_add_with_an_id_is_idempotent(tray):
     first = tray("add", "--id", ID, "--json", "same text")
     again = tray("add", "--id", ID, "--json", "same text")
     assert first == {
+        "schema": "tray-receipt/2",
         "id": ID,
-        "sha256": first["sha256"],
+        "digest": first["digest"],
         "state": "open",
-        "transcript": "none",
         "created": True,
     }
     assert again == {**first, "created": False}
     result = tray("add", "--id", ID, "other text", check=False)
     assert result.returncode == 1
-    assert "different payload" in result.stderr
+    assert "different manifest" in result.stderr
 
 
 def test_json_contract_keys(tray, tmp_path):
     """show --json, list --json and config --json have exactly the documented
-    keys in order. Rejects key drift that the Emacs package and the service
-    would trip on."""
+    keys in order, parts included. Rejects key drift that the Emacs package
+    and the service would trip on."""
     tray("add", "--id", ID, "--hint", "arc", input="\n\n  first words  \nmore\n")
     show = tray("show", ID, "--json")
     assert list(show) == ITEM_KEYS
     data_dir = tmp_path / "ai" / "tray"
     assert show == {
-        "schema": "tray-item/1",
+        "schema": "tray-item/2",
         "id": ID,
         "path": str(data_dir / "items" / f"{ID}.md"),
         "format": "md",
@@ -139,49 +153,133 @@ def test_json_contract_keys(tray, tmp_path):
         "targets": [],
         "triaged": None,
         "note": None,
-        "transcript": "none",
-        "audio": None,
-        "duration": None,
-        "duration_seconds": None,
-        "transcriber_output": None,
-        "transcribe": None,
         "purged": None,
         "digest": show["digest"],
-        "body": "\n\n  first words  \nmore\n",
+        "first_line": "first words",
+        "parts": [],
+        "text": "\n\n  first words  \nmore\n",
     }
     assert show["created"].endswith("Z") and show["digest"].startswith("sha256:")
 
     listing = tray("list", "--json")
     assert list(listing) == ["schema", "items", "total"]
-    assert listing["schema"] == "tray-list/1" and listing["total"] == 1
+    assert listing["schema"] == "tray-list/2" and listing["total"] == 1
     row = listing["items"][0]
-    assert list(row) == [key for key in ITEM_KEYS if key != "body"] + ["first_line"]
+    assert list(row) == [key for key in ITEM_KEYS if key != "text"]
     assert row["first_line"] == "first words"
 
     config = tray("config", "--json")
     assert list(config) == CONFIG_KEYS
-    assert config["schema"] == "tray-config/1"
+    assert config["schema"] == "tray-config/2"
     assert config["data_dir"] == str(data_dir)
 
 
-def test_show_json_reports_audio_and_transcriber_output(tray, tmp_path, env):
-    """audio and transcriber_output are absolute paths while they exist and
-    null once purged; duration_seconds follows duration. Rejects a contract
-    that points at deleted files."""
-    code = (
-        "import sys; from tray.store import Store; "
-        "Store(sys.argv[1]).create('phone-voice', audio=b'webm', "
-        f"id='{ID}', duration=125)"
+def test_add_attaches_a_photo_and_a_recording_to_one_note(tray, tmp_path):
+    """tray add --attach with an image and a recording makes one note with
+    the text and two parts, in the order given, each pointing at its stored
+    blob with its type and size, and the image with its pixel size; list
+    says what the note holds. Rejects a note per file and blobs stored under
+    another name."""
+    photo, sound = tmp_path / "photo.png", tmp_path / "memo.webm"
+    photo.write_bytes(png(5, 4))
+    sound.write_bytes(AUDIO)
+    receipt = tray(
+        "add", "--attach", str(photo), "--attach", str(sound), "--json", "look"
     )
+    shown = tray("show", receipt["id"], "--json")
+    assert shown["text"] == "look"
+    assert [list(part) for part in shown["parts"]] == [PART_KEYS, PART_KEYS]
+    image, audio = shown["parts"]
+    blobs = tmp_path / "ai" / "tray" / "blobs"
+    assert image == {
+        "kind": "image",
+        "blob": f"sha256:{digest(png(5, 4))}",
+        "type": "image/png",
+        "size": len(png(5, 4)),
+        "duration": None,
+        "width": 5,
+        "height": 4,
+        "transcript": None,
+        "transcript_text": None,
+        "path": str(blobs / f"{digest(png(5, 4))}.png"),
+        "transcriber_output": None,
+        "transcribe": None,
+    }
+    assert (audio["kind"], audio["type"], audio["transcript"], audio["path"]) == (
+        "audio",
+        "audio/webm",
+        "pending",
+        str(blobs / f"{digest(AUDIO)}.webm"),
+    )
+    assert tray("list", "--json")["total"] == 1
+    row = tray("list").stdout
+    assert row.startswith(f"{receipt['id']}  open       cli    text+voice+photo  look")
+    plain = tray("show", receipt["id"]).stdout
+    assert "== Part 1: photo, image/png, 5x4" in plain
+    assert f"path: {blobs / digest(AUDIO)}.webm" in plain
+
+    photo_only = tray("add", "--attach", str(photo), "--json", input="")
+    assert tray("show", photo_only["id"], "--json")["parts"][0]["blob"] == image["blob"]
+    assert sorted(path.name for path in blobs.iterdir()) == sorted(
+        [f"{digest(png(5, 4))}.png", f"{digest(AUDIO)}.webm"]
+    )
+
+
+def test_add_refuses_a_file_of_another_type_before_any_write(tray, tmp_path):
+    """A file whose bytes are not an allowed type is refused, naming it, and
+    nothing is written: no blob for the good file beside it and no note.
+    Rejects a half-stored note."""
+    good, bad = tmp_path / "photo.png", tmp_path / "notes.pdf"
+    good.write_bytes(png())
+    bad.write_bytes(b"%PDF-1.7 not media")
+    result = tray(
+        "add", "--attach", str(good), "--attach", str(bad), "words", check=False
+    )
+    assert result.returncode == 1 and str(bad) in result.stderr
+    assert "allowed type" in result.stderr
     data_dir = tmp_path / "ai" / "tray"
-    subprocess.run([sys.executable, "-c", code, str(data_dir)], check=True, env=env)
-    output = data_dir / "audio" / f"{ID}.transcript"
+    assert not data_dir.exists() or not list((data_dir / "blobs").iterdir())
+    assert tray("list", "--json")["items"] == []
+
+
+def test_the_cli_refuses_a_tray_store_1_data_dir(tray, tmp_path):
+    """Every store command refuses a data directory laid out as
+    tray-store/1, naming the migration, and changes nothing in it. Rejects
+    reading or writing a store of the old layout."""
+    data_dir = tmp_path / "ai" / "tray"
+    (data_dir / "items").mkdir(parents=True)
+    (data_dir / "audio").mkdir()
+    data_dir.chmod(0o700)
+    for args in (["list"], ["add", "x"], ["show", ID], ["purge"], ["transcribe"]):
+        result = tray(*args, check=False)
+        assert result.returncode == 1, args
+        assert "tray-store/1" in result.stderr and "migrate_store.py" in result.stderr
+    assert sorted(path.name for path in data_dir.iterdir()) == [
+        ".lock",
+        "audio",
+        "items",
+    ]
+
+
+def test_show_json_reports_parts_paths_and_purges(tray, tmp_path):
+    """A part's path and transcriber_output are absolute paths while they
+    exist and null once purged, and duration is whole seconds. Rejects a
+    contract that points at deleted files."""
+    data_dir = tmp_path / "ai" / "tray"
+    store = Store(data_dir)
+    note(store, audio=[AUDIO], source="phone", id=ID, duration=125)
+    output = data_dir / "transcripts" / digest(AUDIO)
     output.mkdir()
-    show = tray("show", ID, "--json")
-    assert show["audio"] == str(data_dir / "audio" / f"{ID}.webm")
-    assert show["transcriber_output"] == str(output)
-    assert (show["duration"], show["duration_seconds"]) == ("2:05", 125)
-    assert (show["transcript"], show["body"]) == ("pending", "")
+    [part] = tray("show", ID, "--json")["parts"]
+    assert part["path"] == str(data_dir / "blobs" / f"{digest(AUDIO)}.webm")
+    assert part["transcriber_output"] == str(output)
+    assert (part["duration"], part["transcript"]) == (125, "pending")
+    assert "audio/webm, 2:05" in tray("show", ID).stdout
+    store.triage(ID, state="done", now=datetime(2026, 1, 1, tzinfo=UTC))
+    tray("purge")
+    [part] = tray("show", ID, "--json")["parts"]
+    assert (part["path"], part["transcriber_output"]) == (None, None)
+    assert "path: (purged)" in tray("show", ID).stdout
 
 
 def test_show_prints_the_file_verbatim_and_path_prints_its_path(tray, tmp_path, env):
@@ -226,8 +324,8 @@ def test_triage_and_list_through_the_cli(tray):
     )
     assert [item["id"] for item in tray("list", "--open", "--json")["items"]] == [other]
     rows = tray("list").stdout.splitlines()
-    assert rows[0] == f"{ID}  filed      cli          first"
-    assert rows[1].startswith(f"{other}  open       cli          second item word")
+    assert rows[0] == f"{ID}  filed      cli    text            first"
+    assert rows[1].startswith(f"{other}  open       cli    text            second item")
     assert len(rows[1]) == 100 and rows[1].endswith("…")
     refused = tray("triage", other, "--state", "filed", check=False)
     assert refused.returncode == 1 and refused.stderr.startswith("tray: ")
@@ -248,25 +346,27 @@ def test_list_skips_a_malformed_item_and_show_names_it(tray, tmp_path):
     assert shown.returncode == 1 and str(bad) in shown.stderr
 
 
-def test_purge_through_the_cli_uses_audio_keep_days(tray, tmp_path, env):
-    """purge removes the audio of items triaged longer ago than
-    audio_keep_days and reports their IDs. Rejects a purge that ignores the
+def test_purge_through_the_cli_uses_media_keep_days(tray, tmp_path):
+    """purge removes the media of notes triaged longer ago than
+    media_keep_days and reports their IDs. Rejects a purge that ignores the
     configured window."""
     config = tmp_path / "config" / "tray" / "config.toml"
     config.parent.mkdir(parents=True)
-    config.write_text("audio_keep_days = 0\n")
-    code = (
-        "import sys; from datetime import UTC, datetime; "
-        "from tray.store import Store; s = Store(sys.argv[1]); "
-        f"s.create('phone-voice', audio=b'webm', id='{ID}'); "
-        f"s.triage('{ID}', state='done', now=datetime(2026, 1, 1, tzinfo=UTC))"
-    )
+    config.write_text("media_keep_days = 0\n")
     data_dir = tmp_path / "ai" / "tray"
-    subprocess.run([sys.executable, "-c", code, str(data_dir)], check=True, env=env)
-    assert tray("purge", "--dry-run", "--json")["purged"] == [ID]
-    assert (data_dir / "audio" / f"{ID}.webm").exists()
+    store = Store(data_dir)
+    note(store, audio=[AUDIO], source="phone", id=ID)
+    store.triage(ID, state="done", now=datetime(2026, 1, 1, tzinfo=UTC))
+    blob = data_dir / "blobs" / f"{digest(AUDIO)}.webm"
+    assert tray("purge", "--dry-run", "--json") == {
+        "schema": "tray-purge/2",
+        "dry_run": True,
+        "purged": [ID],
+        "orphans": [],
+    }
+    assert blob.exists()
     assert tray("purge").stdout == f"{ID}\n"
-    assert not (data_dir / "audio" / f"{ID}.webm").exists()
+    assert not blob.exists()
     assert tray("show", ID, "--json")["purged"] is not None
     assert tray("purge", "--json")["purged"] == []
 

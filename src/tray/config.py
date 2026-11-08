@@ -27,7 +27,7 @@ def defaults():
     return {
         "format": "md",
         "data_dir": None,
-        "audio_keep_days": 30,
+        "media_keep_days": 30,
         "destinations": ["arc", "karst"],
         "transcriber": "ai-transcribe",
         "bitrate": 24000,
@@ -65,7 +65,7 @@ CHECKS = {
         lambda v: Path(v).expanduser().is_absolute(),
         "must be an absolute path",
     ),
-    "audio_keep_days": (
+    "media_keep_days": (
         lambda v: _is_int(v) and v >= 0,
         "must be a nonnegative integer",
     ),

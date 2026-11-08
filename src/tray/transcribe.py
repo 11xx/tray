@@ -1,9 +1,11 @@
-"""Transcription: run the transcriber on an item's audio and fill its body.
+"""Transcription: run the transcriber on a recording and write its transcript.
 
-One attempt per item at a time, held by a non-blocking flock on
-audio/<ID>.transcribe.lock. A transcript fills only an empty body. A failure
-marks the transcript failed and schedules a retry by backoff, except an
-invalid request (exit 2), which is permanent.
+A job is one recording, named by its blob, whichever notes hold it, so the
+same recording is transcribed once. One attempt per recording runs at a time,
+held by a non-blocking flock on state/<hex>.lock. The transcript is written
+beside the recording and never into a note's body. A failure marks the
+recording's parts failed and schedules a retry by backoff, except an invalid
+request (exit 2), which is permanent.
 """
 
 import fcntl
@@ -17,8 +19,8 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
-from .item import check_id, iso_time, parse_iso_time
-from .store import utc_now
+from .item import iso_time, parse_iso_time
+from .store import HEX, utc_now
 
 TIMEOUT = 30 * 60
 BACKOFF = (60, 5 * 60, 30 * 60, 2 * 3600)
@@ -39,7 +41,7 @@ def is_number(value):
 
 
 def transcript_text(lines):
-    """The body built from segments.jsonl lines: the stripped texts of the
+    """The transcript built from segments.jsonl lines: the stripped texts of the
     utterance records in order, joined by single spaces, with a paragraph
     break where the silence between two utterances exceeds PARAGRAPH_GAP
     seconds. Records of other kinds are skipped."""
@@ -84,32 +86,46 @@ def find_segments(stdout, output_dir):
     return found[-1]
 
 
-def is_due(item, retries, now):
-    """Whether a scheduled pass takes the item: its transcript is pending, or
-    failed with a retry time that has come."""
-    if item.transcript == "pending":
+def is_due(state, entry, now):
+    """Whether a scheduled pass takes a recording: a part holding it is
+    pending, or failed with a retry time that has come."""
+    if state == "pending":
         return True
-    next_at = (retries.get(item.id) or {}).get("next_at")
-    return (
-        item.transcript == "failed"
-        and next_at is not None
-        and (parse_iso_time(next_at) <= now)
-    )
+    next_at = (entry or {}).get("next_at")
+    return state == "failed" and next_at is not None and parse_iso_time(next_at) <= now
+
+
+def recordings(items):
+    """The audio parts' blobs of items, each once, in order, with the
+    transcript state their parts give it: pending when any part is."""
+    found = {}
+    for item in items:
+        for part in item.parts:
+            if part.kind == "audio" and found.get(part.hex) != "pending":
+                found[part.hex] = part.transcript
+    return found
 
 
 @dataclass(frozen=True)
 class Result:
-    id: str
+    blob: str  # the hex digest
     outcome: str  # done, failed, skipped or cancelled
     exit: int | None = None
 
     def line(self):
         suffix = "" if self.exit is None else f" exit {self.exit}"
-        return f"{self.id} {self.outcome}{suffix}"
+        return f"sha256:{self.blob} {self.outcome}{suffix}"
+
+    def row(self):
+        return {
+            "blob": f"sha256:{self.blob}",
+            "outcome": self.outcome,
+            "exit": self.exit,
+        }
 
 
 class Transcriber:
-    """Runs the transcriber program, one item per attempt."""
+    """Runs the transcriber program, one recording per attempt."""
 
     def __init__(self, store, program, timeout=TIMEOUT, clock=utc_now):
         self.store = store
@@ -128,17 +144,26 @@ class Transcriber:
             if self._process is not None:
                 kill_group(self._process)
 
-    def attempt(self, id, scheduled=False, force=False):
-        """Transcribe one item. A scheduled attempt runs only when the item is
-        due; an explicit one runs on a pending or failed item at once, and on
-        a done item only with force. Another attempt holding the item's lock,
-        or the item changing under it, gives skipped."""
-        check_id(id)
-        item = self.store.get(id)
-        if not scheduled:
-            self._check_explicit(item, force)
+    def state(self, hex):
+        """The recording's transcript state: pending while any note's part
+        holding it is, else what its files say."""
+        states = recordings(self.store.scan(on_error=lambda _: None))
+        if states.get(hex) == "pending":
+            return "pending"
+        return self.store.transcript_state(hex)
+
+    def attempt(self, hex, scheduled=False, force=False):
+        """Transcribe one recording. A scheduled attempt runs only when it is
+        due; an explicit one runs on a pending or failed recording at once,
+        and on a done one only with force. Another attempt holding the
+        recording's lock, or the recording changing under it, gives skipped.
+        A transcript already written only marks the parts holding it done."""
+        if not HEX.fullmatch(hex):
+            raise ValueError(f"invalid blob digest {hex!r}")
+        with self.store.locked():
+            pass
         fd = os.open(
-            self.store.path("audio", f"{id}.transcribe.lock"),
+            self.store.path("state", f"{hex}.lock"),
             os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
             0o600,
         )
@@ -146,38 +171,34 @@ class Transcriber:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return Result(id, "skipped")
-            item = self.store.get(id)
+                return Result(hex, "skipped")
+            state = self.state(hex)
+            written = self.store.transcript_text(hex)
+            if written is not None and not force:
+                if state == "done":
+                    return Result(hex, "skipped")
+                self.store.set_transcript(hex, written)
+                return Result(hex, "done")
             if scheduled:
-                runnable = is_due(item, self.store.retries(), self.clock())
+                runnable = is_due(state, self.store.retry(hex), self.clock())
             else:
-                runnable = item.transcript in ("pending", "failed") or (
-                    force and item.transcript == "done"
-                )
+                runnable = state in ("pending", "failed") or force
             if not runnable:
-                return Result(id, "skipped")
-            return self._run(id)
+                return Result(hex, "skipped")
+            return self._run(hex)
         finally:
             os.close(fd)
 
-    def _check_explicit(self, item, force):
-        if item.transcript == "none":
-            raise ValueError(f"item {item.id} has no audio to transcribe")
-        if item.transcript == "done" and not force:
-            raise ValueError(
-                f"item {item.id} is already transcribed; --force runs it again"
-            )
-
-    def _run(self, id):
-        audio = self.store.path("audio", f"{id}.webm")
-        if not audio.is_file():
-            return self._fail(id, None, "the audio file is missing", retry=False)
-        output = self.store.path("audio", f"{id}.transcript")
+    def _run(self, hex):
+        audio = self.store.blob_path(hex)
+        if audio is None:
+            return self._fail(hex, None, "the recording is missing", retry=False)
+        output = self.store.path("transcripts", hex)
         output.mkdir(mode=0o700, exist_ok=True)
         argv = [self.program, str(audio), "--output-dir", str(output)]
         with self._guard:
             if self._cancelled:
-                return Result(id, "cancelled")
+                return Result(hex, "cancelled")
             try:
                 process = subprocess.Popen(
                     argv,
@@ -188,7 +209,7 @@ class Transcriber:
                 )
             except OSError as error:
                 reason = error.strerror or str(error)
-                return self._fail(id, None, f"cannot run {self.program}: {reason}")
+                return self._fail(hex, None, f"cannot run {self.program}: {reason}")
             self._process = process
         timed_out = False
         try:
@@ -205,31 +226,31 @@ class Transcriber:
             with self._guard:
                 self._process = None
         if self._cancelled:
-            return Result(id, "cancelled")
+            return Result(hex, "cancelled")
         tail = stderr[-STDERR_TAIL:].decode("utf-8", "replace")
         if timed_out:
             reason = f"timed out after {self.timeout} s"
-            return self._fail(id, None, f"{reason}\n{tail}" if tail else reason)
+            return self._fail(hex, None, f"{reason}\n{tail}" if tail else reason)
         code = process.returncode
         if code != 0:
             reason = tail or f"exit {code}"
-            return self._fail(id, code, reason, retry=code != INVALID_REQUEST)
+            return self._fail(hex, code, reason, retry=code != INVALID_REQUEST)
         try:
             segments = find_segments(stdout.decode("utf-8", "replace"), output)
             text = transcript_text(segments.read_text("utf-8").splitlines())
-            self.store.set_transcript(id, text)
+            self.store.set_transcript(hex, text)
         except (OSError, ValueError) as error:
-            return self._fail(id, code, str(error))
-        return Result(id, "done", code)
+            return self._fail(hex, code, str(error))
+        return Result(hex, "done", code)
 
-    def _fail(self, id, code, error, retry=True):
-        previous = self.store.retries().get(id) or {}
+    def _fail(self, hex, code, error, retry=True):
+        previous = self.store.retry(hex) or {}
         attempts = previous.get("attempts", 0) + 1
         next_at = None
         if retry:
             next_at = iso_time(self.clock() + timedelta(seconds=backoff(attempts)))
         self.store.fail_transcript(
-            id,
+            hex,
             {
                 "attempts": attempts,
                 "next_at": next_at,
@@ -237,7 +258,7 @@ class Transcriber:
                 "last_error": error,
             },
         )
-        return Result(id, "failed", code)
+        return Result(hex, "failed", code)
 
 
 def kill_group(process):
@@ -247,9 +268,14 @@ def kill_group(process):
         pass
 
 
-def due_ids(store, now, on_error=None):
+def due_blobs(store, now, on_error=None):
+    """The recordings a scheduled pass takes, in the order of their notes."""
     retries = store.retries()
-    return [item.id for item in store.scan(on_error) if is_due(item, retries, now)]
+    return [
+        hex
+        for hex, state in recordings(store.scan(on_error)).items()
+        if is_due(state, retries.get(hex), now)
+    ]
 
 
 def log(message):
@@ -257,7 +283,8 @@ def log(message):
 
 
 class Worker:
-    """The service's transcription thread. Each pass attempts every due item,
+    """The service's transcription thread. Each pass attempts every due
+    recording,
     one at a time; it then sleeps until woken, until the next retry time, or
     at most rescan seconds, so retries scheduled by `tray transcribe` in
     another process are taken too."""
@@ -301,13 +328,14 @@ class Worker:
             delay = self._pass()
 
     def _pass(self):
-        """Attempt every due item; return the seconds until the next pass."""
+        """Attempt every due recording; return the seconds until the next
+        pass."""
         store = self.transcriber.store
         try:
-            for id in due_ids(store, self.transcriber.clock(), self.log):
+            for hex in due_blobs(store, self.transcriber.clock(), self.log):
                 if self.stopping:
                     return 0
-                result = self.transcriber.attempt(id, scheduled=True)
+                result = self.transcriber.attempt(hex, scheduled=True)
                 self.log(f"transcribe {result.line()}")
             now = self.transcriber.clock()
             waits = [

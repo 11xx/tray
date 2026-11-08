@@ -115,17 +115,20 @@ function view() {
     stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
     body: fetched?.body ?? "",
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
-    recent: recent.map((item) => ({
-      text: item.first_line,
-      when: when(item.created),
-      source: item.source.replace(/^phone-/, ""),
-      duration: item.duration,
-      hint: item.hint,
-      state: item.state,
-      targets: item.targets.join(", "),
-      note: item.note,
-      transcript: item.transcript,
-    })),
+    recent: recent.map((item) => {
+      const audio = item.parts.find((part) => part.kind === "audio");
+      return {
+        text: item.first_line,
+        when: when(item.created),
+        source: item.source === "phone" ? (audio ? "voice" : "text") : item.source,
+        duration: audio?.duration == null ? null : clock(audio.duration),
+        hint: item.hint,
+        state: item.state,
+        targets: item.targets.join(", "),
+        note: item.note,
+        transcript: audio?.transcript ?? "none",
+      };
+    }),
   };
 }
 
@@ -346,6 +349,13 @@ async function showOlder() {
   }
 }
 
+// A note's text and its transcripts, in order, a blank line between them.
+function wholeText(item) {
+  const texts = [item.text, ...item.parts.map((part) => part.transcript_text ?? "")]
+    .filter((text) => text.trim());
+  return texts.length === 1 ? texts[0] : texts.map((text) => text.trim()).join("\n\n");
+}
+
 // The opened row's item, fetched unless this generation's copy is kept.
 async function loadBody(id, again = false) {
   const kept = app.bodies.get(id);
@@ -355,7 +365,7 @@ async function loadBody(id, again = false) {
   render();
   try {
     const item = await fetchJSON(`/items/${encodeURIComponent(id)}`);
-    app.bodies.set(id, {body: item.body, generation});
+    app.bodies.set(id, {body: wholeText(item), generation});
     app.failedBodies.delete(id);
   } catch {
     if (!kept) app.failedBodies.add(id);

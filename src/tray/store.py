@@ -1,4 +1,15 @@
-"""The item store: a private directory whose files are replaced whole under a lock."""
+"""The note store: a private directory whose files are replaced whole under a
+lock.
+
+Its layout, tray-store/2, is named by the version file at its root:
+
+- items/<ID>.md|org: the notes;
+- blobs/<hex>.<ext>: recordings and photos, by the SHA-256 of their bytes;
+- transcripts/<hex>.txt: a recording's transcript, and transcripts/<hex>/
+  the transcriber's output for it;
+- state/<hex>.json: a recording's transcription retry state, and
+  state/<hex>.lock the lock its attempts hold.
+"""
 
 import fcntl
 import hashlib
@@ -13,28 +24,66 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .item import (
+    CREATED_FORMAT,
+    DIGEST,
     ID_ALPHABET,
+    SOURCES,
     STATES,
     TARGET,
+    TYPES,
     Item,
+    Part,
     check_body,
     check_id,
-    duration_seconds,
-    format_duration,
+    first_line,
+    id_time,
+    is_count,
     iso_time,
     one_line,
     parse,
     render,
 )
+from .media import MAX_BLOB, image_size, sniff
 
+STORE_VERSION = "tray-store/2"
+MIGRATION = "scripts/migrate_store.py"
+LEGACY = ("items", "audio", "state")
+DIRECTORIES = ("items", "blobs", "transcripts", "state")
 ITEM_FILE = re.compile(r"(\d{8}T\d{6}Z-[0-9a-z]{4})\.(md|org)")
+BLOB_FILE = re.compile(r"([0-9a-f]{64})\.([0-9a-z]+)")
+HEX = re.compile(r"[0-9a-f]{64}")
+EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
 TRIAGE_STATES = tuple(state for state in STATES if state != "open")
-RETRY_SCHEMA = "tray-transcribe-state/1"
+RETRY_SCHEMA = "tray-transcribe-state/2"
 RETRY_KEYS = ("attempts", "next_at", "last_exit", "last_error")
+NOTE_SCHEMA = "tray-note/1"
+NOTE_KEYS = ("schema", "created", "source", "hint", "text", "parts")
+NOTE_PART_KEYS = ("kind", "blob", "type", "duration", "width", "height")
+MAX_PARTS = 32
+# How long a blob no note holds is kept: room for its note to arrive.
+ORPHAN_AGE = timedelta(days=1)
+# How much of an image is read to find its size.
+IMAGE_HEAD = 1024 * 1024
 
 
 class ConflictError(ValueError):
-    """An ID that already holds a different payload."""
+    """An ID that already holds a different manifest."""
+
+
+class MissingBlobs(ValueError):
+    """A manifest naming blobs the store does not hold."""
+
+    def __init__(self, missing):
+        super().__init__(f"missing blobs: {', '.join(missing)}")
+        self.missing = missing
+
+
+class TypeRefused(ValueError):
+    """Bytes whose type is not in the allowed list, or not the type named."""
+
+
+class VersionError(ValueError):
+    """A data directory holding another version of the store."""
 
 
 def sync_dir(path):
@@ -54,13 +103,114 @@ def mint_id(now):
     return f"{now:%Y%m%dT%H%M%SZ}-{suffix}"
 
 
-def receipt(item, created):
+def canonical(value):
+    """A JSON value as canonical text: keys sorted, no whitespace, and every
+    character outside printable ASCII escaped."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def manifest_digest(manifest):
+    """The digest a note records: the SHA-256 of its canonical manifest."""
+    return "sha256:" + hashlib.sha256(canonical(manifest).encode()).hexdigest()
+
+
+def receipt(item):
     return {
+        "schema": "tray-receipt/2",
         "id": item.id,
-        "sha256": item.digest.removeprefix("sha256:") if item.digest else None,
+        "digest": item.digest,
         "state": item.state,
-        "transcript": item.transcript,
+    }
+
+
+def blob_receipt(hex, type, size):
+    return {
+        "schema": "tray-blob/1",
+        "blob": f"sha256:{hex}",
+        "type": type,
+        "size": size,
+    }
+
+
+def require(condition, message):
+    """Raise ValueError with message unless condition holds."""
+    if not condition:
+        raise ValueError(message)
+
+
+def _optional_count(spec, key, least):
+    value = spec.get(key)
+    if value is not None and not is_count(value, least):
+        raise ValueError(f"a part's {key} must be a whole number of at least {least}")
+    return value
+
+
+def read_manifest(manifest):
+    """The fields of a tray-note/1 manifest, checked: created (a time or
+    None), source, hint, text and parts, each part a dict of kind, blob,
+    type, duration, width and height."""
+    require(isinstance(manifest, dict), "the manifest is a JSON object")
+    unknown = sorted(set(manifest) - set(NOTE_KEYS))
+    if unknown:
+        raise ValueError(f"the manifest has unknown keys: {', '.join(unknown)}")
+    if manifest.get("schema") != NOTE_SCHEMA:
+        raise ValueError(f"the manifest's schema must be {NOTE_SCHEMA}")
+    created = manifest.get("created")
+    if created is not None:
+        if not isinstance(created, str) or not CREATED_FORMAT.fullmatch(created):
+            raise ValueError("created must be ISO 8601 UTC ending in Z")
+        try:
+            stamp = datetime.fromisoformat(created.removesuffix("Z"))
+        except ValueError:
+            raise ValueError("created is not a valid time") from None
+        created = stamp.replace(tzinfo=UTC, microsecond=0)
+    source = manifest.get("source")
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {', '.join(SOURCES)}")
+    hint = manifest.get("hint")
+    if hint is not None and not isinstance(hint, str):
+        raise ValueError("hint must be a string")
+    text = manifest.get("text", "")
+    require(isinstance(text, str), "text must be a string")
+    check_body(text)
+    parts = manifest.get("parts", [])
+    if not isinstance(parts, list) or len(parts) > MAX_PARTS:
+        raise ValueError(f"parts must be a list of at most {MAX_PARTS}")
+    specs = []
+    for spec in parts:
+        require(isinstance(spec, dict), "a part is a JSON object")
+        unknown = sorted(set(spec) - set(NOTE_PART_KEYS))
+        if unknown:
+            raise ValueError(f"a part has unknown keys: {', '.join(unknown)}")
+        kind, blob, type = spec.get("kind"), spec.get("blob"), spec.get("type")
+        if not (isinstance(blob, str) and DIGEST.fullmatch(blob)):
+            raise ValueError("a part's blob must be sha256:<lowercase hex>")
+        if type not in TYPES:
+            raise ValueError(f"a part's type must be one of {', '.join(TYPES)}")
+        if TYPES[type][0] != kind:
+            raise ValueError(f"a {type} part is of kind {TYPES[type][0]}")
+        audio = kind == "audio"
+        for key in ("duration",) if not audio else ("width", "height"):
+            if spec.get(key) is not None:
+                raise ValueError(f"an {kind} part has no {key}")
+        specs.append(
+            {
+                "kind": kind,
+                "blob": blob,
+                "type": type,
+                "duration": _optional_count(spec, "duration", 0),
+                "width": _optional_count(spec, "width", 1),
+                "height": _optional_count(spec, "height", 1),
+            }
+        )
+    if not text.strip() and not specs:
+        raise ValueError("a note needs text or a part")
+    return {
         "created": created,
+        "source": source,
+        "hint": one_line(hint or "") or None,
+        "text": text,
+        "parts": specs,
     }
 
 
@@ -85,16 +235,47 @@ class Store:
         if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
             raise ValueError(f"{root} must be owned by the current user with mode 0700")
 
+    def check_version(self, create=False):
+        """Refuse a data directory holding another version of the store. A
+        directory with no version and no store in it is new: with create its
+        version is written."""
+        marker = self.path("version")
+        try:
+            found = marker.read_text("utf-8").strip()
+        except FileNotFoundError:
+            if any(self.path(name).exists() for name in LEGACY):
+                raise VersionError(
+                    f"{self.root} holds a tray-store/1 store; convert it to"
+                    f" {STORE_VERSION} with {MIGRATION} from the tray sources"
+                ) from None
+            if create:
+                self.write(marker, f"{STORE_VERSION}\n".encode())
+            return
+        if found != STORE_VERSION:
+            raise VersionError(
+                f"{self.root} holds a store of version {found!r}; tray reads"
+                f" {STORE_VERSION}"
+            )
+
+    def _check(self):
+        """Whether the store exists, after checking its root and version."""
+        if not self.path().exists():
+            return False
+        self.check_root()
+        self.check_version()
+        return True
+
     @contextmanager
     def locked(self):
         root = self.path()
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.check_root()
-        for name in ("items", "audio", "state"):
-            self.path(name).mkdir(exist_ok=True, mode=0o700)
         fd = os.open(self.path(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            self.check_version(create=True)
+            for name in DIRECTORIES:
+                self.path(name).mkdir(exist_ok=True, mode=0o700)
             yield
 
     def write(self, path, data):
@@ -115,11 +296,13 @@ class Store:
         for callback in self.on_write:
             callback()
 
+    # Notes
+
     def item_path(self, id):
         """The path of the item file with this ID, or None when there is none."""
         check_id(id)
-        if self.path().exists():
-            self.check_root()
+        if not self._check():
+            return None
         found = [
             path
             for fmt in ("md", "org")
@@ -149,87 +332,95 @@ class Store:
     def get(self, id):
         return self.read(id)[2]
 
+    def _item_files(self):
+        items = self.path("items")
+        if not self._check() or not items.exists():
+            return []
+        return sorted(
+            self.path("items", path.name)
+            for path in items.iterdir()
+            if ITEM_FILE.fullmatch(path.name)
+        )
+
     def scan(self, on_error=None):
         """Every item, oldest first. A malformed file raises, or is passed to
         on_error as a message and skipped."""
-        if not self.path().exists():
-            return []
-        self.check_root()
-        items = self.path("items")
-        if not items.exists():
-            return []
         found = []
-        for path in items.iterdir():
-            if not ITEM_FILE.fullmatch(path.name):
-                continue
+        for path in self._item_files():
             try:
-                found.append(self._load(self.path("items", path.name))[1])
+                found.append(self._load(path)[1])
             except (ValueError, OSError) as error:
                 if on_error is None:
                     raise
                 on_error(str(error))
         return sorted(found, key=lambda item: item.id)
 
-    def create(
-        self,
-        source,
-        body_text=None,
-        audio=None,
-        hint=None,
-        id=None,
-        duration=None,
-        now=None,
-    ):
-        """Store a new item from exactly one of body_text and audio bytes.
-        Repeating an ID with the same payload returns the stored receipt."""
-        if (body_text is None) == (audio is None):
-            raise ValueError("an item needs exactly one of text and audio")
-        if body_text is not None:
-            check_body(body_text)
-            if not body_text.strip():
-                raise ValueError("the text is empty")
-            payload = body_text.encode("utf-8")
-        else:
-            if not isinstance(audio, bytes) or not audio:
-                raise ValueError("the audio is empty")
-            payload = audio
-        digest = "sha256:" + hashlib.sha256(payload).hexdigest()
-        if isinstance(duration, int):
-            duration = format_duration(duration)
-        now = utc_now(now)
-        fields = {
-            "created": now,
-            "source": source,
-            "hint": one_line(hint or "") or None,
-            "duration": duration,
-            "transcript": "none" if audio is None else "pending",
-            "state": "open",
-            "digest": digest,
-            "body": body_text or "",
-            "format": self.format,
-        }
+    def create(self, manifest, id=None, now=None):
+        """Store a note from a tray-note/1 manifest whose blobs the store
+        holds; returns its receipt and whether it was created. The same ID
+        with the same manifest returns the stored receipt; another manifest
+        raises ConflictError, and absent blobs MissingBlobs."""
+        fields = read_manifest(manifest)
+        digest = manifest_digest(manifest)
         if id is not None:
             check_id(id)
+        now = utc_now(now)
         with self.locked():
             while id is None:
                 candidate = mint_id(now)
                 if self.item_path(candidate) is None:
                     id = candidate
-            if audio is not None:
-                fields["audio"] = f"audio/{id}.webm"
-            item = Item(id=id, **fields)
             existing = self.item_path(id)
             if existing is not None:
                 stored = self._load(existing)[1]
                 if stored.digest != digest:
                     raise ConflictError(
-                        f"item {id} already exists with a different payload"
+                        f"item {id} already exists with a different manifest"
                     )
-                return receipt(stored, created=False)
-            if audio is not None:
-                self.write(self.path("audio", f"{id}.webm"), audio)
+                return receipt(stored), False
+            missing = [
+                spec["blob"]
+                for spec in fields["parts"]
+                if self.blob_path(spec["blob"].removeprefix("sha256:")) is None
+            ]
+            if missing:
+                raise MissingBlobs(list(dict.fromkeys(missing)))
+            item = Item(
+                id=id,
+                created=fields["created"] or id_time(id),
+                source=fields["source"],
+                hint=fields["hint"],
+                parts=[self._held_part(spec) for spec in fields["parts"]],
+                state="open",
+                digest=digest,
+                body=fields["text"],
+                format=self.format,
+            )
             self.write(self.path("items", f"{id}.{self.format}"), render(item))
-            return receipt(item, created=True)
+            return receipt(item), True
+
+    def _held_part(self, spec):
+        """The part a manifest's part becomes, from the blob the store holds."""
+        hex = spec["blob"].removeprefix("sha256:")
+        path = self.blob_path(hex)
+        held = EXTENSIONS[path.suffix[1:]]
+        if held != spec["type"]:
+            raise ValueError(f"the blob {spec['blob']} is {held}, not {spec['type']}")
+        fields = {"kind": spec["kind"], "blob": spec["blob"], "type": held}
+        fields["size"] = path.stat().st_size
+        if spec["kind"] == "audio":
+            fields["duration"] = spec["duration"]
+            fields["transcript"] = self.transcript_state(hex)
+        else:
+            width, height = spec["width"], spec["height"]
+            if width is None or height is None:
+                with path.open("rb") as image:
+                    width, height = image_size(image.read(IMAGE_HEAD), held) or (
+                        None,
+                        None,
+                    )
+            fields.update(width=width, height=height)
+        return Part(**fields)
 
     def triage(self, id, state=None, targets=(), note=None, now=None):
         """Record a disposition: a state with its targets and note, or a note
@@ -261,110 +452,267 @@ class Store:
             self.write(path, render(updated))
             return updated
 
+    # Blobs
+
+    def blob_path(self, hex):
+        """The path of the blob with this hex digest, or None when the store
+        does not hold it."""
+        if not HEX.fullmatch(hex):
+            raise ValueError(f"invalid blob digest {hex!r}")
+        if not self._check():
+            return None
+        for extension in EXTENSIONS:
+            path = self.path("blobs", f"{hex}.{extension}")
+            if path.is_file():
+                return path
+        return None
+
+    def put_blob(self, data, type, hex=None):
+        """Store bytes of an allowed type under their digest, which must be
+        hex when given. Returns the tray-blob/1 receipt and whether the blob
+        is new; a blob already held is kept, and counts as new-born for the
+        orphan purge."""
+        actual = hashlib.sha256(data).hexdigest()
+        if hex is not None and hex != actual:
+            raise ValueError("the bytes do not match their digest")
+        if not data:
+            raise ValueError("the blob is empty")
+        if len(data) > MAX_BLOB:
+            raise ValueError("the blob exceeds 64 MiB")
+        if type not in TYPES:
+            raise TypeRefused(f"the type must be one of {', '.join(TYPES)}")
+        if sniff(data) != type:
+            raise TypeRefused(f"the bytes are not {type}")
+        with self.locked():
+            held = self.blob_path(actual)
+            if held is not None:
+                os.utime(held)
+                return blob_receipt(actual, type, len(data)), False
+            self.write(self.path("blobs", f"{actual}.{TYPES[type][1]}"), data)
+            return blob_receipt(actual, type, len(data)), True
+
+    def _blobs(self):
+        """Every held blob as (hex, path)."""
+        blobs = self.path("blobs")
+        if not blobs.exists():
+            return []
+        found = []
+        for path in sorted(blobs.iterdir()):
+            match = BLOB_FILE.fullmatch(path.name)
+            if match and match[2] in EXTENSIONS:
+                found.append((match[1], self.path("blobs", path.name)))
+        return found
+
     def purge(self, keep_days, now=None, dry_run=False, on_error=None):
-        """Delete the audio and transcriber output of items triaged more than
-        keep_days ago and record PURGED. Open and untriaged items are never
-        touched, and items themselves are kept. Returns the purged IDs."""
+        """Delete the blobs that only notes triaged more than keep_days ago
+        hold, with their transcriber output, and record PURGED on those
+        notes; delete blobs no note holds once they are ORPHAN_AGE old.
+        Transcripts and item files are kept, and a blob any other note
+        names, a malformed one included, is never deleted. Returns the
+        purged note IDs and the orphan blobs."""
         now = utc_now(now)
         cutoff = now - timedelta(days=keep_days)
-        purged = []
         with self.locked():
-            for item in self.scan(on_error):
+            old, kept = [], set()
+            for path in self._item_files():
+                try:
+                    raw, item = self._load(path)
+                except (ValueError, OSError) as error:
+                    if on_error is not None:
+                        on_error(str(error))
+                    raw, item = path.read_bytes(), None
                 if (
-                    item.state == "open"
-                    or item.triaged is None
-                    or item.triaged >= cutoff
-                    or item.purged is not None
+                    item is not None
+                    and item.state != "open"
+                    and item.triaged is not None
+                    and item.triaged < cutoff
                 ):
-                    continue
-                purged.append(item.id)
-                if dry_run:
-                    continue
-                audio = self.path("audio", f"{item.id}.webm")
-                output = self.path("audio", f"{item.id}.transcript")
-                audio.unlink(missing_ok=True)
-                if output.exists():
+                    old.append(item)
+                else:
+                    kept.update(re.findall(rb"sha256:([0-9a-f]{64})", raw))
+            kept = {hex.decode() for hex in kept}
+            held = dict(self._blobs())
+            doomed = {part.hex for item in old for part in item.parts} - kept
+            named = kept | {part.hex for item in old for part in item.parts}
+            orphans = [
+                hex
+                for hex, path in held.items()
+                if hex not in named
+                and datetime.fromtimestamp(path.stat().st_mtime, UTC) < now - ORPHAN_AGE
+            ]
+            purged = [
+                item
+                for item in old
+                if item.purged is None
+                and item.parts
+                and all(part.hex in doomed for part in item.parts)
+            ]
+            result = {
+                "purged": [item.id for item in purged],
+                "orphans": [f"sha256:{hex}" for hex in orphans],
+            }
+            if dry_run:
+                return result
+            for hex in sorted(doomed & set(held)) + orphans:
+                held[hex].unlink()
+                output = self.path("transcripts", hex)
+                if output.is_dir():
                     shutil.rmtree(output)
-                sync_dir(self.path("audio"))
-                self.write(self.item_path(item.id), render(replace(item, purged=now)))
-        return purged
+            sync_dir(self.path("blobs"))
+            sync_dir(self.path("transcripts"))
+            for item in purged:
+                path = self.item_path(item.id)
+                self.write(path, render(replace(item, purged=now)))
+            return result
 
-    def set_transcript(self, id, text):
-        """Mark the transcript done and drop the item's retry entry. The text
-        becomes the body only while the body is empty or whitespace, so a
-        person's edit is never replaced; no other property changes."""
+    # Transcripts
+
+    def transcript_state(self, hex):
+        """A recording's transcript state from its files: done once its
+        transcript is written, failed while a retry entry is recorded, and
+        pending before either."""
+        if self.path("transcripts", f"{hex}.txt").is_file():
+            return "done"
+        return "failed" if self.retry(hex) is not None else "pending"
+
+    def transcript_text(self, hex):
+        """A recording's transcript, or None before it is written."""
+        try:
+            return self.path("transcripts", f"{hex}.txt").read_text("utf-8")
+        except FileNotFoundError:
+            return None
+
+    def set_transcript(self, hex, text):
+        """Write a recording's transcript, drop its retry entry and mark its
+        part done in every note holding it. No note's body changes. Returns
+        the IDs of the notes rewritten."""
         check_body(text)
         with self.locked():
-            path, _, item = self.read(id)
-            body = item.body if item.body.strip() else text
-            updated = replace(item, body=body, transcript="done")
-            self.write(path, render(updated))
-            self._set_retry(id, None)
-            return updated
+            self.write(self.path("transcripts", f"{hex}.txt"), text.encode("utf-8"))
+            self._set_retry(hex, None)
+            return self._mark(hex, "done")
 
-    def fail_transcript(self, id, entry):
-        """Mark the transcript failed and record the attempt's retry entry:
-        attempts, next_at (an ISO time, or None for no automatic retry),
-        last_exit and last_error."""
+    def fail_transcript(self, hex, entry):
+        """Record a failed attempt's retry entry for a recording: attempts,
+        next_at (an ISO time, or None for no automatic retry), last_exit and
+        last_error; and mark its part failed in every note holding it."""
         if sorted(entry) != sorted(RETRY_KEYS):
             raise ValueError(f"a retry entry has exactly {', '.join(RETRY_KEYS)}")
         with self.locked():
-            path, _, item = self.read(id)
-            self.write(path, render(replace(item, transcript="failed")))
-            self._set_retry(id, entry)
+            self._set_retry(hex, entry)
+            return self._mark(hex, "failed")
 
-    def retries(self):
-        """The transcription retry entries by item ID."""
-        path = self.path("state", "transcribe.json")
+    def _mark(self, hex, state):
+        """Set the transcript state of the audio parts holding hex."""
+        changed = []
+        for item in self.scan(on_error=lambda _: None):
+            parts = tuple(
+                replace(part, transcript=state)
+                if part.kind == "audio" and part.hex == hex
+                else part
+                for part in item.parts
+            )
+            if parts != item.parts:
+                self.write(self.item_path(item.id), render(replace(item, parts=parts)))
+                changed.append(item.id)
+        return changed
+
+    def retry(self, hex):
+        """A recording's transcription retry entry, or None."""
+        path = self.path("state", f"{hex}.json")
         try:
             state = json.loads(path.read_bytes())
         except FileNotFoundError:
-            return {}
+            return None
         except ValueError as error:
             raise ValueError(f"{path}: {error}") from error
         if not isinstance(state, dict) or state.get("schema") != RETRY_SCHEMA:
             raise ValueError(f"{path}: expected schema {RETRY_SCHEMA}")
-        return state["items"]
+        return {key: state.get(key) for key in RETRY_KEYS}
 
-    def _set_retry(self, id, entry):
-        entries = self.retries()
+    def retries(self):
+        """Every recording's retry entry, by hex digest."""
+        directory = self.path("state")
+        if not self._check() or not directory.exists():
+            return {}
+        found = {}
+        for path in sorted(directory.iterdir()):
+            hex = path.name.removesuffix(".json")
+            if path.suffix == ".json" and HEX.fullmatch(hex):
+                found[hex] = self.retry(hex)
+        return found
+
+    def _set_retry(self, hex, entry):
+        path = self.path("state", f"{hex}.json")
         if entry is None:
-            if id not in entries:
-                return
-            del entries[id]
-        else:
-            entries[id] = {key: entry[key] for key in RETRY_KEYS}
-        state = {"schema": RETRY_SCHEMA, "items": dict(sorted(entries.items()))}
+            if path.exists():
+                path.unlink()
+                sync_dir(path.parent)
+            return
+        state = {"schema": RETRY_SCHEMA, **{key: entry[key] for key in RETRY_KEYS}}
         data = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
-        self.write(self.path("state", "transcribe.json"), data.encode("utf-8"))
+        self.write(path, data.encode("utf-8"))
 
-    def describe(self, item, retries=None):
-        """The item contract: show --json's object. retries is the result of
-        self.retries(), when the caller already holds it."""
-        path = self.path("items", f"{item.id}.{item.format}")
-        audio = self.path("audio", f"{item.id}.webm")
-        output = self.path("audio", f"{item.id}.transcript")
-        if retries is None:
-            retries = self.retries()
-        return {
-            "schema": "tray-item/1",
-            "id": item.id,
-            "path": str(path),
-            "format": item.format,
-            "created": iso_time(item.created),
-            "source": item.source,
-            "hint": item.hint,
-            "state": item.state,
-            "targets": list(item.targets),
-            "triaged": item.triaged and iso_time(item.triaged),
-            "note": item.note,
-            "transcript": item.transcript,
-            "audio": str(audio) if audio.is_file() else None,
-            "duration": item.duration,
-            "duration_seconds": item.duration and duration_seconds(item.duration),
-            "transcriber_output": str(output) if output.is_dir() else None,
-            "transcribe": retries.get(item.id),
-            "purged": item.purged and iso_time(item.purged),
-            "digest": item.digest,
-            "body": item.body,
+    # Reads
+
+    def first_line(self, item):
+        """The note's first line: its text's, else its first transcript's,
+        else empty."""
+        line = first_line(item.body)
+        for part in item.parts:
+            if line:
+                break
+            if part.kind == "audio" and part.transcript == "done":
+                line = first_line(self.transcript_text(part.hex) or "")
+        return line
+
+    def describe_part(self, part, local=True):
+        """A part as the reads give it: with its transcript's text, and with
+        local, its blob's path, the transcriber's output and the retry
+        entry."""
+        audio = part.kind == "audio"
+        described = {
+            "kind": part.kind,
+            "blob": part.blob,
+            "type": part.type,
+            "size": part.size,
+            "duration": part.duration,
+            "width": part.width,
+            "height": part.height,
+            "transcript": part.transcript,
+            "transcript_text": self.transcript_text(part.hex) if audio else None,
         }
+        if local:
+            path = self.blob_path(part.hex)
+            output = self.path("transcripts", part.hex)
+            described["path"] = path and str(path)
+            described["transcriber_output"] = (
+                str(output) if audio and output.is_dir() else None
+            )
+            described["transcribe"] = self.retry(part.hex) if audio else None
+        return described
+
+    def describe(self, item, local=True):
+        """The tray-item/2 contract: show --json's object, and with local
+        false, what the service answers, which names no local path."""
+        described = {"schema": "tray-item/2", "id": item.id}
+        if local:
+            described["path"] = str(self.path("items", f"{item.id}.{item.format}"))
+        described.update(
+            {
+                "format": item.format,
+                "created": iso_time(item.created),
+                "source": item.source,
+                "hint": item.hint,
+                "state": item.state,
+                "targets": list(item.targets),
+                "triaged": item.triaged and iso_time(item.triaged),
+                "note": item.note,
+                "purged": item.purged and iso_time(item.purged),
+                "digest": item.digest,
+                "first_line": self.first_line(item),
+                "parts": [self.describe_part(part, local) for part in item.parts],
+                "text": item.body,
+            }
+        )
+        return described

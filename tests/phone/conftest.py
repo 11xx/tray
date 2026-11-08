@@ -86,7 +86,7 @@ class Proxy:
     connection, so a stopped proxy leaves no live connection behind. An
     event stream is passed on as it arrives, until either side closes. It
     records each PUT it forwards. With fail_puts it answers PUTs 503 itself;
-    with tamper it rewrites the sha256 of each receipt."""
+    with tamper it rewrites the digest of each note's receipt."""
 
     def __init__(self, upstream):
         self.upstream = upstream
@@ -141,9 +141,10 @@ class Proxy:
                             "sha256": hashlib.sha256(body or b"").hexdigest(),
                         }
                     )
-                    if proxy.tamper and response.status in (200, 201):
+                    note = self.path.startswith("/items/")
+                    if proxy.tamper and note and response.status in (200, 201):
                         receipt = json.loads(data)
-                        receipt["sha256"] = "0" * 64
+                        receipt["digest"] = "sha256:" + "0" * 64
                         data = json.dumps(receipt).encode()
                 kept = {
                     key: value

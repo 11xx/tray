@@ -5,16 +5,16 @@ Every route but GET /readyz needs a login from allowed_logins. A request made
 straight to loopback carries no login and is refused like any other.
 """
 
-import hashlib
 import json
+import os
 import re
 import select
+import shutil
 import signal
 import socket
 import threading
 import time
 import urllib.parse
-from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -22,11 +22,12 @@ from pathlib import Path
 
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
-from .item import MAX_BODY, first_line, id_time, iso_time, valid_id
-from .store import ConflictError
+from .item import id_time, iso_time, valid_id
+from .media import MAX_BLOB, canonical_type
+from .store import EXTENSIONS, HEX, ConflictError, MissingBlobs, TypeRefused
 from .transcribe import Transcriber, Worker, log
 
-MAX_UPLOAD = 32 * 1024 * 1024
+MAX_MANIFEST = 1024 * 1024
 RECENT_DEFAULT = 20
 RECENT_MAX = 100
 STOP_GRACE = 10
@@ -36,9 +37,6 @@ DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
 LOGIN_HEADER = "Tailscale-User-Login"
 DIGITS = re.compile(r"[0-9]+")
-SHA256 = re.compile(r"[0-9a-f]{64}")
-CREATED = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
-SOURCES = {"audio/webm": "phone-voice", "text/plain": "phone-text"}
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -53,8 +51,9 @@ STATIC_TYPES = {
     ".json": "application/json",
 }
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}
-RECEIPT_KEYS = ("id", "sha256", "state", "transcript")
 API_CACHE = "no-store"
+# A blob's bytes never change under its digest.
+BLOB_CACHE = "private, max-age=31536000, immutable"
 STATIC_CACHE = "no-cache"
 
 
@@ -82,8 +81,9 @@ def content_type(value):
     return media.strip().lower(), params
 
 
-def recent_row(item):
-    """What the phone shows of an item: where it went, never its body or files."""
+def recent_row(store, item):
+    """What the phone lists of a note: what it holds and where it went,
+    never its text, a transcript or a file path."""
     return {
         "id": item.id,
         "created": iso_time(item.created),
@@ -92,9 +92,15 @@ def recent_row(item):
         "state": item.state,
         "targets": list(item.targets),
         "note": item.note,
-        "transcript": item.transcript,
-        "duration": item.duration,
-        "first_line": first_line(item.body),
+        "first_line": store.first_line(item),
+        "parts": [
+            {
+                key: value
+                for key, value in store.describe_part(part, local=False).items()
+                if key != "transcript_text"
+            }
+            for part in item.parts
+        ],
     }
 
 
@@ -146,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.dispatch()
 
+    def do_HEAD(self):
+        self.dispatch()
+
     def dispatch(self):
         url = urllib.parse.urlsplit(self.path)
         try:
@@ -154,13 +163,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.login() not in self.server.allowed_logins:
                 raise HTTPError(403, "a login from allowed_logins is required")
+            blob = url.path.removeprefix("/blobs/")
+            if url.path.startswith("/blobs/") and not HEX.fullmatch(blob):
+                raise HTTPError(404, "a blob is /blobs/<lowercase hex SHA-256>")
             if self.command == "PUT":
                 id = url.path.removeprefix("/items/")
-                if url.path.startswith("/items/") and valid_id(id):
+                if url.path.startswith("/blobs/"):
+                    self.put_blob(blob)
+                elif url.path.startswith("/items/") and valid_id(id):
                     self.intake(id)
-                    return
-                raise HTTPError(404, "PUT takes /items/<ID> with a valid item ID")
-            if url.path == "/items":
+                else:
+                    raise HTTPError(
+                        404, "PUT takes /blobs/<hex> or /items/<ID> with a valid ID"
+                    )
+            elif url.path.startswith("/blobs/"):
+                self.blob(blob)
+            elif self.command == "HEAD":
+                raise HTTPError(405, "HEAD takes /blobs/<hex>")
+            elif url.path == "/items":
                 self.recent(url.query)
             elif url.path.startswith("/items/"):
                 self.item(url.path.removeprefix("/items/"))
@@ -181,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.send_json(500, {"error": "internal error"})
 
-    def read_body(self):
+    def read_body(self, limit, what):
         if self.headers.get("Transfer-Encoding") is not None:
             raise HTTPError(411, "chunked bodies are refused; send Content-Length")
         lengths = self.headers.get_all("Content-Length") or []
@@ -190,8 +210,8 @@ class Handler(BaseHTTPRequestHandler):
         if len(lengths) != 1 or not DIGITS.fullmatch(lengths[0].strip()):
             raise HTTPError(400, "Content-Length must be one decimal number")
         length = int(lengths[0])
-        if length > MAX_UPLOAD:
-            raise HTTPError(413, "the body exceeds 32 MiB")
+        if length > limit:
+            raise HTTPError(413, f"{what} exceeds {limit // (1024 * 1024)} MiB")
         try:
             body = self.rfile.read(length)
         except OSError:
@@ -200,78 +220,69 @@ class Handler(BaseHTTPRequestHandler):
             raise Disconnected
         return body
 
-    def intake(self, id):
-        body = self.read_body()
-        media, params = content_type(self.headers.get("Content-Type", ""))
-        source = SOURCES.get(media)
-        if source is None or params.get("charset", "utf-8") != "utf-8":
-            raise HTTPError(
-                415, "the body must be audio/webm or text/plain with charset utf-8"
-            )
-        claimed = self.headers.get("Tray-Source")
-        if claimed is not None and claimed != source:
-            raise HTTPError(400, f"Tray-Source {claimed!r} does not match {media}")
-        digest = self.headers.get("Tray-SHA256", "")
-        if not SHA256.fullmatch(digest):
-            raise HTTPError(400, "Tray-SHA256 must be the lowercase hex digest")
-        if hashlib.sha256(body).hexdigest() != digest:
-            raise HTTPError(400, "the body does not match Tray-SHA256")
-        fields = {
-            "hint": self.hint(),
-            "duration": self.duration(source),
-            "now": self.created(id),
-        }
-        if source == "phone-text":
-            if len(body) > MAX_BODY:
-                raise HTTPError(413, "text exceeds 256 KiB")
-            try:
-                fields["body_text"] = body.decode("utf-8")
-            except UnicodeDecodeError:
-                raise HTTPError(400, "the text is not UTF-8") from None
-        else:
-            fields["audio"] = body
+    def put_blob(self, hex):
+        """Store a recording or photo under its digest: 201 when new, 200
+        with the same receipt when already held."""
+        type = canonical_type(self.headers.get("Content-Type", ""))
+        if type is None:
+            raise HTTPError(415, "the Content-Type is not an allowed blob type")
+        body = self.read_body(MAX_BLOB, "a blob")
         try:
-            result = self.server.store.create(source, id=id, **fields)
+            answer, created = self.server.store.put_blob(body, type, hex)
+        except TypeRefused as error:
+            raise HTTPError(415, str(error)) from None
+        except ValueError as error:
+            raise HTTPError(400, str(error)) from None
+        self.send_json(201 if created else 200, answer)
+
+    def blob(self, hex):
+        """Serve a held blob, or answer HEAD with its type and size."""
+        path = self.server.store.blob_path(hex)
+        if path is None:
+            raise HTTPError(404, "no such blob")
+        try:
+            source = path.open("rb")
+        except FileNotFoundError:
+            raise HTTPError(404, "no such blob") from None
+        with source:
+            size = os.fstat(source.fileno()).st_size
+            self.send_response(200)
+            self.send_header("Content-Type", EXTENSIONS[path.suffix[1:]])
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", BLOB_CACHE)
+            self.end_headers()
+            if self.command != "HEAD":
+                shutil.copyfileobj(source, self.wfile)
+
+    def intake(self, id):
+        """Store a note from its tray-note/1 manifest: 201 when created, 200
+        with the stored receipt for the same manifest again, 409 for another
+        one under the ID, and 422 naming the blobs still to upload."""
+        media, params = content_type(self.headers.get("Content-Type", ""))
+        if media != "application/json" or params.get("charset", "utf-8") != "utf-8":
+            raise HTTPError(415, "the manifest must be application/json in UTF-8")
+        body = self.read_body(MAX_MANIFEST, "the manifest")
+        try:
+            manifest = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise HTTPError(400, "the manifest is not JSON in UTF-8") from None
+        if isinstance(manifest, dict) and manifest.get("source") != "phone":
+            raise HTTPError(400, "the service takes notes whose source is phone")
+        try:
+            answer, created = self.server.store.create(manifest, id=id)
+        except MissingBlobs as error:
+            self.close_connection = True
+            self.send_json(422, {"error": str(error), "missing": error.missing})
+            return
         except ConflictError as error:
             raise HTTPError(409, str(error)) from None
         except ValueError as error:
             raise HTTPError(400, str(error)) from None
-        receipt = {"schema": "tray-receipt/1"}
-        receipt.update((key, result[key]) for key in RECEIPT_KEYS)
-        self.send_json(201 if result["created"] else 200, receipt)
-        if result["created"] and source == "phone-voice" and self.server.worker:
+        self.send_json(201 if created else 200, answer)
+        item = self.server.store.get(id)
+        pending = any(part.transcript == "pending" for part in item.parts)
+        if created and pending and self.server.worker:
             self.server.worker.wake()
-
-    def hint(self):
-        raw = self.headers.get("Tray-Hint")
-        if raw is None:
-            return None
-        try:
-            return urllib.parse.unquote(raw, errors="strict")
-        except UnicodeDecodeError:
-            raise HTTPError(400, "Tray-Hint must be percent-encoded UTF-8") from None
-
-    def duration(self, source):
-        raw = self.headers.get("Tray-Duration")
-        if raw is None:
-            return None
-        if source != "phone-voice":
-            raise HTTPError(400, "Tray-Duration applies only to audio")
-        if not DIGITS.fullmatch(raw.strip()):
-            raise HTTPError(400, "Tray-Duration must be whole seconds")
-        return int(raw)
-
-    def created(self, id):
-        raw = self.headers.get("Tray-Created")
-        if raw is None:
-            return id_time(id)
-        if not CREATED.fullmatch(raw.strip()):
-            raise HTTPError(400, "Tray-Created must be ISO 8601 UTC ending in Z")
-        try:
-            stamp = datetime.fromisoformat(raw.strip().removesuffix("Z"))
-        except ValueError:
-            raise HTTPError(400, "Tray-Created is not a valid time") from None
-        return stamp.replace(tzinfo=UTC)
 
     def recent(self, query):
         """The newest items, or with before=ID the newest of those created
@@ -294,8 +305,9 @@ class Handler(BaseHTTPRequestHandler):
             anchor = next((item for item in items if item.id == id), None)
             key = (anchor.created if anchor else id_time(id), id)
             items = [item for item in items if (item.created, item.id) < key]
-        rows = [recent_row(item) for item in items[: int(values[0])]]
-        self.send_json(200, {"schema": "tray-recent/1", "items": rows})
+        store = self.server.store
+        rows = [recent_row(store, item) for item in items[: int(values[0])]]
+        self.send_json(200, {"schema": "tray-recent/2", "items": rows})
 
     def item(self, id):
         if not valid_id(id):
@@ -307,7 +319,7 @@ class Handler(BaseHTTPRequestHandler):
             if store.item_path(id) is None:
                 raise HTTPError(404, "no such item") from None
             raise
-        self.send_json(200, store.describe(item))
+        self.send_json(200, store.describe(item, local=False))
 
     def events(self):
         """A text/event-stream of the store's generation, once on connect

@@ -1,4 +1,3 @@
-import hashlib
 import http.client
 import json
 import os
@@ -14,6 +13,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+from notes import AUDIO, digest, png
 
 from tray.config import defaults
 from tray.service import Server
@@ -22,7 +22,6 @@ from tray.store import Store
 LOGIN = "user@example.com"
 ID = "20261108T120000Z-a1b2"
 OTHER = "20261108T120500Z-c3d4"
-AUDIO = b"\x1aE\xdf\xa3\x9fB\x86\x81\x01 opus\r\n\x00\xff" * 64
 PHONE = Path(__file__).parent / "fixtures" / "phone"
 RECENT_KEYS = [
     "id",
@@ -32,9 +31,18 @@ RECENT_KEYS = [
     "state",
     "targets",
     "note",
-    "transcript",
-    "duration",
     "first_line",
+    "parts",
+]
+RECENT_PART_KEYS = [
+    "kind",
+    "blob",
+    "type",
+    "size",
+    "duration",
+    "width",
+    "height",
+    "transcript",
 ]
 
 
@@ -56,14 +64,44 @@ def request(port, method, path, body=None, headers=(), login=LOGIN):
     return response.status, response.headers, data
 
 
-def put(port, id, body, media="audio/webm;codecs=opus", headers=(), **kwargs):
-    headers = [
-        ("Content-Type", media),
-        ("Tray-SHA256", hashlib.sha256(body).hexdigest()),
-        *headers,
+def put_blob(port, data, media="audio/webm;codecs=opus", hex=None, **kwargs):
+    headers = [("Content-Type", media)]
+    path = f"/blobs/{hex or digest(data)}"
+    status, _, answer = request(port, "PUT", path, data, headers, **kwargs)
+    return status, json.loads(answer)
+
+
+def manifest(text="", audio=(), images=(), **fields):
+    parts = [
+        {"kind": "audio", "blob": f"sha256:{digest(data)}", "type": "audio/webm"}
+        for data in audio
+    ] + [
+        {"kind": "image", "blob": f"sha256:{digest(data)}", "type": "image/png"}
+        for data in images
     ]
+    return {
+        "schema": "tray-note/1",
+        "source": "phone",
+        "text": text,
+        "parts": parts,
+        **fields,
+    }
+
+
+def put_note(port, id, value, media="application/json", **kwargs):
+    body = value if isinstance(value, bytes) else json.dumps(value).encode()
+    headers = [("Content-Type", media)]
     status, _, data = request(port, "PUT", f"/items/{id}", body, headers, **kwargs)
     return status, json.loads(data)
+
+
+def put(port, id, text="", audio=(), images=(), **fields):
+    """Upload the blobs, then the note; return the note's status and answer."""
+    for data in audio:
+        assert put_blob(port, data)[0] in (200, 201)
+    for data in images:
+        assert put_blob(port, data, "image/png")[0] in (200, 201)
+    return put_note(port, id, manifest(text, audio, images, **fields))
 
 
 def files_under(path):
@@ -106,6 +144,9 @@ ROUTES = [
     ("GET", "/items"),
     ("GET", "/items?recent=5"),
     ("GET", "/settings"),
+    ("GET", f"/blobs/{digest(AUDIO)}"),
+    ("HEAD", f"/blobs/{digest(AUDIO)}"),
+    ("PUT", f"/blobs/{digest(AUDIO)}"),
     ("PUT", f"/items/{ID}"),
     ("PUT", "/items/not-an-id"),
 ]
@@ -129,12 +170,12 @@ def test_every_route_but_readyz_needs_an_allowed_login(service, allowed, headers
     store, port, _ = service(allowed=allowed)
     for method, path in ROUTES:
         body = AUDIO if method == "PUT" else None
-        extra = [("Content-Type", "audio/webm"), ("Tray-SHA256", "0" * 64)]
+        extra = [("Content-Type", "audio/webm")]
         status, response, data = request(
             port, method, path, body, headers + (extra if body else []), login=None
         )
         assert (method, path, status) == (method, path, 403)
-        assert json.loads(data)["error"]
+        assert method == "HEAD" or json.loads(data)["error"]
         assert response["Cache-Control"] == "no-store"
     assert not store.root.exists()
     status, response, data = request(port, "GET", "/readyz", login=None)
@@ -142,38 +183,109 @@ def test_every_route_but_readyz_needs_an_allowed_login(service, allowed, headers
     assert response["X-Content-Type-Options"] == "nosniff"
 
 
-def test_a_repeat_is_idempotent_and_a_different_body_conflicts(service):
-    """The same ID and body again give 200 and the identical receipt; a
-    different body is 409 and the stored audio stays byte-identical. Rejects
-    last-writer-wins."""
+def test_a_repeat_is_idempotent_and_a_different_manifest_conflicts(service):
+    """The same ID and manifest again give 200 and the identical receipt; a
+    different manifest is 409 and the stored note stays byte-identical.
+    Rejects last-writer-wins."""
     store, port, _ = service()
-    status, first = put(port, ID, AUDIO)
+    status, first = put(port, ID, audio=[AUDIO], hint="arc")
     assert status == 201
     assert first == {
-        "schema": "tray-receipt/1",
+        "schema": "tray-receipt/2",
         "id": ID,
-        "sha256": hashlib.sha256(AUDIO).hexdigest(),
+        "digest": first["digest"],
         "state": "open",
-        "transcript": "pending",
     }
-    assert put(port, ID, AUDIO) == (200, first)
-    status, error = put(port, ID, AUDIO + b"more")
-    assert status == 409 and "different payload" in error["error"]
-    assert store.path("audio", f"{ID}.webm").read_bytes() == AUDIO
-    assert put(port, ID, b"other text", "text/plain")[0] == 409
+    stored = store.item_path(ID).read_bytes()
+    assert put(port, ID, audio=[AUDIO], hint="arc") == (200, first)
+    status, error = put(port, ID, audio=[AUDIO], hint="karst")
+    assert status == 409 and "different manifest" in error["error"]
+    assert put(port, ID, "other text")[0] == 409
+    assert store.item_path(ID).read_bytes() == stored
+
+
+def test_a_manifest_with_a_missing_blob_is_422_until_the_blobs_arrive(service):
+    """A manifest naming blobs the service lacks answers 422 with each
+    missing digest and stores nothing; after the blobs arrive the same
+    manifest is 201, the same manifest again returns the stored receipt,
+    and a changed manifest under that ID is 409. Rejects a note stored
+    before its media, or a missing blob reported as a plain error."""
+    store, port, _ = service()
+    photo = png()
+    wanted = manifest("look", [AUDIO], [photo])
+    assert put_blob(port, photo, "image/png")[0] == 201
+    status, answer = put_note(port, ID, wanted)
+    assert status == 422
+    assert answer["missing"] == [f"sha256:{digest(AUDIO)}"] and answer["error"]
+    assert store.scan() == []
+    assert put_blob(port, AUDIO)[0] == 201
+    status, first = put_note(port, ID, wanted)
+    assert status == 201
+    assert put_note(port, ID, wanted) == (200, first)
+    status, _ = put_note(port, ID, {**wanted, "text": "look again"})
+    assert status == 409
+    [audio, image] = store.get(ID).parts
+    assert (audio.kind, image.kind, image.width, image.height) == (
+        "audio",
+        "image",
+        3,
+        2,
+    )
+
+
+def test_a_blob_is_verified_and_stored_once(service, tmp_path):
+    """PUT /blobs/<hex> refuses bytes that do not match the digest with 400,
+    a type outside the list or bytes that are not the type named with 415,
+    and writes nothing for any of them; the same bytes again give 200 and
+    the same receipt; HEAD says whether a blob is held and GET serves its
+    exact bytes and type. Rejects storing unverified or mislabelled bytes."""
+    store, port, _ = service()
+    status, answer = put_blob(port, AUDIO, hex="0" * 64)
+    assert status == 400 and "digest" in answer["error"]
+    for media, data in (
+        ("application/pdf", b"%PDF-1.7"),
+        ("audio/aac", AUDIO),
+        ("image/png", AUDIO),
+        ("audio/ogg", AUDIO),
+        ("", AUDIO),
+    ):
+        assert put_blob(port, data, media)[0] == 415, media
+    assert files_under(tmp_path / "data" / "blobs") == []
+    assert request(port, "HEAD", f"/blobs/{digest(AUDIO)}")[0] == 404
+
+    status, first = put_blob(port, AUDIO)
+    assert (status, first) == (
+        201,
+        {
+            "schema": "tray-blob/1",
+            "blob": f"sha256:{digest(AUDIO)}",
+            "type": "audio/webm",
+            "size": len(AUDIO),
+        },
+    )
+    assert put_blob(port, AUDIO, "audio/webm") == (200, first)
+    assert files_under(tmp_path / "data" / "blobs") == [
+        str(tmp_path / "data" / "blobs" / f"{digest(AUDIO)}.webm")
+    ]
+    status, response, data = request(port, "HEAD", f"/blobs/{digest(AUDIO)}")
+    assert (status, data, response["Content-Length"]) == (200, b"", str(len(AUDIO)))
+    status, response, data = request(port, "GET", f"/blobs/{digest(AUDIO)}")
+    assert (status, data, response["Content-Type"]) == (200, AUDIO, "audio/webm")
+    assert "immutable" in response["Cache-Control"]
+    for path in (f"/blobs/{digest(AUDIO).upper()}", "/blobs/x", f"/blobs/{'0' * 64}"):
+        assert request(port, "GET", path)[0] == 404, path
+    assert store.blob_path(digest(AUDIO)).read_bytes() == AUDIO
 
 
 def test_a_connection_closed_mid_body_stores_nothing(service, tmp_path):
-    """A client that disconnects before sending Content-Length bytes leaves no
-    item, no audio and no temp file, even when the digest matches what did
-    arrive; a Tray-SHA256 mismatch is 400 and stores nothing. Rejects partial
-    audio."""
+    """A client that disconnects before sending Content-Length bytes of a
+    blob leaves no blob and no temp file, even when the digest matches what
+    did arrive. Rejects partial media."""
     _, port, lines = service()
     sent = AUDIO[:300]
     head = (
-        f"PUT /items/{ID} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        f"PUT /blobs/{digest(sent)} HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         f"Tailscale-User-Login: {LOGIN}\r\nContent-Type: audio/webm\r\n"
-        f"Tray-SHA256: {hashlib.sha256(sent).hexdigest()}\r\n"
         f"Content-Length: {len(AUDIO)}\r\n\r\n"
     )
     with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
@@ -184,133 +296,134 @@ def test_a_connection_closed_mid_body_stores_nothing(service, tmp_path):
     while not any("aborted" in line for line in lines):
         assert time.monotonic() < deadline
         time.sleep(0.02)
-    assert lines == [f"PUT /items/{ID} aborted {LOGIN}"]
-    assert files_under(tmp_path / "data") == []
-
-    headers = [("Content-Type", "audio/webm"), ("Tray-SHA256", "ab" * 32)]
-    status, _, data = request(port, "PUT", f"/items/{ID}", AUDIO, headers)
-    assert status == 400 and "Tray-SHA256" in json.loads(data)["error"]
+    assert lines == [f"PUT /blobs/{digest(sent)} aborted {LOGIN}"]
     assert files_under(tmp_path / "data") == []
 
 
-def test_stored_audio_is_byte_identical(service):
-    """The audio file holds exactly the uploaded bytes and the item records
-    their digest. Rejects any re-encoding or newline translation."""
+def test_stored_media_is_byte_identical(service):
+    """A blob holds exactly the uploaded bytes under their digest and the
+    note's part names it. Rejects any re-encoding or newline translation."""
     store, port, _ = service()
-    audio = os.urandom(256 * 1024) + AUDIO
-    assert put(port, ID, audio)[0] == 201
-    assert store.path("audio", f"{ID}.webm").read_bytes() == audio
+    audio = AUDIO + os.urandom(256 * 1024)
+    assert put(port, ID, audio=[audio])[0] == 201
+    assert store.blob_path(digest(audio)).read_bytes() == audio
     item = store.get(ID)
-    assert item.digest == "sha256:" + hashlib.sha256(audio).hexdigest()
-    assert (item.source, item.audio, item.body) == (
-        "phone-voice",
-        f"audio/{ID}.webm",
+    [part] = item.parts
+    assert (item.source, part.blob, part.size, item.body) == (
+        "phone",
+        f"sha256:{digest(audio)}",
+        len(audio),
         "",
     )
 
 
-def test_content_type_and_header_rules(service):
-    """Only audio/webm and UTF-8 text/plain are taken; Tray-Source must agree
-    with the type; text becomes a phone-text item; Tray-Hint round-trips
-    non-ASCII; Tray-Duration and Tray-Created are applied. Rejects
-    unvalidated intake."""
+def test_manifest_rules(service):
+    """A note is application/json in UTF-8 holding a tray-note/1 manifest
+    whose source is phone; anything else is refused and stores nothing. The
+    hint keeps non-ASCII text, the text is stored as sent, created is
+    applied, and without it the note is created at the time its ID encodes.
+    Rejects unvalidated intake and notes the service claims for Emacs or
+    the CLI."""
     store, port, _ = service()
-    text = "Ligar para o médico às 9 → amanhã\n".encode()
-    for media in (
-        "audio/ogg",
-        "application/octet-stream",
-        "text/plain; charset=iso-8859-1",
-        "text/html",
-        "",
+    text = "Ligar para o médico às 9 → amanhã\n"
+    good = manifest(text, hint="été → karst")
+    body = json.dumps(good).encode()
+    for media in ("text/plain", "application/json; charset=latin-1", ""):
+        assert put_note(port, ID, body, media)[0] == 415, media
+    for bad in (
+        b"{not json",
+        b"\xff\xfe",
+        {**good, "source": "cli"},
+        {**good, "schema": "tray-note/2"},
+        {**good, "created": "2026-11-08T12:00:00+00:00"},
+        {**good, "text": " ", "parts": []},
+        {**good, "parts": [{"kind": "audio", "type": "audio/webm", "blob": "x"}]},
+        [good],
     ):
-        assert put(port, ID, text, media)[0] == 415, media
-    for media, source in (
-        ("audio/webm", "phone-text"),
-        ("text/plain", "phone-voice"),
-        ("text/plain", "cli"),
-    ):
-        body = AUDIO if media == "audio/webm" else text
-        status, _ = put(port, ID, body, media, [("Tray-Source", source)])
-        assert status == 400, (media, source)
-    bad_headers = [
-        [("Tray-Hint", "%FF")],
-        [("Tray-Duration", "42")],
-        [("Tray-Created", "2026-11-08T12:00:00+00:00")],
-    ]
-    for headers in bad_headers:
-        assert put(port, ID, text, "text/plain", headers)[0] == 400, headers
-    assert put(port, ID, b"", "text/plain")[0] == 400
+        assert put_note(port, ID, bad)[0] == 400, bad
     assert store.scan() == []
 
-    hint = "%C3%A9t%C3%A9%20%E2%86%92%20karst"
-    headers = [("Tray-Source", "phone-text"), ("Tray-Hint", hint)]
-    status, receipt = put(port, ID, text, "text/plain; charset=UTF-8", headers)
-    assert (status, receipt["transcript"]) == (201, "none")
+    status, _ = put_note(port, ID, good)
+    assert status == 201
     item = store.get(ID)
-    assert (item.source, item.hint, item.body) == (
-        "phone-text",
-        "été → karst",
-        text.decode(),
-    )
+    assert (item.source, item.hint, item.body) == ("phone", "été → karst", text)
     assert item.created == datetime(2026, 11, 8, 12, 0, 0, tzinfo=UTC)
-
-    headers = [
-        ("Tray-Source", "phone-voice"),
-        ("Tray-Duration", "125"),
-        ("Tray-Created", "2026-11-08T12:04:59.250Z"),
-    ]
-    assert put(port, OTHER, AUDIO, "audio/webm; codecs=opus", headers)[0] == 201
-    voice = store.get(OTHER)
-    assert (voice.source, voice.duration) == ("phone-voice", "2:05")
-    assert voice.created == datetime(2026, 11, 8, 12, 4, 59, tzinfo=UTC)
+    assert put(port, OTHER, audio=[AUDIO], created="2026-11-08T12:04:59.250Z")[0] == 201
+    assert store.get(OTHER).created == datetime(2026, 11, 8, 12, 4, 59, tzinfo=UTC)
 
 
 def test_intake_size_and_framing_rules(service):
-    """Content-Length is required, chunked bodies are refused, a body over
-    32 MiB is refused before it is read, and an invalid ID is 404. Rejects
-    unbounded or unframed uploads."""
+    """Content-Length is required, chunked bodies are refused, a blob over
+    64 MiB and a manifest over 1 MiB are refused before they are read, and
+    an invalid ID or digest is 404. Rejects unbounded or unframed uploads."""
     _, port, _ = service()
-    sha = [("Content-Type", "audio/webm"), ("Tray-SHA256", "0" * 64)]
-    status, _, _ = request(port, "PUT", f"/items/{ID}", None, sha)
-    assert status == 411
-    chunked = sha + [("Transfer-Encoding", "chunked")]
-    assert request(port, "PUT", f"/items/{ID}", b"0\r\n\r\n", chunked)[0] == 411
-    huge = sha + [("Content-Length", str(32 * 1024 * 1024 + 1))]
-    assert request(port, "PUT", f"/items/{ID}", None, huge)[0] == 413
-    for path in ("/items/20261399T000000Z-aaaa", "/items/x", "/elsewhere"):
-        assert request(port, "PUT", path, AUDIO, sha)[0] == 404
+    blob = [("Content-Type", "audio/webm")]
+    path = f"/blobs/{digest(AUDIO)}"
+    assert request(port, "PUT", path, None, blob)[0] == 411
+    chunked = blob + [("Transfer-Encoding", "chunked")]
+    assert request(port, "PUT", path, b"0\r\n\r\n", chunked)[0] == 411
+    huge = blob + [("Content-Length", str(64 * 1024 * 1024 + 1))]
+    assert request(port, "PUT", path, None, huge)[0] == 413
+    note = [
+        ("Content-Type", "application/json"),
+        ("Content-Length", str(1024 * 1024 + 1)),
+    ]
+    assert request(port, "PUT", f"/items/{ID}", None, note)[0] == 413
+    for target in (
+        "/items/20261399T000000Z-aaaa",
+        "/items/x",
+        "/elsewhere",
+        "/blobs/xyz",
+    ):
+        assert request(port, "PUT", target, AUDIO, blob)[0] == 404, target
 
 
-def test_recent_items_are_newest_first_without_bodies_or_paths(service, tmp_path):
-    """GET /items?recent=N gives the N newest items with exactly the listed
-    keys, and no body, file path or audio path. Rejects leaking the store
-    layout or the full text to the phone."""
+def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
+    """GET /items?recent=N gives the N newest notes with exactly the listed
+    keys, each part with its kind, digest, type, size and transcript state,
+    and no text, transcript text, file path or blob path. Rejects leaking
+    the store layout or whole texts to the phone."""
     store, port, _ = service()
     ids = [f"20261108T12000{n}Z-aaaa" for n in range(5)]
     for n, id in enumerate(ids):
-        put(port, id, f"\n  line {n}  \nsecret rest {n}\n".encode(), "text/plain")
+        put(port, id, f"\n  line {n}  \nsecret rest {n}\n")
     store.triage(ids[3], state="filed", targets=["arc:tray:x.md"], note="filed it")
+    put(port, OTHER, audio=[AUDIO], images=[png()])
+    store.set_transcript(digest(AUDIO), "spoken words\nsecret spoken rest\n")
     status, response, data = request(port, "GET", "/items?recent=3")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     recent = json.loads(data)
-    assert list(recent) == ["schema", "items"] and recent["schema"] == "tray-recent/1"
-    assert [row["id"] for row in recent["items"]] == ids[:1:-1]
+    assert list(recent) == ["schema", "items"] and recent["schema"] == "tray-recent/2"
+    assert [row["id"] for row in recent["items"]] == [OTHER, ids[4], ids[3]]
     assert all(list(row) == RECENT_KEYS for row in recent["items"])
-    assert recent["items"][1] == {
+    assert recent["items"][2] == {
         "id": ids[3],
         "created": "2026-11-08T12:00:03Z",
-        "source": "phone-text",
+        "source": "phone",
         "hint": None,
         "state": "filed",
         "targets": ["arc:tray:x.md"],
         "note": "filed it",
-        "transcript": "none",
-        "duration": None,
         "first_line": "line 3",
+        "parts": [],
     }
-    assert "secret rest" not in data.decode() and str(tmp_path) not in data.decode()
+    voice = recent["items"][0]
+    assert voice["first_line"] == "spoken words"
+    assert [list(part) for part in voice["parts"]] == [RECENT_PART_KEYS] * 2
+    assert voice["parts"][0] == {
+        "kind": "audio",
+        "blob": f"sha256:{digest(AUDIO)}",
+        "type": "audio/webm",
+        "size": len(AUDIO),
+        "duration": None,
+        "width": None,
+        "height": None,
+        "transcript": "done",
+    }
+    assert (voice["parts"][1]["width"], voice["parts"][1]["height"]) == (3, 2)
+    assert "secret" not in data.decode() and str(tmp_path) not in data.decode()
     everything = json.loads(request(port, "GET", "/items")[2])["items"]
-    assert len(everything) == 5
+    assert len(everything) == 6
     for bad in ("0", "101", "x", "5&recent=6", ""):
         assert request(port, "GET", f"/items?recent={bad}")[0] == 400, bad
 
@@ -411,11 +524,12 @@ def test_one_log_line_per_request_without_bodies_or_queries(service):
     """Each request logs method, path, status and login once, and never the
     body or the query, which carries shared text. Rejects logging content."""
     _, port, lines = service()
-    put(port, ID, b"private words", "text/plain")
+    put(port, ID, "private words", audio=[AUDIO])
     request(port, "GET", "/share?text=private%20words")
     request(port, "GET", "/readyz", login=None)
     request(port, "GET", "/", login="other@example.com")
     assert lines == [
+        f"PUT /blobs/{digest(AUDIO)} 201 {LOGIN}",
         f"PUT /items/{ID} 201 {LOGIN}",
         f"GET /share 200 {LOGIN}",
         "GET /readyz 200 -",
@@ -452,11 +566,11 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
     )
     try:
         assert "serving on 127.0.0.1 port" in process.stderr.readline()
-        assert put(port, ID, AUDIO)[0] == 201
+        assert put(port, ID, audio=[AUDIO])[0] == 201
         deadline = time.monotonic() + 20
         while True:
             row = json.loads(request(port, "GET", "/items")[2])["items"][0]
-            if row["transcript"] == "done":
+            if row["parts"][0]["transcript"] == "done":
                 break
             assert time.monotonic() < deadline
             time.sleep(0.05)
@@ -503,3 +617,28 @@ def test_tray_serve_warns_about_an_empty_allowlist(tmp_path, env):
     finally:
         process.kill()
     assert process.returncode == 0
+
+
+def test_tray_serve_refuses_a_tray_store_1_data_dir(tmp_path, env):
+    """tray serve on a data directory laid out as tray-store/1 exits 1 on
+    start with a message naming the migration, and never listens. Rejects a
+    service answering from a store it cannot read."""
+    port = free_port()
+    config = tmp_path / "config" / "tray" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'listen = "127.0.0.1:{port}"\nallowed_logins = ["x@y"]\n')
+    data_dir = tmp_path / "ai" / "tray"
+    (data_dir / "audio").mkdir(parents=True)
+    data_dir.chmod(0o700)
+    result = subprocess.run(
+        [sys.executable, "-m", "tray", "serve"],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 1
+    assert "tray-store/1" in result.stderr and "migrate_store.py" in result.stderr
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()

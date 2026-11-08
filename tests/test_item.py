@@ -4,19 +4,38 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tray.item import Item, check_id, parse, render, valid_id
+from tray.item import Item, Part, check_id, parse, render, valid_id
 
 ID = "20261103T231620Z-7f3k"
+VOICE = "sha256:" + "ab" * 32
+PHOTO = "sha256:" + "cd" * 32
+PARTS = (
+    Part(
+        kind="audio",
+        blob=VOICE,
+        type="audio/webm",
+        size=48213,
+        duration=42,
+        transcript="done",
+    ),
+    Part(
+        kind="image", blob=PHOTO, type="image/jpeg", size=812, width=2560, height=1920
+    ),
+)
+PARTS_JSON = (
+    '[{"kind": "audio", "blob": "sha256:' + "ab" * 32 + '", "type": "audio/webm",'
+    ' "size": 48213, "duration": 42, "transcript": "done"}, {"kind": "image",'
+    ' "blob": "sha256:' + "cd" * 32 + '", "type": "image/jpeg", "size": 812,'
+    ' "width": 2560, "height": 1920}]'
+)
 
 ORG_FILE = """\
 :PROPERTIES:
 :ID:         20261103T231620Z-7f3k
 :CREATED:    [2026-11-03 Tue 23:16]
-:SOURCE:     phone-voice
+:SOURCE:     phone
 :HINT:       the "phone app" idea: arc
-:AUDIO:      audio/20261103T231620Z-7f3k.webm
-:DURATION:   0:42
-:TRANSCRIPT: done
+:PARTS:      {parts}
 :STATE:      filed
 :TARGET:     arc:mahaf:x.md karst:lib:rec
 :TRIAGED:    [2026-11-04 Wed 09:01]
@@ -30,18 +49,16 @@ First line.
 Last line, then blank lines.
 
 
-""".format(digest="0123456789abcdef" * 4)
+""".format(digest="0123456789abcdef" * 4, parts=PARTS_JSON)
 
 
 def full_item(fmt, body):
     return Item(
         id=ID,
         created=datetime(2026, 11, 3, 23, 16, tzinfo=UTC),
-        source="phone-voice",
+        source="phone",
         hint='the "phone app" idea: arc',
-        audio=f"audio/{ID}.webm",
-        duration="0:42",
-        transcript="done",
+        parts=PARTS,
         state="filed",
         targets=("arc:mahaf:x.md", "karst:lib:rec"),
         triaged=datetime(2026, 11, 4, 9, 1, tzinfo=UTC),
@@ -94,7 +111,7 @@ def test_org_parsing_tolerates_any_spacing():
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("duration", "0:42"), ("hint", "2026-11-03"), ("note", "yes"), ("hint", "1:2:3")],
+    [("note", "0:42"), ("hint", "2026-11-03"), ("note", "yes"), ("hint", "1:2:3")],
 )
 def test_markdown_values_that_yaml_would_retype_are_quoted(field, value):
     """Every Markdown front-matter value is JSON-encoded, so YAML readers keep
@@ -144,9 +161,13 @@ def test_ids_are_checked_by_shape_and_real_date(value, ok):
     ("old", "new", "message"),
     [
         (":STATE:      filed", ":STATE:      lost", "state"),
-        (":SOURCE:     phone-voice\n", "", "SOURCE"),
+        (":SOURCE:     phone\n", "", "SOURCE"),
         (":TARGET:     arc:mahaf:x.md", ":TARGET:     arc:mahaf", "targets"),
-        (":DURATION:   0:42", ":DURATION:   42s", "duration"),
+        ('"duration": 42', '"duration": "0:42"', "duration"),
+        ('"type": "image/jpeg"', '"type": "audio/ogg"', "type"),
+        ('"transcript": "done"', '"transcript": "none"', "transcript"),
+        ('"height": 1920', '"height": 1920, "page": 1', "unknown"),
+        (":PARTS:      [", ":PARTS:      {", "PARTS"),
         (":END:", ":NOTE: twice\n:END:", "twice"),
         (":END:", "no drawer end", ":END:"),
     ],
@@ -162,3 +183,25 @@ def test_a_nul_byte_in_the_body_is_refused():
     """The body may not contain NUL. Rejects binary content posing as text."""
     with pytest.raises(ValueError, match="NUL"):
         parse(ORG_FILE.encode() + b"\0", "org")
+
+
+@pytest.mark.parametrize("fmt", ["md", "org"])
+def test_parts_are_one_json_value_and_survive_a_round_trip(fmt):
+    """A note's parts render as one JSON array on the PARTS line, in part
+    order with each part's set fields only, and parse back to equal parts.
+    Rejects parts spread over several properties, reordered, or carrying
+    null fields."""
+    item = full_item(fmt, "A note with a recording and a photo.\n")
+    lines = render(item).decode().split("\n")
+    key = ":PARTS:" if fmt == "org" else "parts:"
+    [line] = [line for line in lines if line.startswith(key)]
+    value = json.loads(line.removeprefix(key).strip())
+    assert value == [part.to_json() for part in PARTS]
+    assert "null" not in line
+    assert parse(render(item), fmt).parts == PARTS
+    bare = replace(item, parts=())
+    assert all(
+        not line.lower().startswith((":parts:", "parts:"))
+        for line in render(bare).decode().split("\n")
+    )
+    assert parse(render(bare), fmt).parts == ()

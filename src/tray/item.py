@@ -1,4 +1,10 @@
-"""Tray items: the ID, the properties, and the Markdown and Org file formats."""
+"""Tray notes: the ID, the properties, the parts, and the Markdown and Org
+file formats.
+
+A note is one item file: the person's text, which is the file's body and may
+be empty, and zero or more parts, each a recording or a photo held as a blob
+by its digest. Machines write properties, never the body.
+"""
 
 import json
 import re
@@ -9,13 +15,26 @@ ID = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-z]{4}")
 ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 TARGET = re.compile(r"[a-z][a-z0-9-]*:[^\s:]+:\S+")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-DURATION = re.compile(r"(\d+):([0-5]\d)(?::([0-5]\d))?")
+CREATED_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 ORG_TIME = re.compile(r"\[(\d{4}-\d{2}-\d{2})(?: [^\s\d\]]+)? (\d{1,2}:\d{2})\]")
 MD_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?")
 ORG_LINE = re.compile(r":([^:\s]+):(?:\s+(.*))?")
 
-SOURCES = ("phone-voice", "phone-text", "emacs", "cli")
-TRANSCRIPTS = ("none", "pending", "done", "failed")
+SOURCES = ("phone", "emacs", "cli")
+TRANSCRIPTS = ("pending", "done", "failed")
+KINDS = ("audio", "image")
+# The blob types a part may have: each type's kind and its file extension.
+TYPES = {
+    "audio/webm": ("audio", "webm"),
+    "audio/ogg": ("audio", "ogg"),
+    "audio/mp4": ("audio", "m4a"),
+    "audio/mpeg": ("audio", "mp3"),
+    "audio/wav": ("audio", "wav"),
+    "audio/flac": ("audio", "flac"),
+    "image/jpeg": ("image", "jpg"),
+    "image/png": ("image", "png"),
+    "image/webp": ("image", "webp"),
+}
 STATES = ("open", "filed", "done", "discarded")
 FORMATS = ("md", "org")
 MAX_BODY = 256 * 1024
@@ -28,9 +47,7 @@ PROPERTIES = (
     "created",
     "source",
     "hint",
-    "audio",
-    "duration",
-    "transcript",
+    "parts",
     "state",
     "targets",
     "triaged",
@@ -38,7 +55,7 @@ PROPERTIES = (
     "purged",
     "digest",
 )
-REQUIRED = ("id", "created", "source", "transcript", "state")
+REQUIRED = ("id", "created", "source", "state")
 TIMES = ("created", "triaged", "purged")
 DELIMITERS = {"md": ("---", "---"), "org": (":PROPERTIES:", ":END:")}
 
@@ -76,18 +93,39 @@ def one_line(text):
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
+def placeholder(parts):
+    """What stands for a note's first line when neither its text nor a
+    transcript has one."""
+    states = {part.transcript for part in parts if part.kind == "audio"}
+    images = sum(part.kind == "image" for part in parts)
+    if "pending" in states:
+        return "(transcribing)"
+    if "failed" in states:
+        return "(transcription failed)"
+    if images:
+        return "(photo)" if images == 1 else f"({images} photos)"
+    return "(no speech)" if states else "(empty)"
+
+
+def holds(text, parts):
+    """What a note holds, in a few words: "text", "voice", "2 photos",
+    joined by "+"."""
+    counts = [
+        (sum(part.kind == "audio" for part in parts), "voice", "voice"),
+        (sum(part.kind == "image" for part in parts), "photo", "photos"),
+    ]
+    words = ["text"] if text.strip() else []
+    for count, one, many in counts:
+        if count:
+            words.append(one if count == 1 else f"{count} {many}")
+    return "+".join(words)
+
+
 def check_body(body):
     if "\0" in body:
         raise ValueError("the body contains a NUL byte")
     if len(body.encode("utf-8")) > MAX_BODY:
         raise ValueError("the body exceeds 256 KiB")
-
-
-def duration_seconds(duration):
-    first, second, third = DURATION.fullmatch(duration).groups()
-    if third is None:
-        return int(first) * 60 + int(second)
-    return int(first) * 3600 + int(second) * 60 + int(third)
 
 
 def format_duration(seconds):
@@ -129,17 +167,102 @@ def _is_time(value):
     return isinstance(value, datetime) and value.tzinfo is not None
 
 
+def is_count(value, least=0):
+    """Whether value is an integer, not a bool, of at least least."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
+PART_FIELDS = (
+    "kind",
+    "blob",
+    "type",
+    "size",
+    "duration",
+    "transcript",
+    "width",
+    "height",
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Part:
+    """One recording or photo of a note, held as the blob of its digest.
+    Construction validates every field.
+
+    size is in bytes, None only when unknown. An audio part has a transcript
+    state and may have a duration in whole seconds; an image part may have
+    its width and height in pixels."""
+
+    kind: str
+    blob: str
+    type: str
+    size: int | None = None
+    duration: int | None = None
+    transcript: str | None = None
+    width: int | None = None
+    height: int | None = None
+
+    def __post_init__(self):
+        audio = self.kind == "audio"
+        valid = {
+            "kind": self.kind in KINDS,
+            "blob": _matches(DIGEST, self.blob),
+            "type": TYPES.get(self.type, (None,))[0] == self.kind,
+            "size": self.size is None or is_count(self.size),
+            "duration": self.duration is None or (audio and is_count(self.duration)),
+            "transcript": (self.transcript in TRANSCRIPTS)
+            if audio
+            else (self.transcript is None),
+            "width": self.width is None or (not audio and is_count(self.width, 1)),
+            "height": self.height is None or (not audio and is_count(self.height, 1)),
+        }
+        for name, ok in valid.items():
+            if not ok:
+                raise ValueError(f"invalid part {name}: {getattr(self, name)!r}")
+
+    @property
+    def hex(self):
+        return self.blob.removeprefix("sha256:")
+
+    @property
+    def extension(self):
+        return TYPES[self.type][1]
+
+    def to_json(self):
+        """The part as a JSON object, without its unset fields."""
+        return {
+            name: getattr(self, name)
+            for name in PART_FIELDS
+            if getattr(self, name) is not None
+        }
+
+    @classmethod
+    def from_json(cls, value):
+        if not isinstance(value, dict):
+            raise TypeError("a part is a JSON object")
+        unknown = sorted(set(value) - set(PART_FIELDS))
+        if unknown:
+            raise ValueError(f"a part has unknown fields: {', '.join(unknown)}")
+        return cls(**value)
+
+
+def parse_parts(value):
+    """The parts of a JSON array."""
+    if not isinstance(value, list):
+        raise TypeError("expected a JSON array")
+    return tuple(Part.from_json(part) for part in value)
+
+
 @dataclass(frozen=True, kw_only=True)
 class Item:
-    """One item file. Construction validates every property."""
+    """One note's file. Construction validates every property; the body is
+    the person's text, never a machine's."""
 
     id: str
     created: datetime
     source: str
     hint: str | None = None
-    audio: str | None = None
-    duration: str | None = None
-    transcript: str
+    parts: tuple[Part, ...] = ()
     state: str
     targets: tuple[str, ...] = ()
     triaged: datetime | None = None
@@ -153,15 +276,14 @@ class Item:
 
     def __post_init__(self):
         object.__setattr__(self, "targets", tuple(self.targets))
+        object.__setattr__(self, "parts", tuple(self.parts))
         object.__setattr__(self, "extra", tuple(map(tuple, self.extra)))
         valid = {
             "id": valid_id(self.id),
             "created": _is_time(self.created),
             "source": self.source in SOURCES,
             "hint": self.hint is None or _is_line(self.hint),
-            "audio": self.audio in (None, f"audio/{self.id}.webm"),
-            "duration": self.duration is None or _matches(DURATION, self.duration),
-            "transcript": self.transcript in TRANSCRIPTS,
+            "parts": all(isinstance(part, Part) for part in self.parts),
             "state": self.state in STATES,
             "targets": all(
                 _matches(TARGET, target) and target.isprintable()
@@ -202,6 +324,8 @@ def _split(text, fmt):
 
 
 def _parse_value(field, raw, fmt):
+    if field == "parts":
+        return parse_parts(json.loads(raw))
     if fmt == "org":
         if field in TIMES:
             return parse_org_time(raw)
@@ -217,7 +341,8 @@ def _parse_value(field, raw, fmt):
 
 
 def parse(data, fmt):
-    """Parse an item file's bytes in the given format, "md" or "org"."""
+    """Parse an item file's bytes in the given format, "md" or "org". The
+    parts are one JSON array in either format."""
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -252,6 +377,8 @@ def parse(data, fmt):
 
 def _render_value(item, field):
     value = getattr(item, field)
+    if field == "parts":
+        return json.dumps([part.to_json() for part in value], ensure_ascii=False)
     if item.format == "org":
         if field in TIMES:
             return org_time(value)

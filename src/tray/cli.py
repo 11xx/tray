@@ -1,6 +1,7 @@
 """The tray command line. Run it without arguments for the guide."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import sys
@@ -10,9 +11,10 @@ from pathlib import Path
 
 from . import config as configuration
 from . import service
-from .item import MAX_BODY, first_line, one_line
-from .store import TRIAGE_STATES, Store, utc_now
-from .transcribe import Transcriber, due_ids
+from .item import MAX_BODY, TYPES, format_duration, holds, one_line, placeholder
+from .media import MAX_BLOB, sniff
+from .store import NOTE_SCHEMA, TRIAGE_STATES, Store, read_manifest, utc_now
+from .transcribe import Transcriber, due_blobs
 
 LIST_WIDTH = 100
 UNITS = ("tray.service", "tray-purge.service", "tray-purge.timer")
@@ -41,13 +43,49 @@ def read_stdin():
         raise ValueError("the text on stdin is not UTF-8") from None
 
 
+def read_attachment(path):
+    """A file's bytes and allowed type, recognised by its bytes; any other
+    file is refused."""
+    with open(path, "rb") as source:
+        data = source.read(MAX_BLOB + 1)
+    if len(data) > MAX_BLOB:
+        raise ValueError(f"{path}: the file exceeds 64 MiB")
+    type = sniff(data)
+    if type is None:
+        allowed = ", ".join(TYPES)
+        raise ValueError(f"{path}: not a file of an allowed type ({allowed})")
+    return data, type
+
+
 def add(store, args, _config):
-    text = " ".join(args.text) if args.text else read_stdin()
-    if not text.strip():
-        raise ValueError("the text is empty")
-    result = store.create(args.source, body_text=text, hint=args.hint, id=args.id)
+    attachments = [read_attachment(path) for path in args.attach]
+    if args.text:
+        text = " ".join(args.text)
+    elif attachments and sys.stdin.isatty():
+        text = ""
+    else:
+        text = read_stdin()
+    manifest = {
+        "schema": NOTE_SCHEMA,
+        "source": args.source,
+        "text": text,
+        "parts": [
+            {
+                "kind": TYPES[type][0],
+                "blob": "sha256:" + hashlib.sha256(data).hexdigest(),
+                "type": type,
+            }
+            for data, type in attachments
+        ],
+    }
+    if args.hint is not None:
+        manifest["hint"] = args.hint
+    read_manifest(manifest)
+    for data, type in attachments:
+        store.put_blob(data, type)
+    result, created = store.create(manifest, id=args.id)
     if args.json:
-        emit(result)
+        emit({**result, "created": created})
     else:
         print(result["id"])
 
@@ -60,24 +98,67 @@ def list_items(store, args, _config):
     ]
     if args.json:
         rows = []
-        retries = store.retries()
         for item in items:
-            row = store.describe(item, retries)
-            del row["body"]
-            rows.append({**row, "first_line": first_line(item.body)})
-        emit({"schema": "tray-list/1", "items": rows, "total": len(rows)})
+            row = store.describe(item)
+            del row["text"]
+            rows.append(row)
+        emit({"schema": "tray-list/2", "items": rows, "total": len(rows)})
         return
     for item in items:
-        prefix = f"{item.id}  {item.state:<9}  {item.source:<11}  "
-        print(prefix + fit(first_line(item.body), LIST_WIDTH - len(prefix)))
+        held = holds(item.body, item.parts) or "-"
+        prefix = f"{item.id}  {item.state:<9}  {item.source:<5}  {held:<14}  "
+        line = store.first_line(item) or placeholder(item.parts)
+        print(prefix + fit(line, LIST_WIDTH - len(prefix)))
+
+
+def size_text(size):
+    if size is None:
+        return "size unknown"
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.1f} KiB"
+    return f"{size / (1024 * 1024):.1f} MiB"
+
+
+def part_lines(described, number):
+    """The lines `tray show` prints for one part."""
+    facts = [described["type"], size_text(described["size"])]
+    if described["kind"] == "audio":
+        if described["duration"] is not None:
+            facts.insert(1, format_duration(described["duration"]))
+        facts.append(f"transcript {described['transcript']}")
+        title = "recording"
+    else:
+        if described["width"] and described["height"]:
+            facts.insert(1, f"{described['width']}x{described['height']}")
+        title = "photo"
+    lines = [f"== Part {number}: {title}, {', '.join(facts)}"]
+    lines.append(f"blob: {described['blob']}")
+    lines.append(f"path: {described['path'] or '(purged)'}")
+    if described["transcriber_output"]:
+        lines.append(f"transcriber output: {described['transcriber_output']}")
+    retry = described["transcribe"]
+    if retry:
+        lines.append(f"last error: {one_line(retry['last_error'] or '')}")
+    text = described["transcript_text"]
+    if text is not None:
+        lines.append("transcript:")
+        lines.extend(f"  {line}".rstrip() for line in text.rstrip("\n").split("\n"))
+    return lines
 
 
 def show(store, args, _config):
     _, raw, item = store.read(args.id)
     if args.json:
         emit(store.describe(item))
-    else:
-        sys.stdout.buffer.write(raw)
+        return
+    sys.stdout.buffer.write(raw)
+    if item.parts:
+        lines = [] if raw.endswith(b"\n") else [""]
+        for number, part in enumerate(item.parts, 1):
+            lines += ["", *part_lines(store.describe_part(part), number)]
+        sys.stdout.write("\n".join(lines) + "\n")
 
 
 def path(store, args, _config):
@@ -96,28 +177,39 @@ def triage(store, args, _config):
 
 
 def purge(store, args, config):
-    ids = store.purge(config["audio_keep_days"], dry_run=args.dry_run, on_error=warn)
+    result = store.purge(config["media_keep_days"], dry_run=args.dry_run, on_error=warn)
     if args.json:
-        emit({"schema": "tray-purge/1", "dry_run": args.dry_run, "purged": ids})
+        emit({"schema": "tray-purge/2", "dry_run": args.dry_run, **result})
     else:
-        for id in ids:
+        for id in result["purged"]:
             print(id)
+        for blob in result["orphans"]:
+            print(blob)
 
 
 def transcribe(store, args, config):
     transcriber = Transcriber(store, config["transcriber"])
     if args.id:
-        results = [transcriber.attempt(args.id, force=args.force)]
+        audio = [part for part in store.get(args.id).parts if part.kind == "audio"]
+        if not audio:
+            raise ValueError(f"item {args.id} has no audio to transcribe")
+        chosen = [part.hex for part in audio if args.force or part.transcript != "done"]
+        if not chosen:
+            raise ValueError(
+                f"item {args.id} is already transcribed; --force runs it again"
+            )
+        results = [
+            transcriber.attempt(hex, force=args.force) for hex in dict.fromkeys(chosen)
+        ]
     elif args.force:
         raise ValueError("--force needs an ID")
     else:
         results = [
-            transcriber.attempt(id, scheduled=True)
-            for id in due_ids(store, utc_now(), on_error=warn)
+            transcriber.attempt(hex, scheduled=True)
+            for hex in due_blobs(store, utc_now(), on_error=warn)
         ]
     if args.json:
-        rows = [{"id": r.id, "outcome": r.outcome, "exit": r.exit} for r in results]
-        emit({"schema": "tray-transcribe/1", "results": rows})
+        emit({"schema": "tray-transcribe/2", "results": [r.row() for r in results]})
     else:
         for result in results:
             print(result.line())
@@ -167,7 +259,7 @@ def unit(_store, args, _config):
 
 def show_config(_store, args, config):
     if args.json:
-        emit({"schema": "tray-config/1", **config})
+        emit({"schema": "tray-config/2", **config})
     else:
         for key, value in config.items():
             print(f"{key} = {json.dumps(value)}")
@@ -181,12 +273,25 @@ def parser():
     root.add_argument("--config", help="config file (default: the XDG config path)")
     commands = root.add_subparsers(dest="command", metavar="COMMAND")
 
-    add = commands.add_parser("add", help="add an item from arguments or stdin")
-    add.add_argument("--hint", help="where you think the item belongs")
+    add = commands.add_parser(
+        "add", help="add a note: text from arguments or stdin, and attached files"
+    )
+    add.add_argument("--hint", help="where you think the note belongs")
+    add.add_argument(
+        "--attach",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="a recording or photo to attach, repeatable",
+    )
     add.add_argument("--source", choices=("cli", "emacs"), default="cli")
     add.add_argument("--id", help="the item ID, so a retry is the same item")
     add.add_argument("--json", action="store_true", help="print the receipt")
-    add.add_argument("text", nargs="*", help="the text; stdin when absent")
+    add.add_argument(
+        "text",
+        nargs="*",
+        help="the text; stdin when absent, unless files are attached from a terminal",
+    )
 
     ls = commands.add_parser("list", help="list items, oldest first")
     ls.add_argument("--open", action="store_true", help="only open items")
@@ -212,14 +317,16 @@ def parser():
     triage.add_argument("--note", help="one line about the decision")
     triage.add_argument("--json", action="store_true")
 
-    purge = commands.add_parser("purge", help="delete old audio of triaged items")
+    purge = commands.add_parser(
+        "purge", help="delete the media of old triaged notes and abandoned uploads"
+    )
     purge.add_argument("--dry-run", action="store_true")
     purge.add_argument("--json", action="store_true")
 
     commands.add_parser("serve", help="run the intake service in the foreground")
 
     transcribe = commands.add_parser(
-        "transcribe", help="transcribe one item now, or every due item"
+        "transcribe", help="transcribe one note's recordings now, or every due one"
     )
     transcribe.add_argument("id", nargs="?")
     transcribe.add_argument(
