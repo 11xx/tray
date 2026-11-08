@@ -97,7 +97,9 @@ body[data-keyboard] #tree .dock {
 }
 
 /* Mirror nodes are invisible but present: the canvases draw what they say.
-   Their text may run past their boxes unseen; the scroller clips it. */
+   Their text may run past their boxes unseen; the scroller clips it. Each
+   is sized by its node alone and lays out on its own, so a node that
+   moves, or whose name changes, lays out nothing around it. */
 #tree .node {
   position: absolute;
   box-sizing: border-box;
@@ -105,6 +107,7 @@ body[data-keyboard] #tree .dock {
   background: none;
   border: 0;
   white-space: nowrap;
+  contain: size layout style;
 }
 
 /* The ring's radius suits the record bar and the destinations, the
@@ -157,4 +160,11 @@ body[data-keyboard] #tree .dock {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* The microphone's field, while the settings are closed, keeps its style
+   and layout, unseen and out of reach, so opening them builds nothing. */
+#mic-choice[hidden] {
+  display: block;
+  visibility: hidden;
 }

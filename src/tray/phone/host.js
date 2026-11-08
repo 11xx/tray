@@ -30,7 +30,7 @@
 
 import {CLIP, UNCLIP, drawer, readCommand, readFrame, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, STATE_SIZE, writeState} from "./state.js";
-import {mirror, readTree} from "./tree.js";
+import {mirror} from "./tree.js";
 
 const FAMILY = "Tray";
 const FONT = {url: "/cantarell.woff2", weight: "100 800"};
@@ -267,7 +267,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const seen = `${count}:${hash}`;
     if (seen === mirrored) return;
     mirrored = seen;
-    mirrorTree(readTree(memory, at));
+    mirrorTree(memory, at);
   }
 
   function drawDock() {
