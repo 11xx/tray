@@ -17,6 +17,7 @@ enum {
     SIZES = 128,
     CUT_STARTS = 512,
     MAX_LINES = 512,
+    LAYOUT_HEIGHT = 1 << 20,
     ARENA = 6 << 20,
 };
 
@@ -47,6 +48,7 @@ static struct {
     uint32_t pressed;
     Clay_ElementId lines[MAX_LINES]; /* the boxes of the frame's scene_line texts */
     uint32_t line_count;
+    int16_t layer; /* the zIndex of floating elements being declared */
 } scene;
 
 static void fail(uint32_t code) {
@@ -256,7 +258,7 @@ void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
     config.wrapMode = CLAY_TEXT_WRAP_NONE;
     CLAY({.id = box, .layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, natural),
                                            CLAY_SIZING_FIXED(height)}}}) {
-        CLAY({.floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {
+        CLAY({.floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .zIndex = scene.layer}}) {
             CLAY_TEXT(text, Clay__StoreTextElementConfig(config));
         }
     }
@@ -283,12 +285,16 @@ int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t actio
     return (int32_t)n;
 }
 
-void scene_field(uint32_t field, Clay_ElementId id) {
+void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id) {
     if (field < KIT_FIELDS) {
         scene.field_ids[field] = id;
         scene.field_shown[field] = true;
+        int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
+        scene.tree.nodes[node].key = field;
     }
 }
+
+void scene_layer(int16_t z) { scene.layer = z; }
 
 uint32_t scene_pressed(void) { return scene.pressed; }
 
@@ -457,13 +463,16 @@ KIT_EXPORT(kit_frame) const kit_frame_header *kit_frame(float width, float heigh
     Clay_UpdateScrollContainers(false, (Clay_Vector2){0, 0}, 0);
     scene.used = 0;
     scene.line_count = 0;
+    scene.layer = 0;
     scene.tree.header.count = 0;
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         scene.field_shown[f] = false;
     }
-    Clay_SetLayoutDimensions((Clay_Dimensions){width, height});
+    /* Content runs below the viewport: a layout as tall as the viewport
+     * would squeeze it to fit, wrapped text and all. */
+    Clay_SetLayoutDimensions((Clay_Dimensions){width, LAYOUT_HEIGHT});
     Clay_BeginLayout();
-    ui_frame(&state, width, height);
+    ui_frame(&state, width, height, scroll);
     Clay_RenderCommandArray commands = Clay_EndLayout();
 
     Clay_ElementData screen = Clay_GetElementData(CLAY_ID("screen"));

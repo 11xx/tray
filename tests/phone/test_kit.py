@@ -290,6 +290,37 @@ def test_the_module_fits_its_budget_and_imports_only_the_contract():
     assert exports == contract | {"memory"}
 
 
+def palette(name):
+    """The module's colours in the theme NAME (LIGHT or DARK in ui/tray.c),
+    as {role: "#rrggbb"}."""
+    source = (ROOT / "phone" / "ui" / "tray.c").read_text()
+    body = source.split(f"static const uint32_t {name}[KIT_COLORS] = {{", 1)[1]
+    body = body.split("};", 1)[0]
+    return {
+        role: f"#{value[:6]}"
+        for role, value in re.findall(r"\[KIT_(\w+)\] = 0x([0-9a-f]{8})", body)
+    }
+
+
+def test_the_page_chrome_takes_the_module_palette():
+    """The theme-color meta tags, the manifest's theme and background
+    colours and the icons' ground are the module's paper and steel, light
+    and dark. Rejects browser chrome left in an old palette."""
+    light, dark = palette("LIGHT"), palette("DARK")
+    page = (PHONE / "index.html").read_text()
+    for scheme, colours in (("light", light), ("dark", dark)):
+        meta = (
+            f'<meta name="theme-color" content="{colours["PAPER"]}" '
+            f'media="(prefers-color-scheme: {scheme})">'
+        )
+        assert meta in page
+    manifest = json.loads((PHONE / "manifest.webmanifest").read_text())
+    assert manifest["theme_color"] == manifest["background_color"] == light["PAPER"]
+    icons = (ROOT / "scripts" / "phone_icons.py").read_text()
+    red, green, blue = (int(light["STEEL"][i : i + 2], 16) for i in (1, 3, 5))
+    assert f"STEEL = (0x{red:02X}, 0x{green:02X}, 0x{blue:02X})" in icons
+
+
 def recorded_toolchain():
     return re.search(r'^TOOLCHAIN="(.+)"$', BUILD.read_text(), re.MULTILINE).group(1)
 

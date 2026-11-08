@@ -44,7 +44,7 @@ const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).p
 
 function when(iso) {
   const date = new Date(iso);
-  const time = date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  const time = date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
   return date.toDateString() === new Date().toDateString()
     ? time
     : `${date.toLocaleDateString([], {month: "short", day: "numeric"})} ${time}`;
@@ -296,6 +296,9 @@ async function act(action) {
 
 function bind() {
   $("text").addEventListener("input", render);
+  // The note field heads the content, so the dock and the keyboard never
+  // cover it or Send while it is in use.
+  $("text").addEventListener("focus", () => $("scroller").scrollTo({top: 0}));
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", upload);

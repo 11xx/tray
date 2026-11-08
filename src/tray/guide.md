@@ -106,23 +106,22 @@ install it ("Install app"); Chrome makes it a real app. Long-pressing its icon o
 **Record**, which starts recording at once, and **Type**, which opens the text box. Text and
 links shared from other apps through the share sheet become items.
 
-The first screen is for capture, top to bottom:
+The screen, top to bottom:
 
 - **What is waiting**: "Nothing waiting", or how many captures wait to upload or need a
   decision.
 - **The text box** and **Send**: a typed note. The line beside Send says what just happened.
-- **For**: one button per `destinations` entry, none picked at first. The picked one is the
-  hint of whatever is recorded or typed next; tapping it again clears it.
-- **Record**, at the bottom within reach of a thumb: starts and stops a voice note, showing
-  the elapsed time and the input level.
-
-Below it:
-
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
 - **Recent**: the 20 newest items with their time, source, duration, first line or
   "(transcribing)", state and targets.
 - **Settings**: the microphone and the bitrate in use.
+
+The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
+
+- **For**: one button per `destinations` entry, none picked at first. The picked one is the
+  hint of whatever is recorded or typed next; tapping it again clears it.
+- **Record**: starts and stops a voice note, showing the elapsed time and the input level.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on a canvas. The text box and the microphone

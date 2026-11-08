@@ -133,6 +133,7 @@ enum kit_role {
     KIT_ROLE_LIST = 5,
     KIT_ROLE_ITEM = 6,    /* a list item; its name is its text */
     KIT_ROLE_TEXT = 7,    /* static text */
+    KIT_ROLE_FIELD = 8,   /* a native field the host owns; key is its kit_field */
 };
 
 enum kit_node_flags {
@@ -269,9 +270,10 @@ _Static_assert(sizeof(kit_recent_row) == 72, "kit_recent_row size");
 enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
 
 
-/* The screen, declared into the layout Clay has open. Its outermost
- * element has the id "screen", whose height is the content's. */
-void ui_frame(const tray_state *state, float width, float height);
+/* The screen for a WIDTH by HEIGHT viewport scrolled by SCROLL, declared
+ * into the layout Clay has open. Its outermost element has the id
+ * "screen", whose height is the content's. */
+void ui_frame(const tray_state *state, float width, float height, float scroll);
 /* The screen's answer to kit_wake, and its own effect of an activation. */
 double ui_wake(const tray_state *state);
 void ui_activated(uint32_t action);
@@ -283,8 +285,13 @@ const uint32_t *ui_palette(const tray_state *state);
  * or 0. */
 int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
                    Clay_ElementId id);
-/* The native field FIELD is at element ID this frame. */
-void scene_field(uint32_t field, Clay_ElementId id);
+/* The native field FIELD, labelled NAME, is at element ID this frame: a
+ * tree node, so it takes its place in the reading and focus order, and
+ * kit_field_rect's answer. */
+void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id);
+/* Floating elements declared from now on, scene_line's texts among them,
+ * draw at Z: above the content for a layer that floats over it. */
+void scene_layer(int16_t z);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
 

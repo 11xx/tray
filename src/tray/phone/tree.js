@@ -7,7 +7,7 @@
 // focus stays on a control while the screen changes around it, and only
 // what differs from the page is written.
 
-const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7;
+const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8;
 const NODE = 40, HEADER = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
@@ -42,16 +42,21 @@ const attribute = (e, key, value) => {
 };
 
 /** A mirror inside ROOT, whose controls call ACTIVATE(index) with their
- *  node's index in the last tree shown and PRESS(x, y, down) as a pointer
- *  goes down on them and comes up. */
-export function mirror(root, activate, press) {
+ *  node's index in the last tree shown and PRESS(event, down) as a pointer
+ *  goes down on them and comes up. FIELDS are the native fields, by
+ *  kit_field: each takes its node's place and order, and is hidden, not
+ *  removed, while its node is absent, so it keeps its value. */
+export function mirror(root, activate, press, fields) {
   const shown = new Map();
   let indexOf = new Map();
 
   const element = (node) => {
     const key = `${node.role}:${node.key}`;
     let e = shown.get(key);
-    if (e === undefined) {
+    if (e === undefined && node.role === FIELD) {
+      e = fields[node.key];
+      shown.set(key, e);
+    } else if (e === undefined) {
       e = document.createElement(TAGS[node.role] ?? "div");
       e.className = "node";
       if (node.role === GROUP) e.setAttribute("role", "group");
@@ -81,7 +86,9 @@ export function mirror(root, activate, press) {
       const [key, e] = element(node);
       seen.add(key);
       indexOf.set(key, index);
-      if (node.role === GROUP || node.role === LIST) {
+      if (node.role === FIELD) {
+        e.hidden = false;
+      } else if (node.role === GROUP || node.role === LIST) {
         attribute(e, "aria-label", node.name);
       } else {
         const label = e.firstChild?.nodeType === Node.TEXT_NODE ? e.firstChild : null;
@@ -107,7 +114,8 @@ export function mirror(root, activate, press) {
     });
     for (const [key, e] of shown) {
       if (!seen.has(key)) {
-        e.remove();
+        if (fields.includes(e)) e.hidden = true;
+        else e.remove();
         shown.delete(key);
       }
     }

@@ -1,6 +1,7 @@
 """Draw the phone app's icons: a tray with an arrow dropping into it, white on
-the app's blue. The "any" icons are rounded squares; the maskable ones fill
-the square and keep the glyph inside the central safe circle.
+the record bar's steel green. The "any" icons are rounded squares; the
+maskable ones fill the square and keep the glyph inside the central safe
+circle.
 
     python scripts/phone_icons.py [DIR]
 
@@ -14,7 +15,7 @@ import sys
 import zlib
 from pathlib import Path
 
-BLUE = (0x2C, 0x5A, 0x9E)
+STEEL = (0x1D, 0x6A, 0x51)
 WHITE = (0xFF, 0xFF, 0xFF)
 SIZES = (192, 512)
 # The glyph as round-capped strokes in a unit box: the tray, then the arrow.
@@ -75,7 +76,7 @@ def render(size, maskable):
             if -0.1 < gx < 1.1 and -0.1 < gy < 1.1:
                 near = min(segment_distance(gx, gy, a, b) for a, b in STROKES)
                 ink = coverage((near - STROKE) * glyph, pixel)
-            line += bytes(round(c + (w - c) * ink) for c, w in zip(BLUE, WHITE))
+            line += bytes(round(c + (w - c) * ink) for c, w in zip(STEEL, WHITE))
             line.append(round(alpha * 255))
         rows.append(bytes(line))
     return rows

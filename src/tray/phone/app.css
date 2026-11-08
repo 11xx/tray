@@ -61,21 +61,23 @@ html, body {
   font: inherit;
 }
 
-/* Mirror nodes are invisible but present: the canvas draws what they say. */
+/* Mirror nodes are invisible but present: the canvas draws what they say.
+   Their text may run past their boxes unseen; the scroller clips it. */
 #tree .node {
   position: absolute;
   box-sizing: border-box;
-  overflow: hidden;
   color: transparent;
   background: none;
   border: 0;
   white-space: nowrap;
 }
 
+/* The ring's radius suits the record bar and the destinations, the
+   controls with the roundest corners; on the rest it stands clear of them. */
 #tree button.node {
   cursor: pointer;
   touch-action: manipulation;
-  border-radius: 14px;
+  border-radius: 24px;
 }
 
 #tree button.node:focus-visible {

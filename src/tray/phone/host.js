@@ -6,8 +6,9 @@
 // size times the device pixel ratio. Over it lies a transparent native
 // scroller whose content is as tall as the module's: scrolling is the
 // browser's own, with its momentum, and each scroll draws a frame at the new
-// offset. The accessibility mirror and the native fields are placed inside
-// that content, in content coordinates, so they move with it natively.
+// offset. The accessibility mirror, with the native fields in their places
+// among its nodes, lies inside that content, in content coordinates, so it
+// moves with it natively.
 //
 // Frames are drawn only when something changed or kit_wake asks for one:
 // at rest nothing redraws.
@@ -85,20 +86,7 @@ export async function startHost({canvas, scroller, content, tree, fields}, onAct
   }, (event, down) => {
     const box = content.getBoundingClientRect();
     if (kit.kit_pointer(event.clientX - box.left, event.clientY - box.top, down ? 1 : 0)) request();
-  });
-
-  const placeField = (element, address) => {
-    const [x, y, w, h] = new Float32Array(memory.buffer, address, 4);
-    const hidden = w === 0 || h === 0;
-    element.hidden = hidden;
-    if (!hidden) {
-      const place = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-      if (element.dataset.place !== place) {
-        element.dataset.place = place;
-        element.style.cssText = place;
-      }
-    }
-  };
+  }, fields);
 
   const paint = () => {
     const palette = new Uint32Array(memory.buffer, kit.kit_palette(), COLORS.length);
@@ -121,7 +109,6 @@ export async function startHost({canvas, scroller, content, tree, fields}, onAct
     content.style.height = `${result.contentHeight}px`;
     draw(result, width, height, window.devicePixelRatio || 1);
     show(readTree(memory, kit.kit_tree()));
-    fields.forEach((element, i) => placeField(element, kit.kit_field_rect(i)));
     paint();
     const wake = kit.kit_wake();
     if (wake === 0) request();

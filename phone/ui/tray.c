@@ -1,16 +1,21 @@
 /* The phone app's one screen.
  *
- * The first viewport is the capture deck: what is waiting, the note field
- * and Send, the destinations, and the record bar at the bottom where a
- * thumb rests. Below it come the captures waiting to upload, the recent
- * items and the settings. */
+ * The content, top to bottom: what is waiting, the note field and Send,
+ * the captures waiting to upload, the recent items and the settings. The
+ * dock, the destinations and the record bar, stays at the bottom of the
+ * viewport where a thumb rests, over the content as it scrolls. */
 
 #include "kit.h"
 
 enum {
     PAD = 20,          /* the page's side margin */
     TOUCH = 48,        /* the least height of anything that takes a tap */
-    BAR = 120,         /* the record bar's height */
+    BAR = 112,         /* the record bar's height */
+    NOTE = 168,        /* the note field's height */
+    DOCK_TOP = 14,     /* the dock's padding above the destinations */
+    DOCK_GAP = 12,     /* between the destinations and the record bar */
+    DOCK_BOTTOM = 18,
+    DOCK_LAYER = 1,    /* the dock draws over the content */
     BAR_RADIUS = 24,
     BUCKET_MS = 80,    /* the trace keeps the loudest level of each bucket */
     HISTORY = 256,     /* buckets kept */
@@ -127,7 +132,7 @@ static void clock_text(uint32_t seconds) {
 
 static bool has(uint32_t flag) { return (S->flags & flag) != 0; }
 
-/* The deck ----------------------------------------------------------------- */
+/* Capture ----------------------------------------------------------------- */
 
 static void summary(void) {
     uint32_t waiting = 0, problems = 0;
@@ -196,37 +201,54 @@ static void chip(uint32_t i, int32_t group) {
     }
 }
 
-/* The destinations, as many to a row as fit ROOM. */
-static void destinations(float room) {
-    uint32_t count = S->destination_count < KIT_DESTINATIONS ? S->destination_count : KIT_DESTINATIONS;
-    if (count == 0) {
+/* The destinations packed into rows of ROOM: where each row starts, and
+ * how many rows. */
+typedef struct packing {
+    uint32_t breaks[KIT_DESTINATIONS + 1];
+    uint32_t rows;
+} packing;
+
+static const Clay_String FOR = CLAY_STRING_CONST("For");
+enum { CHIP_PAD = 20, CHIP_GAP = 8, FOR_GAP = 12 };
+
+static uint32_t destination_count(void) {
+    return S->destination_count < KIT_DESTINATIONS ? S->destination_count : KIT_DESTINATIONS;
+}
+
+static packing pack(float room) {
+    packing p = {.rows = 0};
+    uint32_t count = destination_count();
+    float x = scene_width(FOR, BODY.size, KIT_REGULAR) + FOR_GAP;
+    p.breaks[p.rows++] = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint16_t font = S->picked == (int32_t)i ? KIT_BOLD : KIT_REGULAR;
+        float w = scene_width(text_of(S->destinations[i]), BODY.size, font) + 2 * CHIP_PAD + 4;
+        if (x + w > room && i > p.breaks[p.rows - 1]) {
+            p.breaks[p.rows++] = i;
+            x = 0;
+        }
+        x += w + CHIP_GAP;
+    }
+    p.breaks[p.rows] = count;
+    return p;
+}
+
+static void destinations(const packing *p) {
+    if (destination_count() == 0) {
         return;
     }
     Clay_ElementId id = CLAY_ID("destinations");
     int32_t group = scene_node(KIT_ROLE_GROUP, 0, -1, 0, CLAY_STRING("Destination"), id);
-    Clay_String label = CLAY_STRING("For");
-    float gap = 8, x = scene_width(label, BODY.size, KIT_REGULAR) + 12;
-    uint32_t breaks[KIT_DESTINATIONS + 1], rows = 0;
-    breaks[rows++] = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        float w = scene_width(text_of(S->destinations[i]), BODY.size, S->picked == (int32_t)i ? KIT_BOLD : KIT_REGULAR) + 44;
-        if (x + w > room && x > 0 && i > breaks[rows - 1]) {
-            breaks[rows++] = i;
-            x = 0;
-        }
-        x += w + gap;
-    }
-    breaks[rows] = count;
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 8,
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = CHIP_GAP,
                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        for (uint32_t r = 0; r < rows; r++) {
-            CLAY({.layout = {.childGap = (uint16_t)gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        for (uint32_t r = 0; r < p->rows; r++) {
+            CLAY({.layout = {.childGap = CHIP_GAP, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
                 if (r == 0) {
-                    CLAY({.layout = {.padding = {0, 4, 0, 0}}}) {
-                        CLAY_TEXT(label, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+                    CLAY({.layout = {.padding = {0, FOR_GAP - CHIP_GAP, 0, 0}}}) {
+                        CLAY_TEXT(FOR, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
                     }
                 }
-                for (uint32_t i = breaks[r]; i < breaks[r + 1]; i++) {
+                for (uint32_t i = p->breaks[r]; i < p->breaks[r + 1]; i++) {
                     chip(i, group);
                 }
             }
@@ -322,23 +344,45 @@ static void record_bar(float inner) {
     }
 }
 
-static void deck(float width, float height) {
-    float inner = width - 2 * PAD;
-    float tall = height < 480 ? 480 : height;
-    CLAY({.id = CLAY_ID("deck"),
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(tall)}, .padding = {PAD, PAD, 8, PAD},
-                     .childGap = 16, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+/* The top of the content: what is waiting, the note field and Send. */
+static void capture(void) {
+    CLAY({.id = CLAY_ID("capture"),
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, 8, 0},
+                     .childGap = 14, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         summary();
         Clay_ElementId note = CLAY_ID("note");
-        scene_field(KIT_FIELD_NOTE, note);
-        CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(96)}}}) {}
+        scene_field(KIT_FIELD_NOTE, -1, CLAY_STRING("Note"), note);
+        CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(NOTE)}}}) {}
         send_row();
-        destinations(inner);
-        record_bar(inner);
     }
 }
 
-/* Below the deck ------------------------------------------------------------ */
+/* The dock: the destinations and the record bar, held at the bottom of the
+ * viewport, within reach of a thumb, whatever the scroll. */
+static float dock_height(const packing *p) {
+    float chips = destination_count() == 0 ? 0 : p->rows * TOUCH + (p->rows - 1) * CHIP_GAP + DOCK_GAP;
+    return DOCK_TOP + chips + BAR + DOCK_BOTTOM;
+}
+
+static void dock(float width, float height, float scroll, const packing *p) {
+    float tall = dock_height(p);
+    scene_layer(DOCK_LAYER);
+    CLAY({.id = CLAY_ID("dock"),
+          .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(tall)},
+                     .padding = {PAD, PAD, DOCK_TOP, DOCK_BOTTOM}, .childGap = DOCK_GAP,
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM},
+          .backgroundColor = tone(KIT_PAPER),
+          .floating = {.attachTo = CLAY_ATTACH_TO_ROOT, .offset = {0, scroll + height - tall},
+                       .zIndex = DOCK_LAYER}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(1)}},
+              .backgroundColor = tone(KIT_RULE), .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {}
+        destinations(p);
+        record_bar(width - 2 * PAD);
+    }
+    scene_layer(0);
+}
+
+/* The lists ------------------------------------------------------------ */
 
 static void heading(Clay_String title, Clay_ElementId id) {
     scene_node(KIT_ROLE_HEADING, 0, -1, 0, title, id);
@@ -601,7 +645,7 @@ static void settings(void) {
         if (settings_open) {
             CLAY_TEXT(CLAY_STRING("Microphone"), words(META, KIT_BOLD, tone(KIT_QUIET)));
             Clay_ElementId mic = CLAY_ID("microphone");
-            scene_field(KIT_FIELD_MICROPHONE, mic);
+            scene_field(KIT_FIELD_MICROPHONE, -1, CLAY_STRING("Microphone"), mic);
             CLAY({.id = mic, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}}}) {}
             scene_begin_string();
             scene_append_text(CLAY_STRING("Bitrate "));
@@ -622,14 +666,20 @@ static void settings(void) {
 
 const uint32_t *ui_palette(const tray_state *state) { return state->flags & KIT_DARK ? DARK : LIGHT; }
 
-void ui_frame(const tray_state *state, float width, float height) {
+void ui_frame(const tray_state *state, float width, float height, float scroll) {
     S = state;
     P = ui_palette(state);
+    packing p = pack(width - 2 * PAD);
+    float below = dock_height(&p) + 24;
     CLAY({.id = CLAY_ID("screen"), .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(height)},
                                               .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        deck(width, height);
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, 16, 40},
-                         .childGap = 28, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        capture();
+        /* The dock floats, so its place here puts its controls next to
+         * the note's in the reading and focus order without moving any. */
+        dock(width, height, scroll, &p);
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                         .padding = {PAD, PAD, 28, (uint16_t)below}, .childGap = 32,
+                         .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
             waiting();
             recent();
             settings();
