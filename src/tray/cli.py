@@ -2,9 +2,11 @@
 
 import argparse
 import json
+import shutil
 import sys
 from importlib.metadata import version
 from importlib.resources import files
+from pathlib import Path
 
 from . import config as configuration
 from . import service
@@ -13,6 +15,7 @@ from .store import TRIAGE_STATES, Store, utc_now
 from .transcribe import Transcriber, due_ids
 
 LIST_WIDTH = 100
+UNITS = ("tray.service", "tray-purge.service", "tray-purge.timer")
 
 
 def emit(value):
@@ -124,6 +127,44 @@ def serve(store, _args, config):
     service.serve(store, config)
 
 
+def systemd_quote(value):
+    """A path quoted as one systemd command-line word, with specifiers and
+    variable expansion escaped."""
+    text = str(value)
+    if any(ord(character) < 32 or ord(character) == 127 for character in text):
+        raise ValueError("unit paths cannot contain control characters")
+    for old, new in (("\\", "\\\\"), ('"', '\\"'), ("%", "%%"), ("$", "$$")):
+        text = text.replace(old, new)
+    return f'"{text}"'
+
+
+def render_units(executable, config=None):
+    """The user units by file name, running executable with config."""
+    command = systemd_quote(Path(executable).absolute())
+    if config is not None:
+        command += " --config " + systemd_quote(Path(config).absolute())
+    templates = files("tray").joinpath("units")
+    return {
+        name: templates.joinpath(name).read_text("utf-8").replace("@TRAY@", command)
+        for name in UNITS
+    }
+
+
+def unit(_store, args, _config):
+    executable = args.executable or shutil.which("tray")
+    if executable is None:
+        raise ValueError("tray is not on PATH; name it with --executable")
+    units = render_units(executable, args.config)
+    if args.write is None:
+        for name, text in units.items():
+            sys.stdout.write(f"# ---- {name}\n{text}")
+        return
+    args.write.mkdir(parents=True, exist_ok=True)
+    for name, text in units.items():
+        (args.write / name).write_text(text, encoding="utf-8")
+        print(args.write / name)
+
+
 def show_config(_store, args, config):
     if args.json:
         emit({"schema": "tray-config/1", **config})
@@ -186,6 +227,14 @@ def parser():
     )
     transcribe.add_argument("--json", action="store_true")
 
+    unit = commands.add_parser("unit", help="print the systemd user units")
+    unit.add_argument(
+        "--executable", help="the tray program the units run (default: from PATH)"
+    )
+    unit.add_argument(
+        "--write", type=Path, metavar="DIR", help="write the unit files into DIR"
+    )
+
     config = commands.add_parser("config", help="print the effective configuration")
     config.add_argument("--json", action="store_true")
     return root
@@ -200,6 +249,7 @@ COMMANDS = {
     "purge": purge,
     "serve": serve,
     "transcribe": transcribe,
+    "unit": unit,
     "config": show_config,
 }
 

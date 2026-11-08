@@ -29,6 +29,8 @@ in `<data_dir>/audio/` and is purged some days after triage; the item itself is 
 - `tray serve`: run the intake service in the foreground (see Service).
 - `tray transcribe [ID] [--force] [--json]`: transcribe voice items now (see
   Transcription).
+- `tray unit [--executable PATH] [--write DIR]`: print the systemd user units, or write
+  them into DIR (see Service).
 - `tray config --json`: print the effective configuration.
 
 Errors print `tray: <message>` and exit 1.
@@ -83,6 +85,17 @@ every such request is refused, and `tray serve` warns on start.
 New audio wakes the transcription worker, which also runs on start and at each retry time.
 `SIGTERM` or `SIGINT` stops the service, giving a running transcription 10 s to finish. Each
 request logs one line to stderr: method, path, status and login.
+
+`tray unit` prints three systemd user units, each after a `# ---- NAME` line, that run `tray`
+by its absolute path (from `PATH`, or `--executable`), with `--config` when one was given:
+
+- `tray.service` runs `tray serve`, restarting on failure, with `UMask=0077` and
+  `NoNewPrivileges=yes`;
+- `tray-purge.service` runs `tray purge` once;
+- `tray-purge.timer` starts it daily, catching up after downtime.
+
+The units run with the systemd user manager's environment, so set `data_dir` and
+`transcriber` in the configuration when the shell's `XDG_AI_HOME` or `PATH` differ from it.
 
 ## Transcription
 
