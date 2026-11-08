@@ -80,8 +80,13 @@ export function mirror(root, activate, press, fields) {
     return [key, e];
   };
 
+  // What each element was last given, so an unchanged node costs no DOM
+  // read or write.
+  const given = new WeakMap();
+
   return function show(nodes) {
     const boxes = [];
+    const elements = [];
     const seen = new Set();
     // The element last placed in each parent, so siblings keep the tree's order.
     const placed = new Map();
@@ -90,40 +95,43 @@ export function mirror(root, activate, press, fields) {
       const [key, e] = element(node);
       seen.add(key);
       indexOf.set(key, index);
-      if (node.role === FIELD) {
-        e.hidden = false;
-      } else if (node.role === GROUP || node.role === LIST) {
-        attribute(e, "aria-label", node.name);
-      } else {
-        const label = e.firstChild?.nodeType === Node.TEXT_NODE ? e.firstChild : null;
-        if (label === null) e.prepend(node.name);
-        else if (label.data !== node.name) label.data = node.name;
-      }
-      attribute(e, "aria-pressed", node.role === TOGGLE ? String((node.flags & PRESSED) !== 0) : null);
-      attribute(e, "aria-expanded", node.flags & EXPANDED ? "true" : node.flags & COLLAPSED ? "false" : null);
-      attribute(e, "aria-disabled", node.flags & DISABLED ? "true" : null);
+      elements[index] = e;
       const outer = node.parent >= 0 ? boxes[node.parent] : {x: 0, y: 0};
       boxes[index] = node;
       const size = `width:${node.w}px;height:${node.h}px`;
       const place = node.flags & OVER
         ? `position:fixed;left:0;bottom:0;${size};z-index:2`
         : `left:${node.x - outer.x}px;top:${node.y - outer.y}px;${size}`;
-      if (e.dataset.place !== place) {
-        e.dataset.place = place;
+      const home = node.parent >= 0 ? elements[node.parent] : root;
+      const previous = placed.get(home) ?? null;
+      placed.set(home, e);
+      const was = given.get(e);
+      if (was === undefined || was.name !== node.name || was.flags !== node.flags || was.place !== place) {
+        given.set(e, {name: node.name, flags: node.flags, place});
+        if (node.role === FIELD) {
+          e.hidden = false;
+        } else if (node.role === GROUP || node.role === LIST) {
+          attribute(e, "aria-label", node.name);
+        } else {
+          const label = e.firstChild?.nodeType === Node.TEXT_NODE ? e.firstChild : null;
+          if (label === null) e.prepend(node.name);
+          else if (label.data !== node.name) label.data = node.name;
+        }
+        attribute(e, "aria-pressed", node.role === TOGGLE ? String((node.flags & PRESSED) !== 0) : null);
+        attribute(e, "aria-expanded", node.flags & EXPANDED ? "true" : node.flags & COLLAPSED ? "false" : null);
+        attribute(e, "aria-disabled", node.flags & DISABLED ? "true" : null);
         e.style.cssText = place;
       }
-      const home = node.parent >= 0 ? element(nodes[node.parent])[1] : root;
-      const previous = placed.get(home) ?? null;
       if (e.parentElement !== home || e.previousElementSibling !== previous) {
         home.insertBefore(e, previous ? previous.nextSibling : home.firstElementChild);
       }
-      placed.set(home, e);
     });
     for (const [key, e] of shown) {
       if (!seen.has(key)) {
         if (fields.includes(e)) e.hidden = true;
         else e.remove();
         shown.delete(key);
+        given.delete(e);
       }
     }
   };
