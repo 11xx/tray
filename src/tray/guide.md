@@ -163,6 +163,14 @@ skipped: one transcriber runs per item at a time.
 
 Triage runs only when someone asks for it. Follow these steps in order.
 
+`arc catchup` counts the open items when arc's user configuration names tray as an
+intake:
+
+```toml
+[intake.tray]
+argv = ["tray", "list", "--open", "--json"]
+```
+
 1. **Scope.** Run `tray list --open --json`. Take its items in order, which is oldest
    first. When the request names items or gives a filter, such as text or a date range,
    take only those.
@@ -186,16 +194,20 @@ Triage runs only when someone asks for it. Follow these steps in order.
 5. **Ledger check, before filing anything.**
    - Read the target project's open entries: `arc journal open` in that project, or
      `arc workspace backlog` across projects.
-   - Search that project's journal for the item, run in the project:
-     `rg -l "Tray item: <ID>" "$(arc journal dir)"`.
-   - When an entry already covers the item, append to it with
-     `arc journal evidence <entry> --body-file -` instead of filing a new entry.
+   - Ask arc what the item already produced, run in that project:
+     `arc journal source --intake tray --item <ID>`.
+   - When an entry already covers the item, append to it instead of filing a new entry,
+     and attach the item to it with the item's next unused key `<n>`:
 
-6. **Filing.**
-   - Every entry or evidence block you write for an item contains the line
-     `Tray item: <ID>`. That line is what makes a repeated pass safe.
-   - Do not pass `--source` or `--item-key`. Arc's sources name recorded sessions, so a key
-     deduplicates only inside one session.
+     ```sh
+     arc journal evidence <entry> --body-file -
+     arc journal source-attach <entry> --source 'intake=tray item=<ID>' --item-key <n>
+     ```
+
+6. **Filing.** Every entry you write for an item names the item as its source:
+   `--source 'intake=tray item=<ID>' --item-key <n>`. Number an item's entries from 1, in
+   the order you file them. Arc identifies an entry by the item and the key, whichever
+   session writes it, so a repeated pass records nothing new and prints the existing entry.
 
 7. **Unclear items.** When the item's project is unclear, leave it open and say what is
    missing: `tray triage ID --note "<what is missing>"`. Never guess a project.

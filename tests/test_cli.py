@@ -43,14 +43,17 @@ CONFIG_KEYS = [
 
 
 def test_bare_tray_prints_the_triage_guide(tray):
-    """Bare tray prints the guide, which carries the triage procedure with the
-    Tray item: line and the never-guess rule. Rejects a missing procedure."""
+    """Bare tray prints the guide, which carries the triage procedure: the
+    ledger check through arc's intake source, filing with the item as source and
+    key, and the never-guess rule. Rejects a missing procedure and a procedure
+    that dedups only inside one session."""
     result = tray()
     assert result.returncode == 0
     guide = result.stdout
     assert "## For agents: Triage" in guide
-    assert "Tray item: <ID>" in guide
-    assert 'rg -l "Tray item: <ID>" "$(arc journal dir)"' in guide
+    assert "arc journal source --intake tray --item <ID>" in guide
+    assert "--source 'intake=tray item=<ID>' --item-key <n>" in guide
+    assert "harness=" not in guide
     assert "Never guess a project." in guide
     assert "tray list --open --json" in guide
     assert "--item-key" in guide
