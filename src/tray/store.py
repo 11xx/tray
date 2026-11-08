@@ -111,6 +111,8 @@ class Store:
     def item_path(self, id):
         """The path of the item file with this ID, or None when there is none."""
         check_id(id)
+        if self.path().exists():
+            self.check_root()
         found = [
             path
             for fmt in ("md", "org")

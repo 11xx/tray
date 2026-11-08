@@ -231,6 +231,8 @@ def test_the_store_refuses_lax_permissions(store):
             store.create("cli", body_text="y", now=NOW)
         with pytest.raises(ValueError, match="0700"):
             store.scan()
+        with pytest.raises(ValueError, match="0700"):
+            store.get(ID)
     store.root.chmod(0o700)
     assert len(store.scan()) == 1
 
