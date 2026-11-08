@@ -149,8 +149,8 @@ def traced(phone, act, settle=SETTLE):
 
 
 def profiled(phone, act, settle=SETTLE):
-    """The functions that ran from ACT until it settles, by their own time,
-    in milliseconds, from a CPU profile."""
+    """The functions that ran from ACT until it settles, by their own time
+    and, apart, with their callees', in milliseconds, from a CPU profile."""
     browser = phone.browser
     browser.call("Profiler.start")
     act()
@@ -161,12 +161,26 @@ def profiled(phone, act, settle=SETTLE):
         f" {node['callFrame']['url'].rsplit('/', 1)[-1]}:{node['callFrame']['lineNumber'] + 1}"
         for node in profile["nodes"]
     }
+    parents = {
+        child: node["id"]
+        for node in profile["nodes"]
+        for child in node.get("children", [])
+    }
     functions, at = {}, 0
     for sample, delta in zip(profile["samples"], profile["timeDeltas"], strict=True):
         at += delta
         name = names[sample]
-        if at >= (LEAD - 0.05) * 1e6 and not name.startswith("(idle)"):
-            functions[name] = functions.get(name, 0) + delta / 1000
+        if at < (LEAD - 0.05) * 1e6 or name.startswith("(idle)"):
+            continue
+        functions[name] = functions.get(name, 0) + delta / 1000
+        # Each function on the stack, once, under "with callees".
+        stack, node = set(), parents.get(sample)
+        while node is not None:
+            stack.add(names[node])
+            node = parents.get(node)
+        for caller in stack - {name, "(root) :0"}:
+            key = f"{caller} with callees"
+            functions[key] = functions.get(key, 0) + delta / 1000
     return functions
 
 

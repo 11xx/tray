@@ -280,10 +280,13 @@ def show(phone, rows, opened):
     count = "document.querySelectorAll('#tree li').length - 3"
     browser.wait_for(f"{count} >= {min(rows, 20)}", what="the first page")
     while browser.evaluate(count) < rows:
-        shown = browser.evaluate(count)
-        browser.wait_for(f"!!{button('Show older items')}", what="Show older items")
-        browser.evaluate(f"{button('Show older items')}.click()")
-        browser.wait_for(f"{count} > {shown}", what="older rows")
+        # Clicked once it is there: it reads Loading older items while a
+        # page comes in.
+        browser.wait_for(
+            f"(() => {{ const b = {button('Show older items')}; b?.click(); return !!b; }})()",
+            what="Show older items",
+        )
+        browser.wait_for(f"!{button('Loading older items')}", what="older rows")
     if opened:
         browser.wait_for(f"!!{button(OPENED)}", what="the long note")
         browser.evaluate(f"{button(OPENED)}.click()")
