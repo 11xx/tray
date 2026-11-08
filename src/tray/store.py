@@ -280,8 +280,9 @@ class Store:
                 self.write(self.item_path(item.id), render(replace(item, purged=now)))
         return purged
 
-    def describe(self, item, path):
+    def describe(self, item):
         """The item contract: show --json's object."""
+        path = self.path("items", f"{item.id}.{item.format}")
         audio = self.path("audio", f"{item.id}.webm")
         output = self.path("audio", f"{item.id}.transcript")
         return {
