@@ -68,6 +68,7 @@ class Store:
     def __init__(self, root, format="md"):
         self.root = Path(root).absolute()
         self.format = format
+        self.on_write = []
 
     def path(self, *parts):
         path = self.root
@@ -98,7 +99,8 @@ class Store:
 
     def write(self, path, data):
         """Replace path with data atomically: an O_EXCL temp file beside it,
-        fsynced, renamed over it, then the directory fsynced."""
+        fsynced, renamed over it, then the directory fsynced. Each callable in
+        on_write is then called."""
         temp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
@@ -110,6 +112,8 @@ class Store:
         finally:
             temp.unlink(missing_ok=True)
         sync_dir(path.parent)
+        for callback in self.on_write:
+            callback()
 
     def item_path(self, id):
         """The path of the item file with this ID, or None when there is none."""

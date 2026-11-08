@@ -1,0 +1,119 @@
+"""The store's generation: a number that moves whenever an item file changes.
+
+A watcher thread takes a fingerprint of the items directory, the name, inode,
+size and modification time of each item file, and moves the generation when
+the fingerprint differs from the last one. It takes one at once when poked,
+as the service's own writes do, and once every period while anyone listens,
+which catches what other processes write. Nobody listening costs nothing but
+the pokes.
+"""
+
+import os
+import threading
+from contextlib import contextmanager
+
+from .store import ITEM_FILE
+
+WATCH_PERIOD = 1.0
+
+
+def fingerprint(store):
+    """The items directory's item files as sorted (name, inode, size,
+    modification time) tuples; empty while there is no directory."""
+    try:
+        entries = list(os.scandir(store.path("items")))
+    except FileNotFoundError:
+        return ()
+    found = []
+    for entry in entries:
+        if not ITEM_FILE.fullmatch(entry.name):
+            continue
+        try:
+            stat = entry.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        found.append((entry.name, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    return tuple(sorted(found))
+
+
+class Changes:
+    """The generation and its watcher. wait() blocks a listener until the
+    generation moves; close() ends every wait and the watcher."""
+
+    def __init__(self, store, period=WATCH_PERIOD, log=None):
+        self.store = store
+        self.period = period
+        self.log = log
+        self.generation = 1
+        self.condition = threading.Condition()
+        self.listeners = 0
+        self.closed = False
+        self.poked = threading.Event()
+        self.thread = threading.Thread(
+            target=self._run, name="tray-changes", daemon=True
+        )
+        self.started = False
+        self.last = None
+
+    def start(self):
+        if not self.started:
+            self.started = True
+            self.last = self._fingerprint()
+            self.thread.start()
+
+    def poke(self):
+        """Look again now: something may have written to the store."""
+        self.poked.set()
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.condition.notify_all()
+        self.poked.set()
+        if self.started:
+            self.thread.join()
+
+    @contextmanager
+    def listening(self):
+        """Hold the watcher's period while a listener is connected; it looks
+        once at the start, so the first answer is current."""
+        with self.condition:
+            self.listeners += 1
+        self.poke()
+        try:
+            yield
+        finally:
+            with self.condition:
+                self.listeners -= 1
+
+    def wait(self, seen, timeout):
+        """The generation once it differs from SEEN, or SEEN after TIMEOUT
+        seconds; None once closed."""
+        with self.condition:
+            self.condition.wait_for(
+                lambda: self.closed or self.generation != seen, timeout
+            )
+            return None if self.closed else self.generation
+
+    def _fingerprint(self):
+        try:
+            return fingerprint(self.store)
+        except (OSError, ValueError) as error:
+            if self.log:
+                self.log(f"watching the items failed: {error}")
+            return self.last
+
+    def _run(self):
+        while True:
+            with self.condition:
+                period = self.period if self.listeners else None
+            self.poked.wait(period)
+            self.poked.clear()
+            if self.closed:
+                return
+            current = self._fingerprint()
+            if current != self.last:
+                self.last = current
+                with self.condition:
+                    self.generation += 1
+                    self.condition.notify_all()

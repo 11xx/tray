@@ -78,13 +78,29 @@ every such request is refused, and `tray serve` warns on start.
     body, 409 for a different body under that ID.
 - `GET /items?recent=N`: the N newest items, 1 to 100 (default 20), as `tray-recent/1`. Each
   has `id`, `created`, `source`, `hint`, `state`, `targets`, `note`, `transcript`,
-  `duration` and `first_line`, and never a body or a file path.
+  `duration` and `first_line`, and never a body or a file path. With `&before=ID` it gives
+  the N newest of those created before that item, the next older page; an ID with no item
+  stands for the time it encodes.
+- `GET /items/<ID>`: the item as `tray show ID --json` prints it (`tray-item/1`), body
+  included; 404 for an unknown ID.
+- `GET /events`: a `text/event-stream` that sends the store's generation on connect and
+  again whenever an item changes, through the service, `tray` in a shell or an editor. Each
+  event's data is `{"schema": "tray-events/1", "generation": N}`, a number to compare for
+  equality only, never item content; a client fetches what it shows when it moves. A comment
+  line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
+  leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
   `tray-phone-settings/1`: `bitrate` and `destinations`.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
 New audio wakes the transcription worker, which also runs on start and at each retry time.
+
+The generation moves at once on the service's own writes. Changes from other processes are
+seen within a second while any stream is open: a watcher lists `<data_dir>/items/` once a
+second and compares each item file's name, inode, size and modification time with the last
+look. That costs one directory listing and one `stat` per item each second, about 3 µs per
+item, and nothing while no stream is open.
 `SIGTERM` or `SIGINT` stops the service, giving a running transcription 10 s to finish. Each
 request logs one line to stderr: method, path, status and login.
 

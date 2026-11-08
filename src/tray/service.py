@@ -8,9 +8,11 @@ straight to loopback carries no login and is refused like any other.
 import hashlib
 import json
 import re
+import select
 import signal
 import socket
 import threading
+import time
 import urllib.parse
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -18,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
+from .changes import WATCH_PERIOD, Changes
 from .config import defaults
 from .item import MAX_BODY, first_line, id_time, iso_time, valid_id
 from .store import ConflictError
@@ -27,6 +30,10 @@ MAX_UPLOAD = 32 * 1024 * 1024
 RECENT_DEFAULT = 20
 RECENT_MAX = 100
 STOP_GRACE = 10
+HEARTBEAT = 15
+# How often a stream looks whether its client has left, in seconds.
+DEPARTURE = 1.0
+EVENTS_SCHEMA = "tray-events/1"
 LOGIN_HEADER = "Tailscale-User-Login"
 DIGITS = re.compile(r"[0-9]+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -155,6 +162,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise HTTPError(404, "PUT takes /items/<ID> with a valid item ID")
             if url.path == "/items":
                 self.recent(url.query)
+            elif url.path.startswith("/items/"):
+                self.item(url.path.removeprefix("/items/"))
+            elif url.path == "/events":
+                self.events()
             elif url.path == "/settings":
                 self.send_json(200, self.server.phone_settings)
             else:
@@ -263,19 +274,84 @@ class Handler(BaseHTTPRequestHandler):
         return stamp.replace(tzinfo=UTC)
 
     def recent(self, query):
-        values = urllib.parse.parse_qs(query, keep_blank_values=True).get(
-            "recent", [str(RECENT_DEFAULT)]
-        )
+        """The newest items, or with before=ID the newest of those created
+        before that item: an unknown ID stands for the time it encodes."""
+        params = urllib.parse.parse_qs(query, keep_blank_values=True)
+        values = params.get("recent", [str(RECENT_DEFAULT)])
         if (
             len(values) != 1
             or not DIGITS.fullmatch(values[0])
             or not 1 <= int(values[0]) <= RECENT_MAX
         ):
             raise HTTPError(400, f"recent must be 1 to {RECENT_MAX}")
+        before = params.get("before")
+        if before is not None and (len(before) != 1 or not valid_id(before[0])):
+            raise HTTPError(400, "before must be one item ID")
         items = self.server.store.scan(on_error=self.server.log)
         items.sort(key=lambda item: (item.created, item.id), reverse=True)
+        if before is not None:
+            [id] = before
+            anchor = next((item for item in items if item.id == id), None)
+            key = (anchor.created if anchor else id_time(id), id)
+            items = [item for item in items if (item.created, item.id) < key]
         rows = [recent_row(item) for item in items[: int(values[0])]]
         self.send_json(200, {"schema": "tray-recent/1", "items": rows})
+
+    def item(self, id):
+        if not valid_id(id):
+            raise HTTPError(404, "no such item")
+        store = self.server.store
+        try:
+            item = store.read(id)[2]
+        except ValueError:
+            if store.item_path(id) is None:
+                raise HTTPError(404, "no such item") from None
+            raise
+        self.send_json(200, store.describe(item))
+
+    def events(self):
+        """A text/event-stream of the store's generation, once on connect
+        and again each time it moves, with a comment line as a heartbeat
+        while it does not. It ends when the client leaves or the server
+        stops."""
+        changes = self.server.changes
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with changes.listening():
+            seen = None
+            beat = time.monotonic() + self.server.heartbeat
+            while True:
+                room = max(0.0, min(DEPARTURE, beat - time.monotonic()))
+                generation = changes.wait(seen, room)
+                if generation is None:
+                    return
+                try:
+                    if generation != seen:
+                        data = {"schema": EVENTS_SCHEMA, "generation": generation}
+                        self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
+                        seen = generation
+                        beat = time.monotonic() + self.server.heartbeat
+                    elif time.monotonic() >= beat:
+                        self.wfile.write(b": heartbeat\n\n")
+                        beat = time.monotonic() + self.server.heartbeat
+                    self.wfile.flush()
+                except OSError:
+                    return
+                if self.client_left():
+                    return
+
+    def client_left(self):
+        """Whether the client closed its end: the socket reads as ended."""
+        readable, _, _ = select.select([self.connection], [], [], 0)
+        if not readable:
+            return False
+        try:
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except OSError:
+            return True
 
     def static(self, path):
         """Serve a regular file under the static directory. Dot segments,
@@ -314,8 +390,12 @@ class Server(ThreadingHTTPServer):
         worker=None,
         log=log,
         config=None,
+        watch_period=WATCH_PERIOD,
+        heartbeat=HEARTBEAT,
     ):
-        """config supplies what the phone app reads from GET /settings."""
+        """config supplies what the phone app reads from GET /settings.
+        The generation's watcher runs while the server serves; heartbeat is
+        the seconds between an idle event stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.store = store
         self.allowed_logins = frozenset(allowed_logins)
@@ -328,7 +408,19 @@ class Server(ThreadingHTTPServer):
         self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker
         self.log = log
+        self.heartbeat = heartbeat
+        self.changes = Changes(store, watch_period, log)
+        store.on_write.append(self.changes.poke)
         super().__init__(address, Handler)
+
+    def serve_forever(self, poll_interval=0.5):
+        self.changes.start()
+        super().serve_forever(poll_interval)
+
+    def shutdown(self):
+        """Stop serving, ending every open event stream."""
+        self.changes.close()
+        super().shutdown()
 
 
 def split_listen(listen):
