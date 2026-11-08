@@ -7,8 +7,9 @@ from importlib.metadata import version
 from importlib.resources import files
 
 from . import config as configuration
-from .item import MAX_BODY, one_line
-from .store import TRIAGE_STATES, Store
+from .item import MAX_BODY, first_line, one_line
+from .store import TRIAGE_STATES, Store, utc_now
+from .transcribe import Transcriber, due_ids
 
 LIST_WIDTH = 100
 
@@ -19,10 +20,6 @@ def emit(value):
 
 def warn(message):
     print(f"tray: skipping {message}", file=sys.stderr)
-
-
-def first_line(body):
-    return next((line.strip() for line in body.splitlines() if line.strip()), "")
 
 
 def fit(text, width):
@@ -59,8 +56,9 @@ def list_items(store, args, _config):
     ]
     if args.json:
         rows = []
+        retries = store.retries()
         for item in items:
-            row = store.describe(item)
+            row = store.describe(item, retries)
             del row["body"]
             rows.append({**row, "first_line": first_line(item.body)})
         emit({"schema": "tray-list/1", "items": rows, "total": len(rows)})
@@ -100,6 +98,25 @@ def purge(store, args, config):
     else:
         for id in ids:
             print(id)
+
+
+def transcribe(store, args, config):
+    transcriber = Transcriber(store, config["transcriber"])
+    if args.id:
+        results = [transcriber.attempt(args.id, force=args.force)]
+    elif args.force:
+        raise ValueError("--force needs an ID")
+    else:
+        results = [
+            transcriber.attempt(id, scheduled=True)
+            for id in due_ids(store, utc_now(), on_error=warn)
+        ]
+    if args.json:
+        rows = [{"id": r.id, "outcome": r.outcome, "exit": r.exit} for r in results]
+        emit({"schema": "tray-transcribe/1", "results": rows})
+    else:
+        for result in results:
+            print(result.line())
 
 
 def show_config(_store, args, config):
@@ -153,6 +170,15 @@ def parser():
     purge.add_argument("--dry-run", action="store_true")
     purge.add_argument("--json", action="store_true")
 
+    transcribe = commands.add_parser(
+        "transcribe", help="transcribe one item now, or every due item"
+    )
+    transcribe.add_argument("id", nargs="?")
+    transcribe.add_argument(
+        "--force", action="store_true", help="transcribe a done item again"
+    )
+    transcribe.add_argument("--json", action="store_true")
+
     config = commands.add_parser("config", help="print the effective configuration")
     config.add_argument("--json", action="store_true")
     return root
@@ -165,6 +191,7 @@ COMMANDS = {
     "path": path,
     "triage": triage,
     "purge": purge,
+    "transcribe": transcribe,
     "config": show_config,
 }
 

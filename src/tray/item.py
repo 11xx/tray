@@ -60,6 +60,17 @@ def check_id(value):
     return value
 
 
+def id_time(value):
+    """The UTC time an item ID encodes."""
+    stamp = ID.fullmatch(check_id(value))[1]
+    return datetime.strptime(stamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+
+
+def first_line(body):
+    """The body's first non-blank line, stripped."""
+    return next((line.strip() for line in body.splitlines() if line.strip()), "")
+
+
 def one_line(text):
     """Collapse text to one line: control characters and whitespace runs become one space."""
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())

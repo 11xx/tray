@@ -1,7 +1,9 @@
 import json
 import os
+import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -43,3 +45,33 @@ def tray(env):
         return result
 
     return run
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def make_stub(tmp_path):
+    """Write an executable stand-in for ai-transcribe with fixed behaviour and
+    return its path; its runs are counted in the file at path.count."""
+
+    def make(exit=0, sleep=0, silent=False, name="ai-transcribe"):
+        path = tmp_path / "bin" / name
+        path.parent.mkdir(exist_ok=True)
+        settings = {
+            "STUB_EXIT": str(exit),
+            "STUB_SLEEP": str(sleep),
+            "STUB_COUNT": str(path) + ".count",
+            "STUB_SILENT": "1" if silent else "",
+        }
+        assignments = " ".join(f"{k}={shlex.quote(v)}" for k, v in settings.items())
+        stub = FIXTURES / "transcribe" / "stub.py"
+        path.write_text(
+            "#!/bin/sh\n"
+            f"exec env {assignments} {shlex.quote(sys.executable)} "
+            f'{shlex.quote(str(stub))} "$@"\n'
+        )
+        path.chmod(0o755)
+        return path
+
+    return make

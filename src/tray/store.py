@@ -2,6 +2,7 @@
 
 import fcntl
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -28,6 +29,8 @@ from .item import (
 
 ITEM_FILE = re.compile(r"(\d{8}T\d{6}Z-[0-9a-z]{4})\.(md|org)")
 TRIAGE_STATES = tuple(state for state in STATES if state != "open")
+RETRY_SCHEMA = "tray-transcribe-state/1"
+RETRY_KEYS = ("attempts", "next_at", "last_exit", "last_error")
 
 
 class ConflictError(ValueError):
@@ -86,7 +89,7 @@ class Store:
         root = self.path()
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.check_root()
-        for name in ("items", "audio"):
+        for name in ("items", "audio", "state"):
             self.path(name).mkdir(exist_ok=True, mode=0o700)
         fd = os.open(self.path(".lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as lock:
@@ -282,11 +285,63 @@ class Store:
                 self.write(self.item_path(item.id), render(replace(item, purged=now)))
         return purged
 
-    def describe(self, item):
-        """The item contract: show --json's object."""
+    def set_transcript(self, id, text):
+        """Mark the transcript done and drop the item's retry entry. The text
+        becomes the body only while the body is empty or whitespace, so a
+        person's edit is never replaced; no other property changes."""
+        check_body(text)
+        with self.locked():
+            path, _, item = self.read(id)
+            body = item.body if item.body.strip() else text
+            updated = replace(item, body=body, transcript="done")
+            self.write(path, render(updated))
+            self._set_retry(id, None)
+            return updated
+
+    def fail_transcript(self, id, entry):
+        """Mark the transcript failed and record the attempt's retry entry:
+        attempts, next_at (an ISO time, or None for no automatic retry),
+        last_exit and last_error."""
+        if sorted(entry) != sorted(RETRY_KEYS):
+            raise ValueError(f"a retry entry has exactly {', '.join(RETRY_KEYS)}")
+        with self.locked():
+            path, _, item = self.read(id)
+            self.write(path, render(replace(item, transcript="failed")))
+            self._set_retry(id, entry)
+
+    def retries(self):
+        """The transcription retry entries by item ID."""
+        path = self.path("state", "transcribe.json")
+        try:
+            state = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return {}
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        if not isinstance(state, dict) or state.get("schema") != RETRY_SCHEMA:
+            raise ValueError(f"{path}: expected schema {RETRY_SCHEMA}")
+        return state["items"]
+
+    def _set_retry(self, id, entry):
+        entries = self.retries()
+        if entry is None:
+            if id not in entries:
+                return
+            del entries[id]
+        else:
+            entries[id] = {key: entry[key] for key in RETRY_KEYS}
+        state = {"schema": RETRY_SCHEMA, "items": dict(sorted(entries.items()))}
+        data = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
+        self.write(self.path("state", "transcribe.json"), data.encode("utf-8"))
+
+    def describe(self, item, retries=None):
+        """The item contract: show --json's object. retries is the result of
+        self.retries(), when the caller already holds it."""
         path = self.path("items", f"{item.id}.{item.format}")
         audio = self.path("audio", f"{item.id}.webm")
         output = self.path("audio", f"{item.id}.transcript")
+        if retries is None:
+            retries = self.retries()
         return {
             "schema": "tray-item/1",
             "id": item.id,
@@ -304,6 +359,7 @@ class Store:
             "duration": item.duration,
             "duration_seconds": item.duration and duration_seconds(item.duration),
             "transcriber_output": str(output) if output.is_dir() else None,
+            "transcribe": retries.get(item.id),
             "purged": item.purged and iso_time(item.purged),
             "digest": item.digest,
             "body": item.body,

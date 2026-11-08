@@ -26,6 +26,8 @@ in `<data_dir>/audio/` and is purged some days after triage; the item itself is 
   where an item went.
 - `tray purge [--dry-run]`: delete the audio of items triaged more than
   `audio_keep_days` ago.
+- `tray transcribe [ID] [--force] [--json]`: transcribe voice items now (see
+  Transcription).
 - `tray config --json`: print the effective configuration.
 
 Errors print `tray: <message>` and exit 1.
@@ -40,6 +42,30 @@ given with `tray --config PATH`. Every key is optional:
 - `audio_keep_days`: default `30`.
 - `destinations`: the hints offered on the phone and in Emacs, default `["arc", "karst"]`.
 - `transcriber`, `bitrate`, `allowed_logins`, `listen`: settings of the intake service.
+
+## Transcription
+
+A voice item's `transcript` starts `pending`. The transcriber (`transcriber`, default
+`ai-transcribe`) runs as `<transcriber> <audio> --output-dir <data_dir>/audio/<ID>.transcript`;
+its own configuration picks the backend, model and cost limits. The body is built from the
+`utterance` records of the job's `segments.jsonl`, with a paragraph break at each silence over
+2 s. The transcript fills the body only while it is empty, so an edit is never replaced, and
+`transcript` becomes `done`.
+
+A failure makes it `failed`:
+
+- Exit 2 is an invalid request and is not retried automatically.
+- Any other exit, a missing transcriber or a 30-minute timeout is retried after 1 min, 5 min,
+  30 min, 2 h, then every 6 h.
+
+The retry state lives in `<data_dir>/state/transcribe.json`, and `tray show ID --json` reports
+it as `transcribe`: `attempts`, `next_at`, `last_exit` and `last_error` (the end of the
+transcriber's stderr), or null. Success clears it.
+
+`tray transcribe` attempts every pending item and every failed item whose retry time has come;
+`tray transcribe ID` attempts that item now, whatever its schedule, and `--force` reruns a done
+one. Each prints `ID done|failed|skipped [exit N]`. An item another run is transcribing is
+skipped: one transcriber runs per item at a time.
 
 ## For agents: Triage
 
