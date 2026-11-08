@@ -1,0 +1,317 @@
+;;; tray-test.el --- Tests for tray.el -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; ERT tests run against `stub-tray', which logs each invocation and
+;; answers from the fixtures beside it.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'tray)
+
+(defconst tray-test--dir
+  (file-name-directory (or load-file-name buffer-file-name))
+  "Directory holding the stub program and its fixtures.")
+
+(defvar tray-test--log-file nil
+  "File the stub appends its invocations to.")
+
+(defmacro tray-test--with-stub (env &rest body)
+  "Run BODY with `tray-program' set to the stub and ENV added to the environment.
+ENV is a list of \"NAME=VALUE\" strings.  Capture and list buffers are
+killed afterwards."
+  (declare (indent 1))
+  `(let* ((tray-test--log-file (make-temp-file "tray-stub-log"))
+          (process-environment
+           (append (list (concat "TRAY_STUB_LOG=" tray-test--log-file))
+                   ,env
+                   process-environment))
+          (tray-program (expand-file-name "stub-tray" tray-test--dir)))
+     (unwind-protect
+         (progn ,@body)
+       (dolist (name (list tray-capture-buffer-name tray-list-buffer-name))
+         (when (get-buffer name)
+           (kill-buffer name)))
+       (delete-file tray-test--log-file))))
+
+(defun tray-test--log ()
+  "Return the stub's logged invocations, oldest first, as alists."
+  (with-temp-buffer
+    (insert-file-contents tray-test--log-file)
+    (mapcar (lambda (line)
+              (json-parse-string line :object-type 'alist :array-type 'list))
+            (split-string (buffer-string) "\n" t))))
+
+(defun tray-test--calls (command)
+  "Return the logged invocations whose first argument is COMMAND."
+  (seq-filter (lambda (call) (equal (car (alist-get 'argv call)) command))
+              (tray-test--log)))
+
+(defun tray-test--key (keys)
+  "Run the command bound to KEYS in the current buffer."
+  (call-interactively (key-binding (kbd keys))))
+
+(defun tray-test--render (format)
+  "Render the mode line FORMAT built from strings, lists and `:eval' forms.
+Batch Emacs renders every mode line as an empty string, so the tests
+render the constructs tray uses themselves."
+  (pcase format
+    ((pred stringp) (string-replace "%%" "%" format))
+    (`(:eval ,form) (tray-test--render (eval form t)))
+    ((pred listp) (mapconcat #'tray-test--render format ""))
+    (_ "")))
+
+(defmacro tray-test--with-messages (&rest body)
+  "Run BODY and return the messages it shows, oldest first."
+  (declare (indent 0))
+  `(let ((shown nil))
+     (cl-letf (((symbol-function 'message)
+                (lambda (format &rest args)
+                  (when format
+                    (push (apply #'format-message format args) shown)))))
+       ,@body)
+     (nreverse shown)))
+
+(defmacro tray-test--with-frame-name (name &rest body)
+  "Run BODY as if the capture frame were named NAME.
+Return the list of frames `delete-frame' was asked to delete."
+  (declare (indent 1))
+  `(let ((deleted nil)
+         (original (symbol-function 'frame-parameter)))
+     (cl-letf (((symbol-function 'frame-parameter)
+                (lambda (frame parameter)
+                  (if (eq parameter 'name)
+                      ,name
+                    (funcall original frame parameter))))
+               ((symbol-function 'delete-frame)
+                (lambda (&optional frame _force)
+                  (push (or frame (selected-frame)) deleted))))
+       ,@body)
+     deleted))
+
+;;;; Capture
+
+(ert-deftest tray-test-send-exact-text-and-hint ()
+  "C-c C-c sends the exact buffer text on stdin, with the hint as an option.
+Rejects capture that trims trailing text or newlines, and a hint sent
+as part of the text or after the options."
+  (tray-test--with-stub nil
+    (tray-capture)
+    (insert "Call the plumber\n\n  about the boiler  \n")
+    (cl-letf (((symbol-function 'completing-read)
+               (lambda (&rest _) "arc")))
+      (tray-test--key "C-c C-h"))
+    (should (equal (tray-test--with-messages (tray-test--key "C-c C-c"))
+                   '("Tray: 20261108T101500Z-ab12")))
+    (let ((add (car (tray-test--calls "add"))))
+      (should (equal (alist-get 'argv add)
+                     '("add" "--source" "emacs" "--hint" "arc")))
+      (should (equal (alist-get 'stdin add)
+                     "Call the plumber\n\n  about the boiler  \n")))
+    (should-not (get-buffer tray-capture-buffer-name))))
+
+(ert-deftest tray-test-send-without-hint ()
+  "Without a hint, C-c C-c passes no --hint option.
+Rejects an empty or placeholder hint reaching the program."
+  (tray-test--with-stub nil
+    (tray-capture)
+    (insert "Plain note")
+    (tray-test--key "C-c C-c")
+    (should (equal (alist-get 'argv (car (tray-test--calls "add")))
+                   '("add" "--source" "emacs")))))
+
+(ert-deftest tray-test-abort-sends-nothing ()
+  "C-c C-k kills the capture buffer and never calls `tray add'.
+Rejects sending the text on abort."
+  (tray-test--with-stub nil
+    (tray-capture)
+    (insert "Not meant to be kept\n")
+    (tray-test--key "C-c C-k")
+    (should-not (get-buffer tray-capture-buffer-name))
+    (should-not (tray-test--calls "add"))))
+
+(ert-deftest tray-test-blank-text-is-not-sent ()
+  "Whitespace-only text is refused without calling `tray add'.
+Rejects creating empty items and discarding the buffer on refusal."
+  (tray-test--with-stub nil
+    (tray-capture)
+    (insert "  \n\t\n")
+    (tray-test--key "C-c C-c")
+    (should-not (tray-test--calls "add"))
+    (should (get-buffer tray-capture-buffer-name))))
+
+(ert-deftest tray-test-failed-send-keeps-text ()
+  "A failing `tray add' signals its stderr and keeps the buffer and text.
+Rejects losing the person's text when the program fails."
+  (tray-test--with-stub '("TRAY_STUB_FAIL=add")
+    (tray-capture)
+    (insert "Precious thought\n")
+    (let ((err (should-error (tray-test--key "C-c C-c") :type 'user-error)))
+      (should (string-match-p "tray: add failed" (cadr err))))
+    (should (tray-test--calls "add"))
+    (let ((buffer (get-buffer tray-capture-buffer-name)))
+      (should buffer)
+      (should (equal (with-current-buffer buffer (buffer-string))
+                     "Precious thought\n")))))
+
+(ert-deftest tray-test-frame-deleted-only-when-named ()
+  "Finishing deletes the frame only when it is named \"tray-capture\".
+Rejects deleting the person's ordinary frame, and leaving a dedicated
+capture frame open."
+  (tray-test--with-stub nil
+    (let ((frame (selected-frame)))
+      (should (equal (tray-test--with-frame-name "tray-capture"
+                       (tray-capture)
+                       (insert "Send me")
+                       (tray-test--key "C-c C-c"))
+                     (list frame)))
+      (should (equal (tray-test--with-frame-name "tray-capture"
+                       (tray-capture)
+                       (insert "Abort me")
+                       (tray-test--key "C-c C-k"))
+                     (list frame)))
+      (should-not (tray-test--with-frame-name "F1"
+                    (tray-capture)
+                    (insert "Send me too")
+                    (tray-test--key "C-c C-c")))
+      (should-not (tray-test--with-frame-name "F1"
+                    (tray-capture)
+                    (tray-test--key "C-c C-k"))))))
+
+(ert-deftest tray-test-hint-completion ()
+  "C-c C-h completes over the destinations and accepts any text.
+Rejects requiring a match, which would refuse hints that are not
+configured destinations, and an empty answer that leaves a hint set."
+  (tray-test--with-stub nil
+    (tray-capture)
+    (let (offered require-match)
+      (cl-letf (((symbol-function 'completing-read)
+                 (lambda (_prompt collection &optional _pred match &rest _)
+                   (setq offered (all-completions "" collection)
+                         require-match match)
+                   "somewhere-new")))
+        (tray-test--key "C-c C-h"))
+      (should (equal offered '("arc" "karst")))
+      (should-not require-match))
+    (should (string-match-p "hint: somewhere-new"
+                            (tray-test--render header-line-format)))
+    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "")))
+      (tray-test--key "C-c C-h"))
+    (should (string-match-p "hint: no hint"
+                            (tray-test--render header-line-format)))
+    (insert "Note")
+    (tray-test--key "C-c C-c")
+    (should (equal (alist-get 'argv (car (tray-test--calls "add")))
+                   '("add" "--source" "emacs")))))
+
+(ert-deftest tray-test-mode-follows-format ()
+  "The capture buffer's major mode follows the configured format.
+Org gives `org-mode'; md gives `markdown-mode' when defined and
+`text-mode' otherwise, as does a failing config call.  Rejects a fixed
+mode that ignores the configuration."
+  (cl-flet ((mode-for (env)
+              (tray-test--with-stub env
+                (tray-capture)
+                major-mode)))
+    (should (eq (mode-for '("TRAY_STUB_FORMAT=org")) 'org-mode))
+    (cl-letf (((symbol-function 'markdown-mode)
+               (lambda ()
+                 (interactive)
+                 (kill-all-local-variables)
+                 (setq major-mode 'markdown-mode))))
+      (should (eq (mode-for '("TRAY_STUB_FORMAT=md")) 'markdown-mode))
+      (should (eq (mode-for '("TRAY_STUB_FAIL=config")) 'markdown-mode)))
+    (cl-letf (((symbol-function 'markdown-mode) nil))
+      (should (eq (mode-for '("TRAY_STUB_FORMAT=md")) 'text-mode))
+      (should (eq (mode-for '("TRAY_STUB_FAIL=config")) 'text-mode)))))
+
+;;;; List
+
+(defmacro tray-test--with-zone (zone &rest body)
+  "Run BODY with the local time zone set to ZONE."
+  (declare (indent 1))
+  `(unwind-protect
+       (progn (set-time-zone-rule ,zone) ,@body)
+     (set-time-zone-rule nil)))
+
+(defun tray-test--rows ()
+  "Return the column vectors of the displayed rows, in display order."
+  (save-excursion
+    (goto-char (point-min))
+    (let (rows)
+      (while (not (eobp))
+        (when-let* ((entry (tabulated-list-get-entry)))
+          (push entry rows))
+        (forward-line 1))
+      (nreverse rows))))
+
+(defun tray-test--goto-item (id)
+  "Move point to the row of the item ID."
+  (goto-char (point-min))
+  (while (not (equal (alist-get 'id (tabulated-list-get-id)) id))
+    (forward-line 1)
+    (when (eobp)
+      (error "No row for %s" id))))
+
+(ert-deftest tray-test-list-columns ()
+  "The list shows date, source, state, voice and text in that order.
+The date is local time, the voice column shows the duration, a pending
+transcript shows (transcribing) and an empty first line falls back to
+the bracketed hint.  Rejects column drift and UTC dates."
+  (tray-test--with-zone "<+03>-3"
+    (tray-test--with-stub nil
+      (tray-list)
+      (should (eq major-mode 'tray-list-mode))
+      (should (equal (mapcar #'car tabulated-list-format)
+                     '("Date" "Source" "State" "Voice" "Text")))
+      (should (equal (tray-test--rows)
+                     '(["2026-11-04 02:16" "cli" "open" ""
+                        "Buy more coffee filters"]
+                       ["2026-11-05 11:15" "phone" "open" "0:42"
+                        "(transcribing)"]
+                       ["2026-11-07 22:02" "emacs" "open" "" "[karst]"])))
+      (should (string-match-p "2026-11-05 11:15 +phone +open +0:42 +(transcribing)"
+                              (buffer-string))))))
+
+(ert-deftest tray-test-list-discard-and-filter ()
+  "`d' discards the item at point, and `/' filters rows until cleared.
+Rejects discarding another row, discarding without the state option,
+and a filter that cannot be cleared."
+  (tray-test--with-stub nil
+    (tray-list)
+    (tray-test--goto-item "20261105T081500Z-c3d4")
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+      (tray-test--key "d"))
+    (should (equal (mapcar (lambda (call) (alist-get 'argv call))
+                           (tray-test--calls "triage"))
+                   '(("triage" "20261105T081500Z-c3d4" "--state" "discarded"))))
+    (should (equal (car (last (tray-test--log)))
+                   '((argv "list" "--json"))))
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "KARST")))
+      (tray-test--key "/"))
+    (should (equal (mapcar (lambda (row) (aref row 4)) (tray-test--rows))
+                   '("[karst]")))
+    (should (string-match-p "filter: KARST" (tray-test--render mode-line-process)))
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Phone")))
+      (tray-test--key "/"))
+    (should (equal (mapcar (lambda (row) (aref row 1)) (tray-test--rows))
+                   '("phone")))
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "")))
+      (tray-test--key "/"))
+    (should (= (length (tray-test--rows)) 3))
+    (should-not mode-line-process)))
+
+(ert-deftest tray-test-list-declined-discard ()
+  "Declining the confirmation runs no triage.
+Rejects discarding without consent."
+  (tray-test--with-stub nil
+    (tray-list)
+    (tray-test--goto-item "20261103T231620Z-a1b2")
+    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
+      (tray-test--key "d"))
+    (should-not (tray-test--calls "triage"))))
+
+(provide 'tray-test)
+;;; tray-test.el ends here
