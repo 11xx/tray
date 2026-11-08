@@ -247,10 +247,11 @@ none. The Settings picker overrides this, per device, and remembers the choice.
 **Recording.** Voice notes are Opus in WebM at `bitrate`. Recording continues with the screen
 off or the app in the background; the app keeps the screen awake while it is in front.
 
-**Live.** The app listens to `GET /events` and fetches the list again, and the open item,
-whenever the store's generation moves, whenever the stream reconnects and whenever the app
-comes back to the front. A transcript that lands, an item triaged from a shell or a note
-edited in Emacs shows without a reload.
+**Live.** While it is in front, the app listens to `GET /events` and fetches the list again,
+and the open item, whenever the store's generation moves, whenever the stream reconnects and
+whenever the app comes back to the front. A transcript that lands, an item triaged from a
+shell or a note edited in Emacs shows without a reload. In the background the app closes the
+stream, so its heartbeat does not keep the phone's radio awake, and at rest it runs nothing.
 
 **Queue.** Every capture is stored on the phone first, with its ID, hint, time, duration and
 SHA-256, and a voice note is written as it is recorded, so a closed app keeps what it had

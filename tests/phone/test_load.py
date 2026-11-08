@@ -1,7 +1,8 @@
-"""How the phone app opens: what it fetches, from where, and how the screen
-module compiles."""
+"""How the phone app opens, what it fetches, from where, and how the screen
+module compiles; and what it does at rest, visible and hidden."""
 
 import re
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
@@ -74,3 +75,101 @@ def test_every_module_is_preloaded():
     modules = {path.name for path in PHONE.glob("*.js")} - {"sw.js"}
     assert preloaded == modules
     assert '<link rel="preload" href="/tray.wasm" as="fetch"' in page
+
+
+# Counts what wakes the page: timer and animation-frame callbacks, fetches,
+# and event streams opened and closed. Visibility is the test's to set.
+WAKES = r"""
+(() => {
+const wakes = window.__wakes = {timers: 0, frames: 0, fetches: [], opened: 0, closed: 0};
+window.__visibility = "visible";
+Object.defineProperty(Document.prototype, "visibilityState",
+                      {get: () => window.__visibility, configurable: true});
+Object.defineProperty(Document.prototype, "hidden",
+                      {get: () => window.__visibility === "hidden", configurable: true});
+const wrap = (name, key) => {
+  const original = window[name];
+  window[name] = function (callback, ...rest) {
+    const counted = typeof callback === "function"
+      ? function (...args) { wakes[key] += 1; return callback.apply(this, args); } : callback;
+    return original.call(this, counted, ...rest);
+  };
+};
+wrap("setTimeout", "timers");
+wrap("setInterval", "timers");
+wrap("requestAnimationFrame", "frames");
+const fetch = window.fetch;
+window.fetch = function (input, ...rest) {
+  wakes.fetches.push(new URL(input instanceof Request ? input.url : input, location.href).pathname);
+  return fetch.call(this, input, ...rest);
+};
+const Source = window.EventSource;
+window.EventSource = class extends Source {
+  constructor(...args) { super(...args); wakes.opened += 1; window.__stream = this; }
+  close() { wakes.closed += 1; super.close(); }
+};
+})();
+"""
+RESET = "Object.assign(window.__wakes, {timers: 0, frames: 0, fetches: [], opened: 0, closed: 0})"
+
+
+def show(phone, state):
+    phone.browser.evaluate(
+        f"window.__visibility = '{state}';"
+        "document.dispatchEvent(new Event('visibilitychange'))"
+    )
+
+
+def test_a_visible_page_at_rest_runs_nothing(phone):
+    """Ready and visible, through ten minutes of virtual time, the page
+    runs no timer and no animation frame, fetches nothing and keeps its one
+    event stream open. Rejects polling and a busy frame loop."""
+    p = phone()
+    p.inject(WAKES)
+    p.open()
+    p.browser.wait_for(
+        "window.__stream?.readyState === EventSource.OPEN", what="the stream"
+    )
+    time.sleep(0.5)
+    p.browser.evaluate(RESET)
+    start = p.browser.evaluate("performance.now()")
+    p.browser.call(
+        "Emulation.setVirtualTimePolicy", {"policy": "advance", "budget": 600_000}
+    )
+    p.browser.wait_for(
+        f"performance.now() > {start} + 599000", timeout=60, what="ten minutes"
+    )
+    wakes = p.browser.evaluate("window.__wakes")
+    assert wakes == {"timers": 0, "frames": 0, "fetches": [], "opened": 0, "closed": 0}
+    assert p.browser.evaluate("window.__stream.readyState") == 1
+
+
+def test_a_hidden_page_closes_its_stream_and_catches_up_when_shown(phone):
+    """Hiding the page closes the event stream and leaves nothing to wake
+    it; showing it again opens a stream and fetches the recent list.
+    Rejects a stream whose heartbeat keeps a hidden page's radio awake and
+    a page shown stale."""
+    p = phone()
+    p.inject(WAKES)
+    p.open()
+    p.browser.wait_for(
+        "window.__stream?.readyState === EventSource.OPEN", what="the stream"
+    )
+    time.sleep(0.5)
+    p.browser.evaluate(RESET)
+    show(p, "hidden")
+    assert p.browser.evaluate("window.__stream.readyState") == 2
+    time.sleep(1)
+    wakes = p.browser.evaluate("window.__wakes")
+    assert wakes == {"timers": 0, "frames": 0, "fetches": [], "opened": 0, "closed": 1}
+    p.note("written while hidden")
+    show(p, "visible")
+    p.browser.wait_for(
+        "window.__wakes.fetches.includes('/items')", what="a fetch of recent"
+    )
+    assert p.browser.evaluate("window.__wakes.opened") == 1
+    p.browser.wait_for(
+        "[...document.querySelectorAll('#tree button')]"
+        ".some((e) => e.textContent === 'written while hidden')",
+        what="the item written while hidden",
+    )

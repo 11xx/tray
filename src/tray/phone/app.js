@@ -4,9 +4,10 @@
 // queue entry's Retry or Discard, a recent row, Show older items, or
 // Settings.
 //
-// The recent list follows the service's event stream: each new generation,
-// each reconnection and each return to the page fetches it again, and the
-// opened row's item with it.
+// The recent list follows the service's event stream while the page is
+// visible: each new generation, each reconnection and each return to the
+// page fetches it again, and the opened row's item with it. At rest
+// nothing else runs.
 
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
@@ -395,11 +396,17 @@ function changed() {
   }, SETTLE);
 }
 
-// The service's event stream. The browser reconnects on its own after a
-// dropped connection; an answer that is not a stream closes it for good,
-// so it is opened again later.
+// The service's event stream, open while the page is visible: its
+// heartbeat would keep a hidden page's phone radio awake, so a hidden page
+// closes it, and showing the page opens it again, which fetches what
+// changed meanwhile. The browser reconnects on its own after a dropped
+// connection; an answer that is not a stream closes it for good, so it is
+// opened again later.
+let stream = null, reopen = null;
+
 function listen() {
-  const events = new EventSource("/events");
+  if (stream !== null || document.visibilityState === "hidden") return;
+  const events = stream = new EventSource("/events");
   events.addEventListener("open", changed);
   events.addEventListener("message", (event) => {
     const {generation} = JSON.parse(event.data);
@@ -408,8 +415,20 @@ function listen() {
     changed();
   });
   events.addEventListener("error", () => {
-    if (events.readyState === EventSource.CLOSED) setTimeout(listen, RECONNECT);
+    if (events.readyState !== EventSource.CLOSED || stream !== events) return;
+    stream = null;
+    reopen = setTimeout(() => {
+      reopen = null;
+      listen();
+    }, RECONNECT);
   });
+}
+
+function unlisten() {
+  clearTimeout(reopen);
+  reopen = null;
+  stream?.close();
+  stream = null;
 }
 
 async function act(action) {
@@ -454,7 +473,8 @@ function bind() {
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", () => upload());
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") changed();
+    if (document.visibilityState === "visible") listen();
+    else unlisten();
   });
   let pending = null;
   new BroadcastChannel(queue.CHANNEL).addEventListener("message", () => {
