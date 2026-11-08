@@ -19,8 +19,10 @@ with touch events, and records:
   into the page before it loads;
 - display frames, from requestAnimationFrame, and those that came late.
 
-It writes the numbers to OUT.json and prints a summary. Timings vary from
-run to run and machine to machine; compare runs made on one machine.
+The browser composites on SwiftShader's software GPU, as a phone does on
+its own, unless given --software. It writes the numbers to OUT.json and
+prints a summary. Timings vary from run to run and machine to machine;
+compare runs made on one machine.
 """
 
 import argparse
@@ -42,6 +44,10 @@ from conftest import Phone, find_browser
 from tray.config import defaults
 
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
+# A phone composites and draws canvases on its GPU. Headless Chromium
+# composites in software unless given a GPU, and then copies every canvas's
+# pixels at each commit, which a phone does not; SwiftShader stands in.
+GPU = ["--enable-gpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 FRAME_MS = 1000 / 60
 WORDS = (
     "we went over the garden plan again and decided the beans go along the "
@@ -259,6 +265,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("out", type=Path)
     parser.add_argument("--rates", type=float, nargs="+", default=[4, 6])
+    parser.add_argument(
+        "--software",
+        action="store_true",
+        help="composite in software, as headless Chromium does by default",
+    )
     args = parser.parse_args()
     browser = find_browser()
     if browser is None:
@@ -272,7 +283,8 @@ def main():
             out.setframerate(48000)
             out.writeframes(bytes(96000))
         config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
-        phone = Phone(tmp, (browser, shutil.which("node")), tone, config)
+        flags = [] if args.software else GPU
+        phone = Phone(tmp, (browser, shutil.which("node")), tone, config, flags)
         try:
             phone.inject(PROBE)
             phone.browser.call(
@@ -318,6 +330,7 @@ def main():
             phone.close()
     result = {
         "viewport": [WIDTH, HEIGHT, DENSITY],
+        "compositing": "software" if args.software else "gpu (swiftshader)",
         "content_height": content,
         "runs": runs,
         "at_rest_2s_calls": idle["calls"],

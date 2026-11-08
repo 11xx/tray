@@ -316,9 +316,10 @@ def mirrored_text():
 
 
 class Phone:
-    """The service, the proxy in front of it and a browser on the page."""
+    """The service, the proxy in front of it and a browser on the page,
+    started with FLAGS besides its own."""
 
-    def __init__(self, tmp_path, tools, tone, config):
+    def __init__(self, tmp_path, tools, tone, config, flags=()):
         browser, node = tools
         self.store = Store(tmp_path / "data")
         self.server = Server(
@@ -337,6 +338,7 @@ class Phone:
             "--use-fake-ui-for-media-stream",
             f"--use-file-for-fake-audio-capture={tone}",
             "--autoplay-policy=no-user-gesture-required",
+            *flags,
         ]
         self.browser = Browser(
             node, browser, tmp_path / "profile", flags, tmp_path / "browser.log"
