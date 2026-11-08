@@ -5,6 +5,7 @@ what the tiles hold, and the dock and the note field under the keyboard.
 The module's exports and imports and the canvas drawing calls are counted by
 wrappers the test injects before the page loads, never by the page."""
 
+import itertools
 import math
 import time
 
@@ -272,6 +273,34 @@ def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
     p.press("Stop recording")
     assert texts, "the timer is drawn as it changes"
     assert not {"arc", "karst", "garden"} & set(texts), texts
+
+
+def test_show_older_items_adds_a_few_rows_a_frame(phone):
+    """Show older items shows the page it fetched over several display
+    frames, no frame adding more than four rows, until the whole page is
+    shown. Rejects a frame that lays out and measures a whole page of new
+    rows at once."""
+    p = phone()
+    for n in range(40):
+        p.note(f"older note {n}")
+    p.open()
+    rows = "document.querySelectorAll('#tree li').length"
+    p.browser.wait_for(f"{rows} === 20", what="the first page")
+    p.browser.evaluate(
+        f"""(() => {{
+             const seen = window.__rows = [];
+             const tick = () => {{ seen.push({rows}); if (seen.at(-1) < 40)
+               requestAnimationFrame(tick); }};
+             requestAnimationFrame(tick);
+           }})()"""
+    )
+    p.press("Show older items")
+    p.browser.wait_for(f"{rows} === 40", what="the older page")
+    p.browser.wait_for("window.__rows.at(-1) === 40")
+    seen = p.browser.evaluate("window.__rows")
+    steps = [b - a for a, b in itertools.pairwise(seen) if b != a]
+    assert sum(steps) == 20
+    assert max(steps) <= 4, steps
 
 
 def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
