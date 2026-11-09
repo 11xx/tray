@@ -1,7 +1,7 @@
 """Measure what each discrete action costs the phone app's main thread.
 
     uv run python scripts/phone_actions.py OUT.json [--rows 100] [--open 15000] [--rate 6]
-        [--static DIR] [--profile] [--functions N] [--repeat N]
+        [--static DIR] [--profile] [--functions N] [--repeat N] [--only NAME]...
 
 runs the app against the real service, as the browser tests do
 (tests/phone/conftest.py), in a headless Chromium-family browser emulating a
@@ -17,6 +17,9 @@ own. Each action runs REPEAT times:
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
+- the note box's: a keystroke on the text's last line, one that starts a
+  line and grows the box, Send of a note that grew it to its most, which
+  shrinks it, and Photo tapped;
 - the recording's ticks: every task while a recording runs;
 - Show older items, on a page of its own whose first page is full;
 - this device's, on a page of their own: Undo of a note still queued and
@@ -32,7 +35,8 @@ layout, paint and compositing, and garbage collection; and its tasks over
 the 8.3 ms budget. With --profile it runs under a CPU profile instead and
 reports the N functions that ran longest. STATIC serves the page from
 another copy of src/tray/phone, to measure an earlier revision against the
-same service.
+same service. Each --only NAME runs that action alone, and the pages it
+needs.
 """
 
 import argparse
@@ -277,6 +281,40 @@ def actions(phone, run, photo):
             later(f"document.querySelector('{selector}').click()")
         )
 
+    def field_at(text):
+        """The note field focused, holding TEXT, its caret at the end."""
+
+        def setup():
+            browser.evaluate(
+                f"""(() => {{ const field = document.getElementById('text');
+                     field.value = {json.dumps(text)};
+                     field.dispatchEvent(new Event('input', {{bubbles: true}}));
+                     field.focus();
+                     field.setSelectionRange(field.value.length, field.value.length); }})()"""
+            )
+            time.sleep(0.5)
+
+        return setup
+
+    def key(text):
+        """TEXT typed into the focused field, as a keyboard commits it."""
+
+        def act():
+            time.sleep(LEAD)
+            browser.evaluate("performance.mark('act')")
+            browser.call("Input.insertText", {"text": text})
+
+        return act
+
+    def picker():
+        browser.evaluate(
+            """window.__picker ??= document.getElementById('photo-input')
+                 .addEventListener('click', (event) => event.preventDefault()) ?? true"""
+        )
+
+    four = "\n".join(f"line {n} of the note {run}" for n in range(1, 5))
+    six = "\n".join(f"line {n} of the note {run}" for n in range(1, 7))
+
     def remove_all():
         while browser.evaluate(f"!!{button('Remove photo')}"):
             browser.evaluate(f"{button('Remove photo')}.click()")
@@ -308,11 +346,25 @@ def actions(phone, run, photo):
             lambda: (remove_all(), typed(), photos(2)()),
             press("Send"),
         ),
+        ("type on the line", field_at(four), key("a")),
+        ("type a line that grows the box", field_at(four), key("\nline 5")),
+        ("send a grown note", field_at(six), press("Send")),
+        ("tap Photo", picker, press("Add photos")),
     ]
 
 
 # The hold to discard on that page, at its least, so a run waits less.
 HOLD_MS = 1000
+# The names of own_actions's actions.
+OWN = (
+    "Undo a queued note",
+    "Undo a received note",
+    "discard a note",
+    "Undo the discard",
+    "restore a note",
+    "the hold's start",
+    "the hold completes",
+)
 
 
 def own_actions(phone, run):
@@ -520,7 +572,12 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--functions", type=int, default=12, metavar="N")
     parser.add_argument("--repeat", type=int, default=5, metavar="N")
+    parser.add_argument("--only", action="append", default=[], metavar="NAME")
     args = parser.parse_args()
+
+    def wanted(name):
+        return not args.only or name in args.only
+
     browser = find_browser()
     if browser is None:
         sys.exit("no Chromium-family browser found ($CHROMIUM or helium-browser)")
@@ -544,53 +601,64 @@ def main():
             photo.write_bytes(camera_photo(phone))
             for run in range(args.repeat):
                 for name, setup, act, *settle in actions(phone, run, photo):
+                    if not wanted(name):
+                        continue
                     setup()
                     results.setdefault(name, []).append(measure(phone, act, *settle))
-                results.setdefault("recording ticks", []).append(ticks(phone, measure))
+                if wanted("recording ticks"):
+                    results.setdefault("recording ticks", []).append(
+                        ticks(phone, measure)
+                    )
         finally:
             phone.close()
-        phone = start(Path(scratch) / "older", browser, args.static)
-        try:
-            b = phone.browser
-            for n in range(40):
-                phone.note(f"Older note {n}: " + "a few words to fill the row " * 4)
-            phone.open()
-            if args.profile:
-                b.call("Profiler.enable")
-                b.call("Profiler.setSamplingInterval", {"interval": 100})
-            for _ in range(args.repeat):
-                emulate(phone, 1)
-                b.reload()
-                b.wait_for(f"!!{button('Show older items')}", what="Show older items")
-                time.sleep(0.5)
-                emulate(phone, args.rate)
-                results.setdefault("show older", []).append(
-                    measure(phone, lambda: b.evaluate(click("Show older items")))
-                )
-        finally:
-            phone.close()
-        phone = start(
-            Path(scratch) / "own", browser, args.static, discard_hold_ms=HOLD_MS
-        )
-        try:
-            b = phone.browser
-            phone.open()
-            own_notes(phone, args.repeat)
-            b.reload()
-            b.wait_for(
-                f"!!{button('a note of this device 0')}", what="this device's notes"
+        if wanted("show older"):
+            phone = start(Path(scratch) / "older", browser, args.static)
+            try:
+                b = phone.browser
+                for n in range(40):
+                    phone.note(f"Older note {n}: " + "a few words to fill the row " * 4)
+                phone.open()
+                if args.profile:
+                    b.call("Profiler.enable")
+                    b.call("Profiler.setSamplingInterval", {"interval": 100})
+                for _ in range(args.repeat):
+                    emulate(phone, 1)
+                    b.reload()
+                    b.wait_for(
+                        f"!!{button('Show older items')}", what="Show older items"
+                    )
+                    time.sleep(0.5)
+                    emulate(phone, args.rate)
+                    results.setdefault("show older", []).append(
+                        measure(phone, lambda: b.evaluate(click("Show older items")))
+                    )
+            finally:
+                phone.close()
+        if any(wanted(name) for name in OWN):
+            phone = start(
+                Path(scratch) / "own", browser, args.static, discard_hold_ms=HOLD_MS
             )
-            if args.profile:
-                b.call("Profiler.enable")
-                b.call("Profiler.setSamplingInterval", {"interval": 100})
-            emulate(phone, args.rate)
-            for run in range(args.repeat):
-                for name, setup, act, settle, clean in own_actions(phone, run):
-                    setup()
-                    results.setdefault(name, []).append(measure(phone, act, settle))
-                    clean()
-        finally:
-            phone.close()
+            try:
+                b = phone.browser
+                phone.open()
+                own_notes(phone, args.repeat)
+                b.reload()
+                b.wait_for(
+                    f"!!{button('a note of this device 0')}", what="this device's notes"
+                )
+                if args.profile:
+                    b.call("Profiler.enable")
+                    b.call("Profiler.setSamplingInterval", {"interval": 100})
+                emulate(phone, args.rate)
+                for run in range(args.repeat):
+                    for name, setup, act, settle, clean in own_actions(phone, run):
+                        if not wanted(name):
+                            continue
+                        setup()
+                        results.setdefault(name, []).append(measure(phone, act, settle))
+                        clean()
+            finally:
+                phone.close()
     report = {
         "rate": args.rate,
         "rows": args.rows,
