@@ -18,12 +18,15 @@ export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5, ICON = 6, IMA
  *  controls draw the same paths as SVG. */
 export const GRID = 24, GRID_STROKE = 2;
 export const ICONS = {
-  // Link: two links of a chain, joined.
-  1: "M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1.1 1.1" +
-     "M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1",
+  // Link: recordings join the note: two links of a chain at the top left,
+  // and a microphone, on a stand, at the bottom right.
+  1: "M6.7 9.3a3 3 0 0 0 4.2 0l2.1-2.1a3 3 0 0 0-4.2-4.2l-.7.7" +
+     "M9.3 6.7a3 3 0 0 0-4.2 0L3 8.8a3 3 0 0 0 4.2 4.2l.7-.7" +
+     "M17.5 10a2.5 2.5 0 0 1 2.5 2.5v2a2.5 2.5 0 0 1-5 0v-2a2.5 2.5 0 0 1 2.5-2.5z" +
+     "M13 15a4.5 4.5 0 0 0 9 0M17.5 19.5V22",
   // Photo: a frame with hills and the sun.
   2: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" +
-     "M3 17l5-5 4 4 3-3 6 6M15.5 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
+     "M3 17l5-5 4 4 3-3 5 5M15.5 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
   // Camera: a body with its lens.
   3: "M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" +
      "M8 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
