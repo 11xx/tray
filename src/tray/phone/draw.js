@@ -3,13 +3,16 @@
 // device pixels. A canvas shows one band of the commands' plane: a tile of
 // the content, or the dock. Text is drawn a line at a time, as layout broke
 // it, from a start and a baseline rounded to device pixels, with the font's
-// box centred on the command's line box. It runs in the drawing worker
+// box centred on the command's line box; a line too wide for its box is cut
+// there with an ellipsis. It runs in the drawing worker
 // (paint.js), on commands the host copies out of the module's memory, and
 // in the tests' node harness, which reads them in place.
 
 export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const MAX_CLIPS = 32; // clips open at once
+const ELLIPSIS = "\u2026";
+const CUTS_KEPT = 1024; // lines kept cut, at most
 
 // Colours as CSS, kept: a recording redraws the dock every frame.
 const styles = new Map();
@@ -53,12 +56,12 @@ function command(words, floats, i, text) {
   const at = i * WORDS;
   const kind = words[at];
   return {kind, x: floats[at + 1], y: floats[at + 2], w: floats[at + 3], h: floats[at + 4],
-          color: words[at + 5], radius: floats[at + 6], size: floats[at + 7], weight: words[at + 8],
-          text: kind === TEXT ? text(words[at + 9], words[at + 10]) : ""};
+          color: words[at + 5], radius: kind === TEXT ? 0 : floats[at + 6], cut: kind === TEXT && words[at + 6] !== 0,
+          size: floats[at + 7], weight: words[at + 8], text: kind === TEXT ? text(words[at + 9], words[at + 10]) : ""};
 }
 
 /** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
- *  size, weight, text}. */
+ *  cut, size, weight, text}. */
 export function readCommand(memory, header, i) {
   const words = new Uint32Array(memory.buffer, header.at + COMMAND * i, WORDS);
   const floats = new Float32Array(words.buffer, words.byteOffset, WORDS);
@@ -167,6 +170,34 @@ export function drawer(family) {
     return drop;
   };
 
+  // TEXT in FONT as drawn in WIDTH: whole when it fits, else its longest
+  // start, at a character, that fits with an ellipsis after it. Kept, as a
+  // tile and the dock draw the same lines again.
+  const cuts = new Map();
+  const cutTo = (text, font, width) => {
+    const key = `${font}|${width}|${text}`;
+    let shown = cuts.get(key);
+    if (shown !== undefined) return shown;
+    measurer.font = font;
+    const measure = (s) => measurer.measureText(s).width;
+    shown = text;
+    if (measure(text) > width + 0.5) {
+      const room = width + 0.5 - measure(ELLIPSIS);
+      const starts = [];
+      for (let i = 0; i < text.length; i += text.codePointAt(i) > 0xffff ? 2 : 1) starts.push(i);
+      let lo = 0, hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (measure(text.slice(0, starts[mid])) <= room) lo = mid;
+        else hi = mid - 1;
+      }
+      shown = text.slice(0, starts[lo]).trimEnd() + ELLIPSIS;
+    }
+    if (cuts.size >= CUTS_KEPT) cuts.clear();
+    cuts.set(key, shown);
+    return shown;
+  };
+
   /** Draws COMMANDS on CANVAS, which shows the band of their plane from y
    *  TOP that is WIDTH by HEIGHT, at DENSITY device pixels a CSS pixel, over
    *  BACKGROUND. The canvas is opaque. With DIRTY, {x, y, w, h} in the
@@ -238,7 +269,7 @@ export function drawer(family) {
           ctx.font = font;
           ctx.fillStyle = css(c.color);
           ctx.textBaseline = "alphabetic";
-          ctx.fillText(c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
+          ctx.fillText(c.cut ? cutTo(c.text, font, c.w) : c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
           break;
         }
         case CLIP:

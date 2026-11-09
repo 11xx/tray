@@ -132,7 +132,8 @@ uint32_t kit_error(void);
 enum kit_command_kind {
     KIT_RECT = 1,   /* fill x, y, w, h with color, corners rounded by radius */
     KIT_BORDER = 2, /* stroke inside x, y, w, h, size pixels wide, rounded by radius */
-    KIT_TEXT = 3,   /* one line of text, its line box at x, y, w, h */
+    KIT_TEXT = 3,   /* one line of text, its line box at x, y, w, h; with cut, cut at
+                       a character, an ellipsis after it, where it is wider than w */
     KIT_CLIP = 4,   /* draw only inside x, y, w, h until the matching KIT_UNCLIP */
     KIT_UNCLIP = 5,
 };
@@ -141,7 +142,10 @@ typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
     float x, y, w, h;          /*  4 */
     uint32_t color;            /* 20: 0xRRGGBBAA */
-    float radius;              /* 24 */
+    union {
+        float radius;          /* 24: KIT_RECT and KIT_BORDER */
+        uint32_t cut;          /* 24: KIT_TEXT, 1 to cut it to w, else 0 */
+    };
     float size;                /* 28: KIT_BORDER line width, KIT_TEXT font size */
     uint32_t weight;           /* 32: KIT_TEXT font weight */
     uint32_t text;             /* 36: KIT_TEXT address of its UTF-8 bytes */
@@ -430,8 +434,9 @@ Clay_String scene_end_string(void);
 /* LENGTH bytes at CHARS, as a Clay_String. */
 Clay_String scene_string(const char *chars, uint32_t length);
 /* One line of TEXT in CONFIG's type that gives way when its row is short of
- * room, drawn cut at a character with an ellipsis after it. Its box takes
- * the text's own width, or with GROW all the room its row leaves. */
+ * room, drawn cut at a character with an ellipsis after it (KIT_TEXT's
+ * cut). Its box takes the text's own width, or with GROW all the room its
+ * row leaves. */
 void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow);
 /* TEXT's width at SIZE in font FONT (KIT_REGULAR or KIT_BOLD). */
 float scene_width(Clay_String text, uint16_t size, uint16_t font);
