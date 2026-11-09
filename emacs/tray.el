@@ -1,6 +1,6 @@
 ;;; tray.el --- Capture and review tray items -*- lexical-binding: t; -*-
 
-;; Version: 0.1
+;; Version: 2026.11.8
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: convenience, outlines
 
@@ -32,6 +32,8 @@
 ;;
 ;; An arc target opens with `arc journal show ADDRESS' in a read-only
 ;; buffer, through `tray-arc-program'.
+;;
+;; `tray-version' shows this package's version and the program's.
 ;;
 ;; Every read and write goes through `tray-program'; the package parses
 ;; no item files.
@@ -679,6 +681,27 @@ naming its file."
     (if next
         (goto-char (prop-match-beginning next))
       (message "Tray: this item has no parts"))))
+
+;;;; Version
+
+(defconst tray-package-version
+  (eval-when-compile
+    (require 'lisp-mnt)
+    (lm-version (or (macroexp-file-name) buffer-file-name)))
+  "The release in this file's `Version:' header.")
+
+;;;###autoload
+(defun tray-version ()
+  "Show this package's version and, when `tray-program' is found, its own.
+Return the text shown."
+  (interactive)
+  (let* ((program (executable-find tray-program))
+         (cli (when program
+                (condition-case err
+                    (string-trim (tray--run program '("--version")))
+                  (user-error (error-message-string err))))))
+    (message "tray.el %s%s" tray-package-version
+             (if cli (concat ", " cli) ""))))
 
 (provide 'tray)
 ;;; tray.el ends here

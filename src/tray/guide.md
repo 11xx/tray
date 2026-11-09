@@ -393,6 +393,9 @@ note's arc target, `e` visits the note's file, `g` refreshes and `q` quits.
 An arc target opens with `arc journal show <address>` (`tray-arc-program`, default `arc`) in a
 read-only buffer; with several, `a` asks which.
 
+`tray-version` shows `tray.el`'s version and, when `tray-program` is found, what
+`tray --version` prints.
+
 ## Transcription
 
 A recording's parts start with `transcript` `pending`. A job is one recording, named by its

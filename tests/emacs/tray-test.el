@@ -495,5 +495,31 @@ that refreshes only on demand."
       (delete-directory data-dir t)
       (delete-file listing))))
 
+(ert-deftest tray-test-version-names-package-and-program ()
+  "`tray-version' shows the header's release and what `tray --version' prints.
+Rejects a version of its own apart from the `Version:' header, and a
+command that leaves out the program's version."
+  (let ((header (with-temp-buffer
+                  (insert-file-contents (locate-library "tray.el"))
+                  (re-search-forward "^;; Version: \\(.+\\)$")
+                  (match-string 1))))
+    (should (string-match-p "\\`[1-9][0-9]\\{3\\}\\.[1-9][0-9]?\\.[1-9][0-9]?\\(\\.[1-9][0-9]*\\)?\\'"
+                            header))
+    (should (equal tray-package-version header))
+    (tray-test--with-stub nil
+      (let ((shown (tray-test--with-messages (call-interactively #'tray-version))))
+        (should (equal shown
+                       (list (format "tray.el %s, tray 2026.11.9a0.dev3+g%s"
+                                     header (make-string 40 ?0))))))
+      (should (equal (car (tray-test--calls "--version"))
+                     '((argv "--version")))))))
+
+(ert-deftest tray-test-version-without-program ()
+  "Without `tray-program' on the path, `tray-version' shows the package's alone.
+Rejects an error for a missing program."
+  (let ((tray-program "tray-test-no-such-program"))
+    (should (equal (tray-test--with-messages (tray-version))
+                   (list (format "tray.el %s" tray-package-version))))))
+
 (provide 'tray-test)
 ;;; tray-test.el ends here
