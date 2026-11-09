@@ -288,6 +288,35 @@ def test_text_is_measured_once(node):
     assert sum(record["measured"] for record in docks) <= seconds
 
 
+def test_a_row_measures_each_of_its_lines_once(node):
+    """A page of 20 recent rows, each with words of its own on a first line
+    and a note longer than the screen is wide, asks the host to measure at
+    most four texts a row more than the screen without them: each line is
+    measured once, as one text. Rejects measuring a line word by word, or
+    again by halves to cut it with an ellipsis, which made a shift of the
+    list's window cost tens of milliseconds on the phone."""
+
+    # Every word its own, so no row's measurements serve another's.
+    def text(row, part):
+        return " ".join(f"{part}{row}.{n}" for n in range(40))
+
+    recent = [
+        {
+            "text": text(i, "a"),
+            "when": "12:00",
+            "source": "voice",
+            "state": "open",
+            "note": text(i, "b"),
+        }
+        for i in range(20)
+    ]
+    rows, empty = (
+        run(node, [{"state": state(recent=shown)}, {"layout": WIDTH}])[0]["measured"]
+        for shown in (recent, [])
+    )
+    assert rows - empty <= 4 * len(recent), (rows, empty)
+
+
 def test_a_press_redraws_only_its_part(node):
     """kit_press answers the part a pressed control lies in: the dock for
     Record and a destination, the content for Send and Settings, and the
