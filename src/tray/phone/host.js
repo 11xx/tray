@@ -78,7 +78,7 @@ import {mirror} from "./tree.js";
 const FAMILY = "Tray";
 const FONT = {url: "/cantarell.woff2", weight: "100 800"};
 const COLORS = ["paper", "slip", "ink", "quiet", "steel", "on-steel", "tally", "on-tally", "amber",
-                "canary", "rule", "focus"];
+                "canary", "rule", "focus", "selection"];
 export const TILE = 256, AHEAD = 256, KEEP = 512;
 // The keyboard is up when the visual viewport is less than this share of
 // the tallest it has been at this width.
@@ -358,7 +358,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     COLORS.forEach((name, i) => {
       const c = palette[i];
       document.documentElement.style.setProperty(
-        `--${name}`, `rgb(${c >>> 24} ${(c >>> 16) & 255} ${(c >>> 8) & 255})`);
+        `--${name}`, `rgb(${c >>> 24} ${(c >>> 16) & 255} ${(c >>> 8) & 255} / ${(c & 255) / 255})`);
     });
   };
 
@@ -479,7 +479,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const seen = `${count}:${hash}`;
     if (seen === mirrored) return;
     mirrored = seen;
-    mirrorTree(memory, at);
+    mirrorTree(memory, at, laid.header);
   }
 
   // Tells the module each shown textarea's content height, where its text

@@ -11,6 +11,7 @@
   --quiet: #51625a;
   --rule: #cdd7d1;
   --focus: #15241d;
+  --selection: rgb(29 106 81 / 0.22);
   background: var(--paper);
 }
 
@@ -22,6 +23,7 @@
     --quiet: #a1b5ab;
     --rule: #31443b;
     --focus: #f2d34a;
+    --selection: rgb(124 203 168 / 0.18);
   }
 }
 
@@ -62,8 +64,8 @@ html {
    take no taps, so the mirror's nodes take them through. The dock's node
    lies over the content's nodes and the fields, so a tap on the dock
    reaches the dock at any scroll, a field scrolled under it included. A
-   node with keyboard focus, and the nodes it lies in, rise over the
-   canvases, so its ring shows. */
+   node with keyboard focus, or holding the selection, and the nodes it
+   lies in, rise over the canvases, so its ring or the selection shows. */
 #tiles {
   position: absolute;
   inset: 0;
@@ -110,7 +112,8 @@ body[data-keyboard] #tree .dock {
    little while the list scrolls, and may run past their boxes unseen; the
    scroller clips it. Each is sized by its node alone and lays out on its
    own, so a node that moves, or whose name changes, lays out nothing
-   around it. */
+   around it. Their text cannot be selected, nor a long press on them call
+   up the browser's menu. */
 #tree .node {
   position: absolute;
   box-sizing: border-box;
@@ -121,6 +124,34 @@ body[data-keyboard] #tree .dock {
   line-height: 1px;
   white-space: nowrap;
   contain: size layout style;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* A selectable node's lines (tree.js) lie over the lines drawn, in their
+   type, each one line that never wraps, so a selection covers the glyphs
+   of the words it holds. The spaces and line breaks between them take no
+   room. Their own glyphs stay transparent, and the selection's colour lets
+   the drawn glyphs show through it. */
+#tree .lines {
+  user-select: text;
+  white-space: pre;
+  font-size: 0;
+  line-height: 0;
+}
+
+#tree .lines > span {
+  position: absolute;
+}
+
+#tree .lines > .cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#tree .lines ::selection {
+  color: transparent;
+  background: var(--selection);
 }
 
 /* The ring's radius suits the record bar and the destinations, the
@@ -148,7 +179,8 @@ body[data-keyboard] #tree .dock {
   pointer-events: none;
 }
 
-#tree .node:focus-visible, #tree .node:has(:focus-visible) {
+#tree .node:focus-visible, #tree .node:has(:focus-visible),
+#tree .node[data-selected], #tree .node:has([data-selected]) {
   z-index: 3;
 }
 

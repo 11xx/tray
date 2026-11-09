@@ -289,7 +289,10 @@ The screen, top to bottom:
   destination, targets and triage note, cut to the line, and its state. Tapping a note opens
   it in place to its whole text, each recording's transcript and its photos, with its date
   and time, destination, state, targets and triage note; tapping its date folds it again,
-  and one note is open at a time. A photo opens over the whole screen, and Back closes it.
+  and one note is open at a time. Its text, each transcript, and its targets and triage
+  note can be selected as on any page: a long press selects a word, the phone's handles
+  widen it, and its menu copies or shares it as written. Nothing else on the screen can be
+  selected. A photo opens over the whole screen, and Back closes it.
   An open note this phone sent offers **Discard**, which discards it on the service at once,
   without asking: the status line then offers Undo, which restores it. A note this phone
   discarded offers **Restore**, under Handled, while its recordings and photos are held.

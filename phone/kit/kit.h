@@ -120,8 +120,8 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   frame, or -1 when nothing changes until the state does.
  *
  * kit_palette() -> uint32_t[KIT_COLORS]
- *   The current theme's colours as 0xRRGGBBAA, for the native fields and
- *   the mirror's focus ring.
+ *   The current theme's colours as 0xRRGGBBAA, for the native fields, the
+ *   mirror's focus ring and its selection.
  *
  * kit_error() -> code
  *   KIT_OK, or the first layout error since the module started. */
@@ -218,6 +218,9 @@ enum kit_node_flags {
                              content; it and the nodes in it are in dock coordinates */
     KIT_UNTOUCHED = 32,   /* a control for keys and screen readers alone: a pointer
                              reaches what lies under it */
+    KIT_SELECTABLE = 64,  /* text a reader may select and copy, drawn by the content's
+                             text commands whose middles lie in its box; its name, when
+                             it has one, is that text whole */
 };
 
 typedef struct kit_node {      /* 48 bytes */
@@ -287,7 +290,9 @@ enum kit_control {
 /* Colours, by kit_palette's index. */
 enum kit_color {
     KIT_PAPER, KIT_SLIP, KIT_INK, KIT_QUIET, KIT_STEEL, KIT_ON_STEEL, KIT_TALLY, KIT_ON_TALLY,
-    KIT_AMBER, KIT_CANARY, KIT_RULE, KIT_FOCUS, KIT_COLORS
+    KIT_AMBER, KIT_CANARY, KIT_RULE, KIT_FOCUS,
+    KIT_SELECTION, /* translucent, over selected text, which shows through it */
+    KIT_COLORS
 };
 
 enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ERROR_TEXT = 3,

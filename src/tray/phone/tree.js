@@ -12,10 +12,22 @@
 // (aria-posinset, aria-setsize), so a list whose rows are built only near
 // the viewport reads as the whole list. A control for keys and screen
 // readers alone lets a pointer through to what lies under it.
+//
+// No node's own text can be selected. A selectable node's text is selected
+// in its lines instead: an element for each text command the content draws
+// in its box, at that command's place, in its size, weight and line height,
+// holding that line's text alone, so the browser breaks no line of its own
+// and each word lies over the glyphs drawn for it. Screen readers hear the
+// node's name and not its lines. Between the lines lies, unseen, the text
+// that lies between them in the node's name, so a selection copies or
+// shares as the text was written, its spaces and line breaks its own.
+// While a node holds a selection it rises over the canvases, as a focused
+// node does, so the selection shows.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
-const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32;
+const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32, SELECTABLE = 64;
 const NODE = 48, HEADER = 8;
+const DRAWN_TEXT = 3, COMMAND = 12; // a text command's kind (kit.h), and a command's words
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
 
@@ -47,6 +59,40 @@ const attribute = (e, key, value) => {
     e.setAttribute(key, value);
   }
 };
+
+/** The lines of a selectable node whose box is X, Y, W by H: an element
+ *  over each of the COUNT text commands in WORDS (FLOATS over the same
+ *  memory) whose middle lies in that box, its text read by TEXT(address,
+ *  length), and between each and the next what the node's name, SOURCE,
+ *  holds between them, or without one a space within a paragraph and a
+ *  line break between two, and a blank line after the last. */
+function lineUp([x, y, w, h], words, floats, count, text, source) {
+  const lines = document.createElement("span");
+  lines.className = "lines";
+  lines.setAttribute("aria-hidden", "true");
+  let from = 0, below = null;
+  for (let at = 0; at < count * COMMAND; at += COMMAND) {
+    const cx = floats[at + 1], cy = floats[at + 2], cw = floats[at + 3], ch = floats[at + 4];
+    const mx = cx + cw / 2, my = cy + ch / 2;
+    if (words[at] !== DRAWN_TEXT || mx < x || mx > x + w || my < y || my > y + h) continue;
+    const said = text(words[at + 9], words[at + 10]);
+    const found = source.indexOf(said, from);
+    if (below !== null) {
+      lines.append(found > from ? source.slice(from, found) : Math.abs(cy - below) < 0.5 ? " " : "\n");
+    }
+    from = found < 0 ? from : found + said.length;
+    below = cy + ch;
+    const cut = words[at + 6] !== 0;
+    const line = document.createElement("span");
+    line.style.cssText = `left:${cx - x}px;top:${cy - y}px;font-size:${floats[at + 7]}px;` +
+      `font-weight:${words[at + 8]};line-height:${ch}px${cut ? `;width:${cw}px` : ""}`;
+    if (cut) line.className = "cut";
+    line.textContent = said;
+    lines.append(line);
+  }
+  lines.append("\n\n");
+  return lines;
+}
 
 /** A mirror inside ROOT, whose controls call ACTIVATE(key, held) with
  *  their node's key, HELD the milliseconds a pointer was down for the
@@ -107,9 +153,22 @@ export function mirror(root, activate, press, fields) {
   // costs no DOM read or write, and its name is not even read.
   const given = new WeakMap();
   const decoder = new TextDecoder();
+  // Each selectable node's element, and its lines.
+  const selectable = new Map();
 
-  /** Shows the tree at ADDRESS in MEMORY (kit_tree's). */
-  function show(memory, address) {
+  document.addEventListener("selectionchange", () => {
+    const selection = getSelection();
+    const any = selection.rangeCount > 0 && !selection.isCollapsed;
+    for (const [e, lines] of selectable) {
+      const holds = any && selection.containsNode(lines, true);
+      if (holds !== e.hasAttribute("data-selected")) e.toggleAttribute("data-selected", holds);
+    }
+  });
+
+  /** Shows the tree at ADDRESS in MEMORY (kit_tree's), the selectable
+   *  nodes' text drawn by the content's commands at CONTENT, readHeader's
+   *  {at, count} of the layout that made the tree. */
+  function show(memory, address, content = {at: 0, count: 0}) {
     const count = new Uint32Array(memory.buffer, address, 1)[0];
     const words = new Uint32Array(memory.buffer, address + HEADER, count * (NODE / 4));
     const ints = new Int32Array(words.buffer, words.byteOffset, words.length);
@@ -118,6 +177,9 @@ export function mirror(root, activate, press, fields) {
     const seen = new Set();
     // The element last placed in each parent, so siblings keep the tree's order.
     const placed = new Map();
+    // The selectable nodes whose lines are to be made: [element, box, name].
+    const lining = [];
+    let dropped = false;
     indexOf = new Map();
     for (let index = 0; index < count; index++) {
       const at = index * (NODE / 4);
@@ -134,6 +196,8 @@ export function mirror(root, activate, press, fields) {
         else e.remove();
         shown.delete(key);
         given.delete(e);
+        selectable.delete(e);
+        dropped ||= e.hasAttribute("data-selected");
       }
     }
     // The sibling before E, past the hidden fields, which keep their place.
@@ -172,12 +236,25 @@ export function mirror(root, activate, press, fields) {
         attribute(e, "aria-expanded", flags & EXPANDED ? "true" : flags & COLLAPSED ? "false" : null);
         attribute(e, "aria-disabled", flags & DISABLED ? "true" : null);
         attribute(e, "aria-posinset", role === ITEM && position > 0 ? String(position) : null);
+        was.name = flags & SELECTABLE ? name : null;
+        was.lined = false;
+        if (!(flags & SELECTABLE) && selectable.has(e)) {
+          selectable.get(e).remove();
+          selectable.delete(e);
+          dropped ||= e.hasAttribute("data-selected");
+        }
       }
       // An item's list length is its list's position.
       const size = role === ITEM && parent >= 0 && words[outer] === LIST ? words[outer + 11] : 0;
       if (was.size !== size) {
         was.size = size;
         attribute(e, "aria-setsize", size > 0 ? String(size) : null);
+      }
+      // Lines move with their node, and are made again only as its name or
+      // its size changes.
+      if (flags & SELECTABLE && !(was.lined && was.width === width && was.height === height)) {
+        was.lined = true;
+        lining.push([e, [floats[at + 4], floats[at + 5], width, height], was.name]);
       }
       if (was.left !== left || was.top !== top || was.width !== width || was.height !== height) {
         Object.assign(was, {left, top, width, height});
@@ -193,6 +270,18 @@ export function mirror(root, activate, press, fields) {
         home.insertBefore(e, previous ? previous.nextSibling : home.firstElementChild);
       }
     }
+    if (lining.length > 0) {
+      const drawn = new Uint32Array(memory.buffer, content.at, content.count * COMMAND);
+      const places = new Float32Array(drawn.buffer, drawn.byteOffset, drawn.length);
+      const text = (at, length) => decoder.decode(new Uint8Array(memory.buffer, at, length));
+      for (const [e, box, name] of lining) {
+        dropped ||= e.hasAttribute("data-selected");
+        selectable.get(e)?.remove();
+        selectable.set(e, e.appendChild(lineUp(box, drawn, places, content.count, text, name)));
+      }
+    }
+    // A selection in lines taken away goes with them.
+    if (dropped) getSelection().removeAllRanges();
   }
 
   show.indexOf = (key) => indexOf.get(key);

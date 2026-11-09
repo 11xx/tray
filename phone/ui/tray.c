@@ -57,11 +57,13 @@ static const uint32_t LIGHT[KIT_COLORS] = {
     [KIT_PAPER] = 0xf0f3efff, [KIT_SLIP] = 0xffffffff,  [KIT_INK] = 0x15241dff,    [KIT_QUIET] = 0x51625aff,
     [KIT_STEEL] = 0x1d6a51ff, [KIT_ON_STEEL] = 0xffffffff, [KIT_TALLY] = 0xc3301fff, [KIT_ON_TALLY] = 0xffffffff,
     [KIT_AMBER] = 0x8a5300ff, [KIT_CANARY] = 0xe9c62eff, [KIT_RULE] = 0xcdd7d1ff,   [KIT_FOCUS] = 0x15241dff,
+    [KIT_SELECTION] = 0x1d6a5138,
 };
 static const uint32_t DARK[KIT_COLORS] = {
     [KIT_PAPER] = 0x13201bff, [KIT_SLIP] = 0x1c2c25ff,  [KIT_INK] = 0xe4eee8ff,    [KIT_QUIET] = 0xa1b5abff,
     [KIT_STEEL] = 0x7ccba8ff, [KIT_ON_STEEL] = 0x0e1f18ff, [KIT_TALLY] = 0xff7a68ff, [KIT_ON_TALLY] = 0x2a0b06ff,
     [KIT_AMBER] = 0xedb85aff, [KIT_CANARY] = 0xe2c447ff, [KIT_RULE] = 0x31443bff,   [KIT_FOCUS] = 0xf2d34aff,
+    [KIT_SELECTION] = 0x7ccba82e,
 };
 
 static const tray_state *S;
@@ -1066,12 +1068,19 @@ static void paragraph(const char *chars, uint32_t length, Clay_TextElementConfig
     }
 }
 
+/* The opened row's texts wrapped so far, which number their nodes. */
+static uint32_t texts_wrapped;
+
 /* TEXT wrapped to ROOM in CONFIG's type, in paragraphs split at blank
- * lines, GAP apart; a single line break stays inside its paragraph. */
-static void wrapped(Clay_String text, Clay_TextElementConfig config, float room, uint16_t gap) {
+ * lines, GAP apart; a single line break stays inside its paragraph. It is
+ * a node of ITEM, which a reader can select, named NAME. */
+static void wrapped(Clay_String text, Clay_TextElementConfig config, float room, uint16_t gap, int32_t item,
+                    Clay_String name) {
     const char *at = text.chars, *end = text.chars + text.length;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap,
-                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+    Clay_ElementId id = CLAY_IDI("wrapped", texts_wrapped++);
+    scene_node(KIT_ROLE_TEXT, KIT_SELECTABLE, item, 0, name, id);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = gap,
+                               .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         while (at < end) {
             while (at < end && blank(*at)) {
                 at++;
@@ -1114,7 +1123,9 @@ static void transcript(uint32_t k, int32_t item, float room) {
                                                                 : CLAY_STRING("(no transcript)");
     Clay_ElementId head_id = CLAY_IDI("recording-head", k), text_id = CLAY_IDI("recording-text", k);
     scene_node(KIT_ROLE_TEXT, 0, item, 0, head, head_id);
-    scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in.length ? stand_in : text, text_id);
+    if (stand_in.length > 0) {
+        scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in, text_id);
+    }
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 6, .padding = {0, 0, 4, 0},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         CLAY({.id = head_id, .layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -1125,7 +1136,7 @@ static void transcript(uint32_t k, int32_t item, float room) {
             if (stand_in.length > 0) {
                 CLAY_TEXT(stand_in, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
             } else {
-                wrapped(text, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12);
+                wrapped(text, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12, item, text);
             }
         }
     }
@@ -1186,7 +1197,10 @@ static void offer(uint32_t i, int32_t item) {
 
 /* A row opened: a slip pulled out of the list, with its date and time in
  * full and Hide over the note's whole text, then its details, wrapped. The
- * header is the control that folds it again. */
+ * header is the control that folds it again. The text, each transcript,
+ * and the targets and the triage note at the foot can be selected; the
+ * targets' and the note's nodes name nothing, as the item's name says
+ * them. */
 static void open_row(uint32_t i, int32_t list) {
     const kit_recent_row *r = &S->recent[i];
     bool placeholder;
@@ -1207,9 +1221,10 @@ static void open_row(uint32_t i, int32_t list) {
                            : S->body_state == KIT_BODY_FAILED ? CLAY_STRING("(could not load the whole note)")
                            : body.length == 0 && recordings == 0 && photos == 0 ? first
                                                                                 : (Clay_String){0};
-    if (stand_in.length > 0 || body.length > 0) {
-        scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in.length ? stand_in : body, text);
+    if (stand_in.length > 0) {
+        scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in, text);
     }
+    texts_wrapped = 0;
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10}}}) {
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {SLIP_LEFT, SLIP_RIGHT, 6, 16},
                                    .childGap = RAIL_GAP},
@@ -1231,7 +1246,7 @@ static void open_row(uint32_t i, int32_t list) {
                         CLAY_TEXT(stand_in, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
                     } else {
                         if (body.length > 0) {
-                            wrapped(body, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12);
+                            wrapped(body, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
                         }
                         for (uint32_t k = 0; k < recordings; k++) {
                             transcript(k, item, room);
@@ -1252,10 +1267,10 @@ static void open_row(uint32_t i, int32_t list) {
                     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(6)}}}) {}
                     meta_line(r, (Clay_String){0}, false);
                     if (r->targets.length > 0) {
-                        wrapped(targets_said(r), meta, room, 4);
+                        wrapped(targets_said(r), meta, room, 4, item, (Clay_String){0});
                     }
                     if (note.length > 0) {
-                        wrapped(note, meta, room, 4);
+                        wrapped(note, meta, room, 4, item, (Clay_String){0});
                     }
                     offer(i, item);
                 }
