@@ -4,6 +4,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.9
 
+- The phone app's Settings choose its look. **Theme** is System, which follows the phone's
+  light or dark, Light or Dark; while it can be dark, **Dark style** is Standard or Black, a
+  black page for OLED screens. A choice applies at once and is remembered, the app opens in it
+  without a light flash, and the camera's viewfinder follows it.
 - The phone app has a new icon, the waiting slip: a white slip with a yellow edge, leaning in a
   tray, on green, where an arrow into a box used to be. It has a one-colour form for Android's
   themed icons, and the browser tab shows the mark in green, drawn for its small size.

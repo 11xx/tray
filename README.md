@@ -54,7 +54,10 @@ The phone app's screen is a C module laid out by [Clay](https://github.com/nicba
 drawn on canvases by a worker, off the page's main thread: the content in tiles that the browser
 scrolls natively with the text box, and the dock on a layer fixed over it. The recent list is
 built only near the viewport, however long it grows. JavaScript keeps the data and does the
-recording, the camera and the uploads; another worker decodes and encodes photos.
+recording, the camera and the uploads; another worker decodes and encodes photos. Every
+colour and size the screen draws with comes from its skin (`phone/ui/skin.h`): what every
+appearance shares, and a palette for each of light, dark and black, which Settings' Theme and
+Dark style pick.
 On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
 how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
 `scripts/phone_actions.py` what each discrete action costs the main thread. The C sources

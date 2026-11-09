@@ -304,8 +304,8 @@ The screen, top to bottom:
   discarded notes to the list; the phone remembers it from one launch to the next. With it
   off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
   was open, and an empty list says there are no open notes.
-- **Settings**: the microphone, the bitrate in use, and **Keep original photos**, then a
-  quiet line naming the service's version, such as `tray 2026.11.9`.
+- **Settings**: the microphone, the bitrate in use, **Keep original photos**, **Theme** and
+  **Dark style**, then a quiet line naming the service's version, such as `tray 2026.11.9`.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
 
@@ -331,8 +331,16 @@ with the browser's own scrolling, and the dock on a layer of its own, the only p
 while recording. The text box and the microphone picker are the browser's own, placed where
 the module leaves room, the text box inside the box the module draws around it and its
 tools, and every control has an invisible element of its own for the keyboard
-and screen readers. Light and dark follow the phone's setting, and the recording meter holds
-still when the phone asks for reduced motion. The typeface is Cantarell, under the SIL Open Font
+and screen readers. The recording meter holds still when the phone asks for reduced motion.
+
+**Theme.** Settings' **Theme** is System, Light or Dark: System follows the phone's own light
+or dark, and the other two keep to one. While Theme is System or Dark, **Dark style** offers
+Standard and Black, which draws the dark look on a black page, for OLED screens, whose black
+pixels are off. A choice applies at once, as does the phone turning dark while Theme is
+System, and the phone remembers it: the app opens in it, with no light flash first. The
+camera's viewfinder takes the same look; a photo shown whole stays on a dark ground. The
+installed app's splash screen is light whatever the choice, as the app's manifest cannot
+follow a setting. The typeface is Cantarell, under the SIL Open Font
 License (`cantarell-OFL.txt`, served beside the app).
 
 **Microphone.** Dictation records with echo cancellation off, because it opens the microphone
