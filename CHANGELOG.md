@@ -25,6 +25,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 - The phone's recent list shows the open notes. **Handled**, beside the heading, adds the
   filed, done and discarded ones, and the phone remembers the choice. A note triaged anywhere
   leaves the open list at once, and an empty list points to Handled.
+- An opened note's text can be selected and copied: its body, each recording's transcript, and
+  where it was filed. A long press selects a word, with the phone's own handles, Copy and
+  Share; nothing else on the screen can be selected.
 - The phone's recent list has no length limit, and **Show older items** goes as far back as
   there are notes. The screen is drawn off the page's main thread, so taps answer sooner and
   flings stay smooth; if that drawing fails, the page draws by itself.
