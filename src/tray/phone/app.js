@@ -14,7 +14,7 @@
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
 import * as queue from "./queue.js";
-import {Recording, inputs, saveMic, savedMic} from "./record.js";
+import {Recording, inputs, prepareMeter, saveMic, savedMic} from "./record.js";
 import {FLAGS} from "./state.js";
 import {drain} from "./upload.js";
 
@@ -582,6 +582,7 @@ async function start() {
   render();
   app.host.frame();
   bind();
+  prepareMeter();
   navigator.serviceWorker?.register("/sw.js", {type: "module", scope: "/", updateViaCache: "none"})
     .catch(() => {});
   navigator.storage?.persist?.().catch(() => {});

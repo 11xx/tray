@@ -73,12 +73,41 @@ class ScreenLock {
   }
 }
 
+// The meter's audio context, made once and suspended while no recording
+// runs: made as a recording starts, it would hold that task up for longer
+// than a frame on a phone.
+let meterAudio = null;
+
+const makeMeterAudio = () => {
+  if (meterAudio === null || meterAudio.state === "closed") {
+    meterAudio = new AudioContext();
+    meterAudio.suspend().catch(() => {});
+  }
+  return meterAudio;
+};
+
+/** Makes the meter's audio context ahead of the first recording, in a task
+ *  of its own once the page is idle. */
+export function prepareMeter() {
+  if (typeof AudioContext === "undefined" || typeof MediaRecorder === "undefined") return;
+  const make = () => {
+    try {
+      makeMeterAudio();
+    } catch {
+      // The meter makes it when a recording starts, or does without.
+    }
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(make);
+  else setTimeout(make);
+}
+
 /** One voice capture, its chunks written to the queue entry ID as they
  *  arrive. */
 export class Recording {
   #recorder;
   #stream;
   #audio = null;
+  #source = null;
   #analyser = null;
   #samples = null;
   #writes = Promise.resolve();
@@ -137,11 +166,12 @@ export class Recording {
 
   #meter(stream) {
     try {
-      this.#audio = new AudioContext();
+      this.#audio = makeMeterAudio();
       this.#analyser = this.#audio.createAnalyser();
       this.#analyser.fftSize = 2048;
       this.#samples = new Float32Array(this.#analyser.fftSize);
-      this.#audio.createMediaStreamSource(stream).connect(this.#analyser);
+      this.#source = this.#audio.createMediaStreamSource(stream);
+      this.#source.connect(this.#analyser);
       this.#audio.resume().catch(() => {});
     } catch {
       this.#analyser = null;
@@ -181,7 +211,8 @@ export class Recording {
     }
     this.#stream.getTracks().forEach((track) => track.stop());
     document.removeEventListener("visibilitychange", this.#onVisible);
-    await this.#audio?.close().catch(() => {});
+    this.#source?.disconnect();
+    await this.#audio?.suspend().catch(() => {});
     await this.#screen.release();
     try {
       await this.#writes;

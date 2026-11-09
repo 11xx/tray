@@ -334,6 +334,40 @@ def test_the_recorder_uses_the_bitrate_from_the_service(phone):
     assert p.browser.evaluate("window.__bitrates") == [16000]
 
 
+# Keeps every AudioContext the page makes.
+AUDIO_CONTEXTS = """
+window.__contexts = [];
+const Made = window.AudioContext;
+window.AudioContext = class extends Made {
+  constructor(...args) {
+    super(...args);
+    window.__contexts.push(this);
+  }
+};
+"""
+
+
+def test_a_recording_starts_with_the_meter_audio_made_ahead(phone):
+    """The meter's audio context is made while the page is idle, before the
+    first recording, and starting and stopping recordings makes no other;
+    after each, it is suspended. Rejects making the context as a recording
+    starts, a task long enough on a phone to hold that frame up, and
+    leaving it running at rest."""
+    p = phone()
+    p.inject(AUDIO_CONTEXTS)
+    p.open()
+    p.browser.wait_for(
+        "window.__contexts.length === 1", what="the meter's audio, made ahead"
+    )
+    for _ in range(2):
+        p.record(0.5)
+        p.browser.wait_for(
+            "window.__contexts[0].state === 'suspended'",
+            what="the meter's audio, suspended",
+        )
+    assert p.browser.evaluate("window.__contexts.length") == 1
+
+
 def interface_files():
     app = (
         path
