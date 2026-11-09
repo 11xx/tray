@@ -3,10 +3,13 @@
 // device pixels. A canvas shows one band of the commands' plane: a tile of
 // the content, or the dock. Text is drawn a line at a time, as layout broke
 // it, from a start and a baseline rounded to device pixels, with the font's
-// box centred on the command's line box.
+// box centred on the command's line box. It runs in the drawing worker
+// (paint.js), on commands the host copies out of the module's memory, and
+// in the tests' node harness, which reads them in place.
 
 export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
-const COMMAND = 48, HEADER = 16;
+const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
+const MAX_CLIPS = 32; // clips open at once
 
 // Colours as CSS, kept: a recording redraws the dock every frame.
 const styles = new Map();
@@ -39,22 +42,95 @@ export function readHeader(memory, address) {
 
 /** The hashes of HEADER's commands (kit_command's hash), in order. */
 export function readHashes(memory, header) {
-  const words = new Uint32Array(memory.buffer, header.at, header.count * (COMMAND / 4));
+  const words = new Uint32Array(memory.buffer, header.at, header.count * WORDS);
   const hashes = new Uint32Array(header.count);
-  for (let i = 0; i < header.count; i++) hashes[i] = words[i * (COMMAND / 4) + 11];
+  for (let i = 0; i < header.count; i++) hashes[i] = words[i * WORDS + 11];
   return hashes;
+}
+
+// Command I of the commands in WORDS, its text's bytes read by TEXT(address, length).
+function command(words, floats, i, text) {
+  const at = i * WORDS;
+  const kind = words[at];
+  return {kind, x: floats[at + 1], y: floats[at + 2], w: floats[at + 3], h: floats[at + 4],
+          color: words[at + 5], radius: floats[at + 6], size: floats[at + 7], weight: words[at + 8],
+          text: kind === TEXT ? text(words[at + 9], words[at + 10]) : ""};
 }
 
 /** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
  *  size, weight, text}. */
 export function readCommand(memory, header, i) {
-  const view = new DataView(memory.buffer, header.at + COMMAND * i, COMMAND);
-  const f = (o) => view.getFloat32(o, true);
-  const u = (o) => view.getUint32(o, true);
-  const kind = u(0);
-  const text = kind === TEXT ? decoder.decode(new Uint8Array(memory.buffer, u(36), u(40))) : "";
-  return {kind, x: f(4), y: f(8), w: f(12), h: f(16), color: u(20), radius: f(24), size: f(28),
-          weight: u(32), text};
+  const words = new Uint32Array(memory.buffer, header.at + COMMAND * i, WORDS);
+  const floats = new Float32Array(words.buffer, words.byteOffset, WORDS);
+  return command(words, floats, 0, (at, length) => decoder.decode(new Uint8Array(memory.buffer, at, length)));
+}
+
+/** HEADER's commands (readHeader), with the text they name, copied out of
+ *  MEMORY so they can be sent on: {count, words, text}, WORDS the
+ *  commands' bytes and TEXT their texts' bytes one after another, each
+ *  text command naming its own by its offset in TEXT. The module's texts lie
+ *  far apart, its literals far from what a layout wrote, so each is
+ *  copied alone. */
+export function copyCommands(memory, header) {
+  const words = new Uint32Array(memory.buffer, header.at, header.count * WORDS).slice();
+  let size = 0;
+  for (let at = 0; at < words.length; at += WORDS) {
+    if (words[at] === TEXT) size += words[at + 10];
+  }
+  const text = new Uint8Array(size), bytes = new Uint8Array(memory.buffer);
+  let used = 0;
+  for (let at = 0; at < words.length; at += WORDS) {
+    if (words[at] !== TEXT) continue;
+    const from = words[at + 9], length = words[at + 10];
+    text.set(bytes.subarray(from, from + length), used);
+    words[at + 9] = used;
+    used += length;
+  }
+  return {count: header.count, words: words.buffer, text: text.buffer};
+}
+
+/** The commands of COPY (copyCommands): {count, at(i)}, AT answering
+ *  command I as readCommand does. */
+export function copiedCommands(copy) {
+  const words = new Uint32Array(copy.words), floats = new Float32Array(copy.words);
+  const bytes = new Uint8Array(copy.text);
+  const text = (at, length) => decoder.decode(bytes.subarray(at, at + length));
+  return {count: copy.count, words, at: (i) => command(words, floats, i, text)};
+}
+
+/** Calls VISIT(c, first, last, hash) for each of the COUNT commands in
+ *  WORDS, with the first and last of the TILE-tall bands of their plane it
+ *  draws in: a clip's commands only where the clip reaches, and each
+ *  clip's end with it. */
+export function eachTile(words, count, tile, visit) {
+  const floats = new Float32Array(words.buffer, words.byteOffset, count * WORDS);
+  const clips = new Int32Array(2 * MAX_CLIPS);
+  let depth = 0;
+  for (let c = 0; c < count; c++) {
+    const kind = words[c * WORDS], y = floats[c * WORDS + 2], h = floats[c * WORDS + 4];
+    let first, last;
+    if (kind === UNCLIP && depth > 0) {
+      depth--;
+      first = clips[depth * 2];
+      last = clips[depth * 2 + 1];
+    } else if (kind === UNCLIP) {
+      first = 0;
+      last = -1;
+    } else {
+      first = Math.max(0, Math.floor(y / tile));
+      last = Math.max(first, Math.ceil((y + h) / tile) - 1);
+      if (depth > 0) {
+        first = Math.max(first, clips[depth * 2 - 2]);
+        last = Math.min(last, clips[depth * 2 - 1]);
+      }
+      if (kind === CLIP && depth < MAX_CLIPS) {
+        clips[depth * 2] = first;
+        clips[depth * 2 + 1] = last;
+        depth++;
+      }
+    }
+    visit(c, first, last, words[c * WORDS + 11]);
+  }
 }
 
 /** The commands of the frame header at ADDRESS in MEMORY: {height,

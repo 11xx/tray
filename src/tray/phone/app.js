@@ -23,8 +23,9 @@ const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7,
 // Recent items to a page, the most the service answers at once, and how
 // long a burst of changes is gathered into one fetch.
 const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
-// Older rows shown a display frame: laying out a row first measures its
-// texts, so a page shown at once would hold one frame for all of them.
+// Older rows shown a layout: laying out a row first measures its texts,
+// so a page shown at once would hold one frame for all of them. The next
+// rows wait until the page shows the last.
 const OLDER_STEP = 4;
 const $ = (id) => document.getElementById(id);
 
@@ -388,9 +389,6 @@ function renderRecent() {
   return fetching;
 }
 
-// Resolves once the display frame after this one has run.
-const nextFrame = () => new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-
 async function showOlder() {
   const shown = app.recent ?? [];
   const room = Math.min(PAGE, RECENT - shown.length);
@@ -405,7 +403,7 @@ async function showOlder() {
       const known = new Set(app.recent.map((item) => item.id));
       app.recent = [...app.recent, ...older.slice(at, at + OLDER_STEP).filter((item) => !known.has(item.id))];
       render();
-      await nextFrame();
+      await app.host.shown();
     }
     app.more = items.length > room;
   } catch (error) {

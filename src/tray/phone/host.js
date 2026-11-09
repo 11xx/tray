@@ -1,6 +1,6 @@
 // The kit's browser host (phone/kit/kit.h): loads the screen module, feeds
-// it the state, the clock, text measurement and the input level, and draws
-// what it lays out.
+// it the state, the clock, text measurement and the input level, lays out
+// what it shows, and has the drawing worker (paint.js) draw it.
 //
 // The content is drawn into tiles, canvases TILE pixels tall stacked inside
 // a native scroller's content, beside the accessibility mirror and the
@@ -11,24 +11,32 @@
 // events report them, and never asks the page for its layout, which would
 // make the browser lay it out before the frame does.
 // Only tiles within AHEAD of the viewport are drawn: those in view at once,
-// the rest as they come near, one a display frame, the nearest first, so a
-// fast fling does not draw several in one frame. Those further than KEEP
-// give up their backing stores, so the tiles hold at
-// most ceil((viewport height + 2 KEEP) / TILE) + 1 tiles' worth of pixels
+// the rest as they come near, one a request, the nearest first, so a fast
+// fling does not draw several at once. Those further than KEEP give up
+// their bitmaps, so the tiles hold at most
+// ceil((viewport height + 2 KEEP) / TILE) + 1 tiles' worth of pixels
 // however long the content is. A tile is drawn again only when the
 // commands it shows change.
 //
 // The dock is drawn on a canvas of its own, fixed to the bottom of the
-// viewport over the content, under the dock's mirror node, which takes its
-// taps. While a recording runs it alone redraws, at most once a display
-// frame. While the software keyboard is up for the note field the dock and
-// its controls are hidden: typing needs the room, and the field is brought
-// into view above the keyboard.
+// viewport over the content, over the dock's mirror node, which takes its
+// taps through it. While a recording runs it alone redraws, at most once a
+// display frame. While the software keyboard is up for the note field the
+// dock and its controls are hidden: typing needs the room, and the field is
+// brought into view above the keyboard.
+//
+// The worker draws on canvases of its own and answers each request with
+// bitmaps, which the host shows on bitmap canvases. A request's layout
+// reaches the page only with its answer: the mirror, the native fields'
+// places, the content's height and the palette change in the task that
+// shows its bitmaps, so the page shows each layout whole, the drawn gap
+// and the native field in it together. One request is in flight at a
+// time; a layout waits for the answer before it lays out again.
 //
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
-import {CLIP, UNCLIP, drawer, readCommand, readFrame, readHashes, readHeader, same} from "./draw.js";
+import {copyCommands, eachTile, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, STATE_SIZE, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
@@ -37,7 +45,6 @@ const FONT = {url: "/cantarell.woff2", weight: "100 800"};
 const COLORS = ["paper", "slip", "ink", "quiet", "steel", "on-steel", "tally", "on-tally", "amber",
                 "canary", "rule", "focus"];
 export const TILE = 256, AHEAD = 256, KEEP = 512;
-const MAX_CLIPS = 32; // clips open at once
 // The keyboard is up when the visual viewport is less than this share of
 // the tallest it has been at this width.
 const KEYBOARD = 0.8;
@@ -53,41 +60,6 @@ async function loadFont() {
     document.fonts.add(await face.load());
   } catch {
     // Offline before the font was ever cached.
-  }
-}
-
-/** Calls VISIT(c, first, last) for each of HEADER's commands, read in
- *  place from MEMORY, with the first and last tiles it draws in: a clip's
- *  commands only where the clip reaches, and each clip's end with it. */
-function eachTile(memory, header, visit) {
-  const words = new Uint32Array(memory.buffer, header.at, header.count * 12);
-  const floats = new Float32Array(words.buffer, words.byteOffset, words.length);
-  const clips = new Int32Array(2 * MAX_CLIPS);
-  let depth = 0;
-  for (let c = 0; c < header.count; c++) {
-    const kind = words[c * 12], y = floats[c * 12 + 2], h = floats[c * 12 + 4];
-    let first, last;
-    if (kind === UNCLIP && depth > 0) {
-      depth--;
-      first = clips[depth * 2];
-      last = clips[depth * 2 + 1];
-    } else if (kind === UNCLIP) {
-      first = 0;
-      last = -1;
-    } else {
-      first = Math.max(0, Math.floor(y / TILE));
-      last = Math.max(first, Math.ceil((y + h) / TILE) - 1);
-      if (depth > 0) {
-        first = Math.max(first, clips[depth * 2 - 2]);
-        last = Math.min(last, clips[depth * 2 - 1]);
-      }
-      if (kind === CLIP && depth < MAX_CLIPS) {
-        clips[depth * 2] = first;
-        clips[depth * 2 + 1] = last;
-        depth++;
-      }
-    }
-    visit(c, first, last, words[c * 12 + 11]);
   }
 }
 
@@ -123,11 +95,11 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       const response = await fetch("/tray.wasm");
       return WebAssembly.instantiate(await response.arrayBuffer(), imports);
     });
+  const painter = new Worker(new URL("./paint.js", import.meta.url), {type: "module"});
+  painter.postMessage({font: {family: FAMILY, url: new URL(FONT.url, location.href).href, weight: FONT.weight}});
   const [{instance}] = await Promise.all([streamed, loadFont()]);
   const kit = instance.exports;
   memory = kit.memory;
-
-  const draw = drawer(family);
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const note = fields[0];
@@ -148,7 +120,24 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let laid = {width: 0, density: 0, header: {count: 0, height: 0, background: 0, generation: 0, at: 0},
               keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, key}
-  let drawn = {look: "", hashes: new Uint32Array(0), commands: []}; // what the dock's canvas shows
+  let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows, or is to
+  // The request being assembled, and the one the worker is drawing:
+  // {id, content, tiles, dock, shown: what to change in the page with its
+  // answer}.
+  let assembling = null;
+  let inFlight = null;
+  let requests = 0;
+  // Updates given, the last a layout took in, and the last the page shows,
+  // with the promises waiting on one.
+  let given = 0, taken = 0, showing = 0;
+  const waiting = [];
+  const shownUpTo = (update) => {
+    showing = Math.max(showing, update);
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      if (waiting[i].update <= showing) waiting.splice(i, 1)[0].done();
+    }
+  };
+  const dockRenderer = dock.getContext("bitmaprenderer");
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
   let tallest = {width: 0, height: 0};
@@ -202,13 +191,17 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     });
   };
 
-  // Draws the tiles in view that do not show what they should, and the
+  // The request this frame or event adds to.
+  const assemble = () => (assembling ??= {id: ++requests, tiles: [], shown: []});
+
+  // Asks for the tiles in view that do not show what they should, and the
   // nearest such tile near it, and lets the far ones go.
   function placeTiles() {
     const top = scrolled, bottom = top + viewport.height;
     const count = Math.ceil(laid.header.height / TILE);
     for (const [i, tile] of live) {
       if (i >= count || (i + 1) * TILE < top - KEEP || i * TILE > bottom + KEEP) {
+        tile.renderer.transferFromImageBitmap(null);
         tile.canvas.width = tile.canvas.height = 0;
         tile.canvas.remove();
         live.delete(i);
@@ -218,45 +211,59 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const last = Math.min(count - 1, Math.floor((bottom + AHEAD) / TILE));
     const key = (i) => laid.keys[i] ?? laid.blank;
     const away = (i) => Math.max(0, top - (i + 1) * TILE, i * TILE - bottom);
+    const asked = new Set(assembling?.tiles.map((t) => t.index));
     const stale = [];
     for (let i = first; i <= last; i++) {
-      if (live.get(i)?.key !== key(i)) stale.push(i);
+      if (live.get(i)?.key !== key(i) && !asked.has(i)) stale.push(i);
     }
     stale.sort((a, b) => away(a) - away(b));
     const now = stale.filter((i, n) => n === 0 || away(i) === 0);
-    now.forEach((i) => drawTile(i, key(i)));
-    if (stale.length > now.length) request(TILES);
+    if (now.length > 0) assemble().tiles.push(...now.map((index) => ({index, key: key(index)})));
+    if (stale.length > now.length) wanted |= TILES;
   }
 
-  function drawTile(i, key) {
+  // Shows tile I's BITMAP, drawn for KEY, unless it has gone far meanwhile.
+  function showTile(i, key, bitmap) {
+    const top = scrolled, bottom = top + viewport.height;
+    if ((i + 1) * TILE < top - KEEP || i * TILE > bottom + KEEP) {
+      bitmap.close();
+      return;
+    }
     let tile = live.get(i);
     if (tile === undefined) {
       const canvas = document.createElement("canvas");
       canvas.style.cssText = `top:${i * TILE}px;height:${TILE}px`;
       tiles.append(canvas);
-      tile = {canvas, key: ""};
+      tile = {canvas, renderer: canvas.getContext("bitmaprenderer"), key: ""};
       live.set(i, tile);
     }
-    const commands = [];
-    eachTile(memory, laid.header, (c, first, last) => {
-      if (first <= i && i <= last) commands.push(readCommand(memory, laid.header, c));
-    });
-    draw(tile.canvas, commands, laid.header.background, i * TILE, laid.width, TILE, laid.density);
+    if (tile.canvas.width !== bitmap.width || tile.canvas.height !== bitmap.height) {
+      tile.canvas.width = bitmap.width;
+      tile.canvas.height = bitmap.height;
+    }
+    tile.renderer.transferFromImageBitmap(bitmap);
     tile.key = key;
   }
 
   function layout() {
     const header = readHeader(memory, kit.kit_layout(width()));
+    const request = assemble();
+    const update = taken;
+    request.shown.push(() => shownUpTo(update));
     if (header.generation !== laid.header.generation || width() !== laid.width || density() !== laid.density) {
       laid = {width: width(), density: density(), header, ...tileKeys(header)};
-      const height = `${header.height}px`;
-      if (content.style.height !== height) content.style.height = height;
+      request.content = {...copyCommands(memory, header), background: header.background,
+                         width: laid.width, density: laid.density, tile: TILE};
       // Where the browser will hold the scroll in content this tall.
       scrolled = Math.max(0, Math.min(scrolled, header.height - viewport.height));
-      paint();
+      const height = `${header.height}px`;
+      request.shown.push(() => {
+        if (content.style.height !== height) content.style.height = height;
+        paint();
+      });
       placeTiles();
     }
-    showTree();
+    request.shown.push(showTree);
   }
 
   // Each tile's key, from the width, the density, the background and the
@@ -265,7 +272,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const count = Math.ceil(header.height / TILE);
     const a = new Uint32Array(count).fill(2166136261), b = new Uint32Array(count).fill(0x9e3779b9);
     const n = new Uint32Array(count);
-    eachTile(memory, header, (c, first, last, hash) => {
+    const words = new Uint32Array(memory.buffer, header.at, header.count * 12);
+    eachTile(words, header.count, TILE, (c, first, last, hash) => {
       for (let i = first; i <= last && i < count; i++) {
         a[i] = Math.imul(a[i] ^ hash, 16777619);
         b[i] = Math.imul(b[i] ^ hash, 2246822519) ^ (b[i] >>> 15);
@@ -275,32 +283,6 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const blank = `${width()} ${density()} ${header.background}`;
     const keys = Array.from(n, (drawn, i) => (drawn ? `${blank} ${a[i]}:${b[i]}:${drawn}` : blank));
     return {keys, blank};
-  }
-
-  // The part of the dock that differs between what WAS drawn and COMMANDS
-  // with HASHES: the boxes of the commands that are new, and of those that
-  // are gone; null for all of it when a clip is among them. A command the
-  // same before and after is the same wherever it falls in the order, as
-  // the dock does not reorder what it draws.
-  function changed(was, commands, hashes) {
-    const before = new Map();
-    was.hashes.forEach((hash, i) => before.set(hash, [...(before.get(hash) ?? []), was.commands[i]]));
-    const boxes = [];
-    hashes.forEach((hash, i) => {
-      const same = before.get(hash);
-      if (same?.length) same.pop();
-      else boxes.push(commands[i]);
-    });
-    for (const gone of before.values()) boxes.push(...gone);
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const c of boxes) {
-      if (c.kind === CLIP || c.kind === UNCLIP) return null;
-      x0 = Math.min(x0, c.x);
-      y0 = Math.min(y0, c.y);
-      x1 = Math.max(x1, c.x + c.w);
-      y1 = Math.max(y1, c.y + c.h);
-    }
-    return x1 > x0 ? {x: x0, y: y0, w: x1 - x0, h: y1 - y0} : {x: 0, y: 0, w: 0, h: 0};
   }
 
   // The mirror follows the tree when it changed: a layout that moves
@@ -314,32 +296,70 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     mirrorTree(memory, at);
   }
 
-  // Draws the dock: laid out again, or as the layout this frame left it.
+  // Asks for the dock to be drawn: laid out again, or as the layout this
+  // frame left it.
   function drawDock(laidOut) {
     const at = laidOut && docked !== null ? docked : (docked = kit.kit_dock());
     const header = readHeader(memory, at);
     const hashes = readHashes(memory, header);
     const look = `${laid.width} ${laid.density} ${header.background} ${header.height}`;
     if (look !== drawn.look || !same(hashes, drawn.hashes)) {
-      const frame = readFrame(memory, at);
-      const height = `${frame.height}px`;
-      if (dock.style.height !== height) dock.style.height = height;
-      const dirty = look === drawn.look ? changed(drawn, frame.commands, hashes) : null;
-      draw(dock, frame.commands, frame.background, 0, laid.width, frame.height, laid.density, dirty);
-      drawn = {look, hashes, commands: frame.commands};
+      assemble().dock = {...copyCommands(memory, header), hashes: hashes.slice().buffer,
+                         background: header.background, height: header.height,
+                         width: laid.width, density: laid.density};
+      drawn = {look, hashes};
     }
     const wake = kit.kit_wake();
     if (wake === 0) request(DOCK);
     else if (wake > 0) timer = setTimeout(() => request(DOCK), wake);
   }
 
+  // Sends the request assembled, or, when it draws nothing, shows its
+  // layout now.
+  function send() {
+    const request = assembling;
+    assembling = null;
+    if (request === null) return;
+    if (!request.content && request.tiles.length === 0 && !request.dock) {
+      request.shown.forEach((show) => show());
+      return;
+    }
+    inFlight = request;
+    const {id, content: sent, tiles: asked, dock: docking} = request;
+    const moved = [sent?.words, sent?.text, docking?.words, docking?.text, docking?.hashes].filter(Boolean);
+    painter.postMessage({id, content: sent, tiles: asked, dock: docking}, moved);
+  }
+
+  // The worker's answer: its bitmaps, and the layout they show, together.
+  painter.onmessage = ({data}) => {
+    const request = inFlight;
+    inFlight = null;
+    for (const {index, key, bitmap} of data.tiles) showTile(index, key, bitmap);
+    if (data.dock) {
+      const height = `${request.dock.height}px`;
+      if (dock.style.height !== height) dock.style.height = height;
+      if (dock.width !== data.dock.width || dock.height !== data.dock.height) {
+        dock.width = data.dock.width;
+        dock.height = data.dock.height;
+      }
+      dockRenderer.transferFromImageBitmap(data.dock);
+    }
+    request?.shown.forEach((show) => show());
+    if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
+  };
+
   function frame() {
     raf = null;
+    // A layout while the worker draws the last would change the mirror
+    // before its bitmaps show: the answer runs this again.
+    if (inFlight !== null) return;
     let parts = wanted;
     wanted = 0;
     if (viewed) {
       viewed = false;
+      taken = given;
       if (write()) parts |= CONTENT;
+      else shownUpTo(taken);
     }
     if (parts & (CONTENT | DOCK)) {
       const sample = level();
@@ -348,6 +368,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (parts & CONTENT) layout();
     else if (parts & TILES) placeTiles();
     if (parts & (CONTENT | DOCK)) drawDock((parts & CONTENT) !== 0);
+    send();
   }
 
   function request(parts) {
@@ -356,7 +377,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       clearTimeout(timer);
       timer = null;
     }
-    raf ??= requestAnimationFrame(frame);
+    if (inFlight === null) raf ??= requestAnimationFrame(frame);
   }
 
   // The keyboard is up while the note field has focus and the visual
@@ -377,17 +398,29 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     }
   }
 
+  // Asks for the tiles a scroll or a resize brought near, now, or once the
+  // request in flight is answered.
+  function retile() {
+    if (inFlight !== null) {
+      wanted |= TILES;
+      return;
+    }
+    placeTiles();
+    send();
+    if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
+  }
+
   function resized() {
     viewport = {width: document.documentElement.clientWidth, height: scroller.clientHeight};
     scrolled = scroller.scrollTop;
     checkKeyboard();
     if (width() !== laid.width || density() !== laid.density) request(CONTENT);
-    else placeTiles();
+    else retile();
   }
 
   scroller.addEventListener("scroll", () => {
     scrolled = scroller.scrollTop;
-    placeTiles();
+    retile();
   }, {passive: true});
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
@@ -405,11 +438,19 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     update(next) {
       view = next;
       viewed = true;
+      given += 1;
       request(0);
+    },
+    /** Resolves once the page shows the last update given, laid out and
+     *  drawn. */
+    shown() {
+      const update = given;
+      return update <= showing ? Promise.resolve() : new Promise((done) => waiting.push({update, done}));
     },
     /** Lays out and draws now. */
     frame() {
       cancelAnimationFrame(raf);
+      raf = null;
       wanted |= CONTENT;
       frame();
     },

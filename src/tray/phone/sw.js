@@ -13,11 +13,11 @@
 
 import {drain} from "./upload.js";
 
-const VERSION = 2;
+const VERSION = 3;
 const CACHE = `tray-shell-${VERSION}`;
 const SHELL = [
   "/index.html", "/app.css", "/app.js", "/record.js", "/queue.js", "/upload.js", "/id.js",
-  "/host.js", "/draw.js", "/tree.js", "/state.js", "/tray.wasm", "/cantarell.woff2",
+  "/host.js", "/draw.js", "/paint.js", "/tree.js", "/state.js", "/tray.wasm", "/cantarell.woff2",
   "/cantarell-OFL.txt", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png",
   "/icon-maskable-192.png", "/icon-maskable-512.png",
 ];

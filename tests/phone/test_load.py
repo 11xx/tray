@@ -69,10 +69,11 @@ def test_a_warm_open_draws_without_waiting_on_the_network(phone):
 def test_every_module_is_preloaded():
     """index.html preloads the screen module and every script module the
     page imports, so they download together instead of each after the one
-    that imports it. Rejects a module added to the page that loads late."""
+    that imports it; the workers' own modules load in their workers. Rejects
+    a module added to the page that loads late."""
     page = (PHONE / "index.html").read_text()
     preloaded = set(re.findall(r'<link rel="modulepreload" href="/([^"]+)">', page))
-    modules = {path.name for path in PHONE.glob("*.js")} - {"sw.js"}
+    modules = {path.name for path in PHONE.glob("*.js")} - {"sw.js", "paint.js"}
     assert preloaded == modules
     assert '<link rel="preload" href="/tray.wasm" as="fetch"' in page
 

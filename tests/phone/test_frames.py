@@ -17,7 +17,7 @@ KEYBOARD_HEIGHT = 400  # the viewport left above an emulated keyboard
 
 PROBE = r"""
 (() => {
-  const probe = window.__probe = {calls: {}, drawn: []};
+  const probe = window.__probe = {calls: {}, drawn: [], texts: []};
   const count = (name) => { probe.calls[name] = (probe.calls[name] ?? 0) + 1; };
   const counted = (name, fn) => function (...args) { count(name); return fn.apply(this, args); };
   const wrapInstance = (instance) => {
@@ -38,20 +38,40 @@ PROBE = r"""
       return {module: made.module, instance: wrapInstance(made.instance)};
     };
   }
-  const canvas = CanvasRenderingContext2D.prototype;
-  for (const name of ["fillRect", "clearRect", "fill", "stroke", "fillText", "drawImage"]) {
-    const fn = canvas[name];
-    canvas[name] = function (...args) {
-      count("draw");
-      const where = this.canvas.id || `tile ${this.canvas.style.top}`;
-      // A draw clears its canvas, or the part it draws again, once.
-      if (name === "fillRect") probe.drawn.push(where);
-      return fn.apply(this, args);
-    };
-  }
+  // A canvas the page shows is drawn when a bitmap is handed to it.
+  const show = ImageBitmapRenderingContext.prototype.transferFromImageBitmap;
+  ImageBitmapRenderingContext.prototype.transferFromImageBitmap = function (bitmap) {
+    if (bitmap) probe.drawn.push(this.canvas.id || `tile ${this.canvas.style.top}`);
+    return show.call(this, bitmap);
+  };
+  // The drawing in a worker is counted there, before the worker's own
+  // module runs, and reported here: each drawing call, and each text drawn
+  // with the height of the canvas it is drawn on.
+  const inWorker = `
+    const report = new BroadcastChannel("probe");
+    const context = OffscreenCanvasRenderingContext2D.prototype;
+    for (const name of ["fillRect", "clearRect", "fill", "stroke", "fillText", "drawImage"]) {
+      const fn = context[name];
+      context[name] = function (...args) {
+        report.postMessage(name === "fillText" ? {text: args[0], height: this.canvas.height} : {});
+        return fn.apply(this, args);
+      };
+    }`;
+  new BroadcastChannel("probe").onmessage = ({data}) => {
+    count("draw");
+    if (data.text !== undefined) probe.texts.push(data);
+  };
+  const Worker = window.Worker;
+  const blob = (source) => URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
+  window.Worker = function (url, options) {
+    const real = new URL(url, location.href).href;
+    return new Worker(blob(`import "${blob(inWorker)}"; import "${real}";`), options);
+  };
 })();
 """
-RESET = "window.__probe.calls = {}; window.__probe.drawn = []"
+RESET = (
+    "window.__probe.calls = {}; window.__probe.drawn = []; window.__probe.texts = []"
+)
 SEEN = "({calls: window.__probe.calls, drawn: window.__probe.drawn})"
 LAYOUT = ("kit_layout", "kit_frame")  # the module's layout, by either name
 SCROLLER = "document.getElementById('scroller')"
@@ -176,7 +196,7 @@ def test_a_fling_draws_only_the_tiles_it_brings_near(phone):
     p = open_phone(phone, items=20, long=True, queue=12)
     before = set(p.browser.evaluate(LIVE_TILES))
     p.browser.evaluate(RESET)
-    assert fling(p, 540) > HEIGHT
+    assert fling(p, 720) > HEIGHT
     seen = p.browser.evaluate(SEEN)
     assert not [
         name for name in seen["calls"] if name in LAYOUT or name.startswith("measure")
@@ -254,22 +274,15 @@ def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
     destinations' names are not drawn again. Rejects the whole dock
     redrawn every frame."""
     p = open_phone(phone, items=2, destinations=["arc", "karst", "garden"])
-    p.browser.evaluate(
-        """(() => {
-             const texts = window.__dockTexts = [];
-             const fillText = CanvasRenderingContext2D.prototype.fillText;
-             CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
-               if (this.canvas.id === 'dock') texts.push(text);
-               return fillText.call(this, text, ...rest);
-             };
-           })()"""
-    )
     p.press("Start recording")
     p.browser.wait_for("document.body.dataset.recording === 'true'")
     time.sleep(0.5)
-    p.browser.evaluate("window.__dockTexts.length = 0")
+    p.browser.evaluate(RESET)
     time.sleep(1)
-    texts = p.browser.evaluate("window.__dockTexts")
+    texts = p.browser.evaluate(
+        """window.__probe.texts.filter((t) => t.height === document.getElementById('dock').height)
+             .map((t) => t.text)"""
+    )
     p.press("Stop recording")
     assert texts, "the timer is drawn as it changes"
     assert not {"arc", "karst", "garden"} & set(texts), texts
