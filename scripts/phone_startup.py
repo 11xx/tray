@@ -11,9 +11,9 @@ times and its network shaped like a slow 4G link, 150 ms round trips and
 shaped too. The page holds 20 recent items. For each
 run it records, from the navigation's start:
 
-- first frame: when the first tile is drawn, the module having laid the
-  screen out;
-- recent shown: when the first recent row's text is drawn;
+- first frame: when the page first shows a drawn bitmap, the module having
+  laid the screen out;
+- recent shown: when the page first shows a recent row;
 - ready: when the app marks itself ready (data-ready);
 - every file the page fetched, with its bytes on the wire and decoded, and
   whether the service worker answered it.
@@ -45,16 +45,26 @@ GPU = ["--enable-gpu", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 SLOW_4G = (0.150, 1.6e6 / 8)
 WORDS = "we went over the garden plan again and moved the beans to the south fence "
 
-# When the first canvas text is drawn, and the first recent row's.
+# When the page first shows a drawn bitmap, and when it first shows a recent
+# row: the drawing worker's bitmaps reach the page's canvases, and the
+# mirror's nodes change, in the task that shows them, so a check after that
+# task sees the row whose bitmap it showed.
 PROBE = r"""
 (() => {
   const marks = window.__marks = {};
-  const fillText = CanvasRenderingContext2D.prototype.fillText;
-  CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
-    const now = performance.now();
-    marks.firstText ??= now;
-    if (typeof text === "string" && text.startsWith("Note ")) marks.recent ??= now;
-    return fillText.call(this, text, ...rest);
+  const shown = () => {
+    marks.firstText ??= performance.now();
+    if (marks.recent === undefined) {
+      queueMicrotask(() => {
+        const rows = document.querySelectorAll("#tree button");
+        if ([...rows].some((row) => row.textContent.startsWith("Note "))) marks.recent ??= performance.now();
+      });
+    }
+  };
+  const transfer = ImageBitmapRenderingContext.prototype.transferFromImageBitmap;
+  ImageBitmapRenderingContext.prototype.transferFromImageBitmap = function (bitmap) {
+    shown();
+    return transfer.call(this, bitmap);
   };
   document.addEventListener("DOMContentLoaded", () => {
     new MutationObserver(() => {
