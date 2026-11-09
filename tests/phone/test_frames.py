@@ -10,7 +10,7 @@ import math
 import time
 
 import pytest
-from conftest import control
+from conftest import control, listed
 
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
 KEYBOARD_HEIGHT = 400  # the viewport left above an emulated keyboard
@@ -19,12 +19,18 @@ PROBE = r"""
 (() => {
   const probe = window.__probe = {calls: {}, drawn: [], texts: []};
   const count = (name) => { probe.calls[name] = (probe.calls[name] ?? 0) + 1; };
-  const counted = (name, fn) => function (...args) { count(name); return fn.apply(this, args); };
+  const counted = (name, fn) => function (...args) {
+    count(name);
+    return (probe.answered[name] = fn.apply(this, args));
+  };
+  // Each export's last answer, and the module's memory, to read them in.
+  probe.answered = {};
   const wrapInstance = (instance) => {
     const exports = {};
     for (const [name, value] of Object.entries(instance.exports)) {
       exports[name] = typeof value === "function" ? counted(name, value) : value;
     }
+    probe.memory = instance.exports.memory;
     return {exports};
   };
   for (const way of ["instantiate", "instantiateStreaming"]) {
@@ -168,10 +174,13 @@ def module_calls(calls):
 
 
 def test_a_scroll_costs_the_main_thread_nothing(phone):
-    """With the state unchanged and every tile near the viewport drawn, a
-    programmatic scroll and a touch fling, down and back, call nothing in
-    the module (no layout, no measure_text) and draw nothing on any canvas.
-    Rejects a screen laid out and redrawn on each scroll."""
+    """With the state unchanged, every tile near the viewport drawn, and the
+    scroll within half the recent list's reach of its window's edges (here
+    the whole list is in it), a programmatic scroll and a touch fling, down
+    and back, call nothing in the module (no layout, no measure_text) and
+    draw nothing on any canvas. Rejects a screen laid out and redrawn on
+    each scroll; a scroll nearer the window's edge moves the window, which
+    test_list.py bounds."""
     p = open_phone(phone, items=8)
     end = p.browser.evaluate(f"{SCROLLER}.scrollHeight - {SCROLLER}.clientHeight")
     assert end > 200
@@ -289,15 +298,15 @@ def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
 
 
 def test_show_older_items_adds_a_few_rows_a_frame(phone):
-    """Show older items shows the page it fetched over several display
+    """Show older items lengthens the list it fetched over several display
     frames, no frame adding more than four rows, until the whole page is
-    shown. Rejects a frame that lays out and measures a whole page of new
+    in it. Rejects a frame that lays out and measures a whole page of new
     rows at once."""
     p = phone()
     for n in range(40):
         p.note(f"older note {n}")
     p.open()
-    rows = "document.querySelectorAll('#tree li').length"
+    rows = listed()
     p.browser.wait_for(f"{rows} === 20", what="the first page")
     p.browser.evaluate(
         f"""(() => {{

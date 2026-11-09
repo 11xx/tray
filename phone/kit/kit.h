@@ -77,6 +77,11 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   The accessibility tree of the last layout: the content's nodes, with
  *   the dock's in their place in the reading order.
  *
+ * kit_sections() -> kit_sections_header *
+ *   The last layout's sections (ui_sections), top to bottom: where each
+ *   lies in the content, and the recent row it shows, so the host can
+ *   place the rows the state block leaves out.
+ *
  * kit_field_rect(field) -> float[4]
  *   x, y, width and height of a native field in the last layout, in content
  *   coordinates; all zero while the field is not shown. The content's
@@ -113,6 +118,7 @@ struct tray_state *kit_state(void);
 const struct kit_frame_header *kit_layout(float width);
 const struct kit_frame_header *kit_dock(void);
 const struct kit_tree_header *kit_tree(void);
+const struct kit_sections_header *kit_sections(void);
 const float *kit_field_rect(uint32_t field);
 uint32_t kit_activate(uint32_t node);
 uint32_t kit_press(uint32_t node, uint32_t down);
@@ -185,9 +191,11 @@ typedef struct kit_node {      /* 48 bytes */
     float x, y, w, h;          /* 16: content coordinates */
     uint32_t name;             /* 32: address of its accessible name, UTF-8 */
     uint32_t length;           /* 36 */
-    uint32_t hash;             /* 40: of its role, flags, key and name's bytes: the
-                                      same for nodes the mirror shows alike, wherever */
-    uint32_t reserved;         /* 44 */
+    uint32_t hash;             /* 40: of its role, flags, key, position and name's
+                                      bytes: the same for nodes the mirror shows alike,
+                                      wherever */
+    uint32_t position;         /* 44: an item's place in its list, from 1; a list's
+                                      count of items in all, built or not; else 0 */
 } kit_node;
 
 typedef struct kit_tree_header { /* 8 bytes, then count nodes, parents first */
@@ -195,6 +203,17 @@ typedef struct kit_tree_header { /* 8 bytes, then count nodes, parents first */
     uint32_t hash;               /* of the nodes, their names' bytes for their
                                     addresses; the same for trees that read the same */
 } kit_tree_header;
+
+typedef struct kit_section_box { /* 16 bytes */
+    float top, height;           /* in the content */
+    uint32_t row;                /* the recent row it shows, or KIT_NO_ROW */
+    uint32_t reserved;
+} kit_section_box;
+
+typedef struct kit_sections_header { /* 8 bytes, then count kit_section_boxes */
+    uint32_t count;
+    uint32_t reserved;
+} kit_sections_header;
 
 /* Native fields, by kit_field_rect's argument. */
 enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELDS = 2 };
@@ -229,9 +248,17 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
  * detail first, then the expanded row's body, targets and note within
  * KIT_BODY bytes of their own, then each free text cut to a line or two, so
  * free text is what a full pool cuts short. Offsets are from the block's
- * start and are checked below. */
+ * start and are checked below.
+ *
+ * The recent list may be any length; the block holds its window, the rows
+ * near the viewport, at most KIT_RECENT of them: recent_count rows from row
+ * recent_first, of recent_total in all. The rows before the window and
+ * after it are laid out as room alone, recent_before and recent_after
+ * pixels tall, so a layout costs the same however long the list is. Every
+ * folded row is as tall as every other, and the host learns that height,
+ * and the open row's, from kit_sections. */
 
-enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 100, KIT_BODY = 16384, KIT_POOL = 98304 };
+enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 128, KIT_BODY = 16384, KIT_POOL = 98304 };
 
 typedef struct kit_text { uint32_t at, length; } kit_text; /* bytes pool[at .. at + length) */
 
@@ -245,6 +272,7 @@ enum kit_flags {
     KIT_OFFLINE = 64,        /* the service could not be reached for recent */
     KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
+    KIT_OPEN_BEFORE = 512,   /* the row just before the window is shown whole */
 };
 
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
@@ -292,15 +320,19 @@ typedef struct tray_state {
     uint32_t status_error;                     /*   96: 1 when status reports a failure */
     uint32_t queue_count;                      /*  100 */
     kit_queue_row queue[KIT_QUEUE];            /*  104 */
-    uint32_t recent_count;                     /* 1256 */
-    int32_t expanded;                          /* 1260: the recent row shown whole, or -1 */
-    kit_recent_row recent[KIT_RECENT];         /* 1264 */
-    kit_text body;                             /* 8464: the expanded row's whole text */
-    kit_text stamp;                            /* 8472: its date and time in full */
-    uint32_t body_state;                       /* 8480: kit_body */
-    uint32_t reserved;                         /* 8484 */
-    char pool[KIT_POOL];                       /* 8488 */
-} tray_state;                                  /* 106792 bytes */
+    uint32_t recent_count;                     /*   1256: the window's rows */
+    int32_t expanded;                          /*   1260: the window's row shown whole, or -1 */
+    kit_recent_row recent[KIT_RECENT];         /*   1264: the window */
+    kit_text body;                             /*  10480: the expanded row's whole text */
+    kit_text stamp;                            /*  10488: its date and time in full */
+    uint32_t body_state;                       /*  10496: kit_body */
+    uint32_t recent_first;                     /*  10500: the list's row the window starts at */
+    uint32_t recent_total;                     /*  10504: the list's rows in all */
+    float recent_before;                       /*  10508: the height of the rows before the window */
+    float recent_after;                        /*  10512: the height of the rows after it */
+    uint32_t reserved;                         /*  10516 */
+    char pool[KIT_POOL];                       /*  10520 */
+} tray_state;                                  /* 108824 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -310,11 +342,15 @@ KIT_CHECK(queue, 104);
 KIT_CHECK(recent_count, 1256);
 KIT_CHECK(expanded, 1260);
 KIT_CHECK(recent, 1264);
-KIT_CHECK(body, 8464);
-KIT_CHECK(stamp, 8472);
-KIT_CHECK(body_state, 8480);
-KIT_CHECK(pool, 8488);
-_Static_assert(sizeof(tray_state) == 106792, "tray_state size");
+KIT_CHECK(body, 10480);
+KIT_CHECK(stamp, 10488);
+KIT_CHECK(body_state, 10496);
+KIT_CHECK(recent_first, 10500);
+KIT_CHECK(recent_total, 10504);
+KIT_CHECK(recent_before, 10508);
+KIT_CHECK(recent_after, 10512);
+KIT_CHECK(pool, 10520);
+_Static_assert(sizeof(tray_state) == 108824, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");
@@ -338,9 +374,12 @@ enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
  * a section moved to another row has its actions renamed to match. Each
  * section is declared into a layout Clay has open, as one element with the
  * id "section". The section that calls scene_dock is the one the dock's
- * controls follow in the reading order. */
+ * controls follow in the reading order. A section's position is the list
+ * place its nodes' positions count from, or 0: a section moved to another
+ * place has its nodes' positions moved with it, so a row's key need not
+ * hold its place in the list. */
 enum { KIT_NO_ROW = 0xffffffffu };
-typedef struct kit_section { uint64_t key; uint32_t row; } kit_section;
+typedef struct kit_section { uint64_t key; uint32_t row, position; } kit_section;
 uint32_t ui_sections(const tray_state *state, float width);
 kit_section ui_section_key(uint32_t i);
 void ui_section(uint32_t i);
@@ -361,9 +400,15 @@ int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t actio
                    Clay_ElementId id);
 /* A node, keyed by ID, that holds nodes of the sections after its own:
  * those that name KIT_SPAN as their parent, up to the next span. Its box
- * is the smallest that holds theirs. */
+ * is the smallest that holds theirs and the sections that call
+ * scene_in_span. Answers its index. */
 enum { KIT_SPAN = -2 };
-void scene_span(uint32_t role, Clay_String name, Clay_ElementId id);
+int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id);
+/* The section being declared lies in the open span, which holds it whole,
+ * as it holds rows the section stands in for. */
+void scene_in_span(void);
+/* NODE's position (kit_node). */
+void scene_position(int32_t node, uint32_t position);
 /* KEY with LENGTH bytes at BYTES folded into it, for a section's key. */
 uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length);
 /* The native field FIELD, labelled NAME, is at element ID of the content: a

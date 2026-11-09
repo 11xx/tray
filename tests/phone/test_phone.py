@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import control, mirrored_text
+from conftest import control, listed, mirrored_text
 
 from tray.store import NOTE_SCHEMA
 
@@ -538,12 +538,12 @@ def test_a_recent_row_opens_to_its_whole_text_and_older_pages_load(phone):
     p.browser.wait_for(f"{expanded} === 'false'")
     assert not p.browser.evaluate(f"{mirrored_text()}.includes({json.dumps(body)})")
 
-    rows = "document.querySelectorAll('#tree li').length"
-    assert p.browser.evaluate(rows) == 20
+    assert p.browser.evaluate(listed()) == 20
     p.press("Show older items")
-    p.browser.wait_for(f"{rows} === 25", what="the older page")
+    p.browser.wait_for(f"{listed()} === 25", what="the older page")
     p.browser.wait_for(f"!{control('Show older items')}", what="the control to go")
-    assert p.browser.evaluate(f"!!{control('older note 0')}")
+    p.browser.evaluate("document.getElementById('scroller').scrollTo(0, 1e9)")
+    p.browser.wait_for(f"!!{control('older note 0')}", what="the oldest row")
 
 
 def test_a_refresh_fetched_before_older_rows_were_shown_keeps_them(phone):
@@ -569,13 +569,12 @@ def test_a_refresh_fetched_before_older_rows_were_shown_keeps_them(phone):
            })()"""
     )
     p.open()
-    rows = "document.querySelectorAll('#tree li').length"
-    p.browser.wait_for(f"{rows} === 20", what="the first page")
+    p.browser.wait_for(f"{listed()} === 20", what="the first page")
     time.sleep(0.5)
     p.browser.evaluate("window.__hold = true")
     p.note("written during the refresh")
     time.sleep(0.3)
     p.press("Show older items")
-    p.browser.wait_for(f"{rows} >= 40", what="the older page")
+    p.browser.wait_for(f"{listed()} >= 40", what="the older page")
     time.sleep(2)
-    assert p.browser.evaluate(rows) >= 40
+    assert p.browser.evaluate(listed()) >= 40

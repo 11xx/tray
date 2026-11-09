@@ -33,11 +33,23 @@
 // and the native field in it together. One request is in flight at a
 // time; a layout waits for the answer before it lays out again.
 //
+// The recent list may be any length: the state block holds its window,
+// the rows within REACH of the viewport, above and below, and the room the
+// rest take (kit.h). Every folded row is as tall as the next, and the open
+// row's height is known once it has been laid out, so the host places
+// every row without laying it out. A scroll that stays clear of the
+// window's edges by half the reach does nothing more than a scroll does;
+// one that comes nearer moves the window, which lays out only the rows it
+// brings in and moves the rest. The window follows focus as it follows
+// the scroll: the browser brings a focused row into view, keyboard focus
+// and a screen reader's alike, and the window holds the rows a reach
+// beyond it.
+//
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
 import {copyCommands, eachTile, readHashes, readHeader, same} from "./draw.js";
-import {FLAGS, STATE_SIZE, writeState} from "./state.js";
+import {FLAGS, RECENT, STATE_SIZE, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
 const FAMILY = "Tray";
@@ -52,6 +64,12 @@ const CONTENT = 1, DOCK = 2, TILES = 4; // kit_press's answer, and the parts to 
 // How long a pointer rests on a control before it is drawn pressed: a touch
 // that starts a scroll is cancelled sooner, and so costs no layout.
 const PRESS_DELAY = 100;
+// The recent window reaches this far past the viewport, above and below:
+// two viewports, and no less than REACH_LEAST.
+const REACH_LEAST = 1200;
+// A folded row's height until a layout has laid one out.
+const ROW_GUESS = 80;
+const NO_ROW = 0xffffffff;
 
 /** Loads the typeface; the platform's faces stand in when it cannot load. */
 async function loadFont() {
@@ -66,8 +84,9 @@ async function loadFont() {
 /** Starts the host. ELEMENTS: {tiles, the content's tile layer; dock, the
  *  dock's canvas; scroller; content, the scroller's content; tree, the
  *  mirror's root; fields: [the note textarea, the microphone select]}.
- *  ON_ACTION(action) carries out what an activation names; LEVEL() gives
- *  the meter's level, 0 to 1, or null when not recording. */
+ *  ON_ACTION(action, first) carries out what an activation names, FIRST
+ *  the recent list's row its window starts at; LEVEL() gives the meter's
+ *  level, 0 to 1, or null when not recording. */
 export async function startHost({tiles, dock, scroller, content, tree, fields}, onAction, level) {
   const family = `${FAMILY}, sans-serif`;
   const measurer = new OffscreenCanvas(1, 1).getContext("2d");
@@ -150,10 +169,96 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const width = () => viewport.width;
   const density = () => window.devicePixelRatio || 1;
 
+  // The recent list's rows as the last layout laid them out: where its
+  // first row would start, a folded row's height, and the open row's.
+  let rows = {top: 0, folded: 0, open: 0};
+  // The window as last written: {first, count, before}.
+  let windowed = {first: 0, count: 0, before: 0};
+  const reach = () => Math.max(2 * viewport.height, REACH_LEAST);
+
+  // Where row I of the list starts, from the list's top, with row
+  // EXPANDED open, or -1.
+  const rowTop = (i, expanded) => {
+    const folded = rows.folded || ROW_GUESS;
+    return i * folded + (expanded >= 0 && i > expanded ? (rows.open || folded) - folded : 0);
+  };
+  // The row at Y from the list's top.
+  const rowAt = (y, expanded) => {
+    const folded = rows.folded || ROW_GUESS;
+    if (expanded >= 0 && y >= rowTop(expanded + 1, expanded)) {
+      return expanded + 1 + Math.floor((y - rowTop(expanded + 1, expanded)) / folded);
+    }
+    return expanded >= 0 && y >= rowTop(expanded, expanded) ? expanded : Math.floor(y / folded);
+  };
+  // The rows of TOTAL within MARGIN of the viewport, at most RECENT of
+  // them, around the viewport's middle when more would be.
+  const windowFor = (total, expanded, margin) => {
+    if (total === 0) return {first: 0, count: 0};
+    const clamp = (i) => Math.max(0, Math.min(total - 1, i));
+    const top = scrolled - rows.top;
+    let first = clamp(rowAt(top - margin, expanded));
+    let last = clamp(rowAt(top + viewport.height + margin, expanded));
+    if (last - first + 1 > RECENT) {
+      first = clamp(rowAt(top + viewport.height / 2, expanded) - RECENT / 2);
+      last = Math.min(total - 1, first + RECENT - 1);
+    }
+    return {first, count: last - first + 1};
+  };
+  // Whether the window holds every row within half the reach of the
+  // viewport, and so need not move.
+  const holds = (total, expanded) => {
+    if (total === 0 || windowed.first + windowed.count > total) return total === windowed.count;
+    const near = windowFor(total, expanded, reach() / 2);
+    return near.first >= windowed.first && near.first + near.count <= windowed.first + windowed.count;
+  };
+
+  // VIEW with its recent list cut to the window.
+  const windowView = () => {
+    const items = view.recent ?? [];
+    const total = items.length, expanded = view.expanded ?? -1;
+    const at = holds(total, expanded) ? windowed : windowFor(total, expanded, reach());
+    const end = at.first + at.count;
+    const before = rowTop(at.first, expanded);
+    windowed = {first: at.first, count: at.count, before};
+    const open = expanded >= at.first && expanded < end ? expanded - at.first : -1;
+    return {
+      recent: items.slice(at.first, end).map(view.row ?? ((row) => row)),
+      recentFirst: at.first,
+      recentTotal: total,
+      recentBefore: before,
+      recentAfter: rowTop(total, expanded) - rowTop(end, expanded),
+      expanded: open,
+      flags: expanded === at.first - 1 && expanded >= 0 ? FLAGS.openBefore : 0,
+    };
+  };
+
+  // The rows' heights and place from the last layout. Answers whether they
+  // differ from what placed the window.
+  const measureRows = () => {
+    const at = kit.kit_sections();
+    const [count] = new Uint32Array(memory.buffer, at, 1);
+    const floats = new Float32Array(memory.buffer, at + 8, count * 4);
+    const words = new Uint32Array(memory.buffer, at + 8, count * 4);
+    const was = rows;
+    rows = {...rows};
+    let first = true;
+    for (let i = 0; i < count; i++) {
+      const row = words[i * 4 + 2];
+      if (row === NO_ROW) continue;
+      if (first) rows.top = floats[i * 4] - windowed.before;
+      first = false;
+      if (row + windowed.first === (view.expanded ?? -1)) rows.open = floats[i * 4 + 1];
+      else rows.folded = floats[i * 4 + 1];
+    }
+    return rows.top !== was.top || rows.folded !== was.folded || rows.open !== was.open;
+  };
+
   // Writes the state, and says whether it differs from what was written last.
   const write = () => {
-    const flags = (view.flags ?? 0) | (dark.matches ? FLAGS.dark : 0) | (still.matches ? FLAGS.reducedMotion : 0);
-    const size = writeState(memory, kit.kit_state(), {...view, flags});
+    const shown = windowView();
+    const flags = (view.flags ?? 0) | shown.flags | (dark.matches ? FLAGS.dark : 0) |
+                  (still.matches ? FLAGS.reducedMotion : 0);
+    const size = writeState(memory, kit.kit_state(), {...view, ...shown, flags});
     const now = new Uint32Array(memory.buffer, kit.kit_state(), Math.ceil(size / 4));
     let i = 0;
     if (written !== null && size === writtenSize) while (i < now.length && now[i] === written[i]) i++;
@@ -166,7 +271,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const mirrorTree = mirror(tree, (index) => {
     const action = kit.kit_activate(index);
     request(CONTENT);
-    if (action !== 0) onAction(action);
+    if (action !== 0) onAction(action, windowed.first);
   }, (index, down) => {
     const press = (on) => {
       pressed = on;
@@ -247,6 +352,11 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
 
   function layout() {
     const header = readHeader(memory, kit.kit_layout(width()));
+    // Rows taller or shorter than the window was placed by: place it again.
+    if (measureRows()) {
+      viewed = true;
+      wanted |= CONTENT;
+    }
     const request = assemble();
     const update = taken;
     request.shown.push(() => shownUpTo(update));
@@ -420,6 +530,10 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
 
   scroller.addEventListener("scroll", () => {
     scrolled = scroller.scrollTop;
+    if (!holds((view.recent ?? []).length, view.expanded ?? -1)) {
+      viewed = true;
+      wanted |= CONTENT;
+    }
     retile();
   }, {passive: true});
   window.addEventListener("resize", resized);

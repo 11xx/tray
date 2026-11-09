@@ -24,7 +24,7 @@ enum {
     CUT_STARTS = 512,
     MAX_LINES = 1024,
     MEASURE_WINDOW = 64, /* bytes of a paragraph a word is measured with */
-    MAX_SECTIONS = 128,
+    MAX_SECTIONS = 160,
     TEXT_STORE = 1 << 18, /* the bytes of the content's texts and names */
     LAYOUT_HEIGHT = 1 << 20,
     ARENA = 6 << 20,
@@ -83,12 +83,13 @@ static part dock = {.header = &dock_frame.header, .commands = dock_frame.command
 /* The content as laid out: its sections (lay_content below). */
 typedef struct section {
     uint64_t key;
-    uint32_t row;
+    uint32_t row, position;
     float top, height;
     uint32_t command, commands; /* its ranges in the store */
     uint32_t node, nodes;
     uint32_t text, texts;
     bool docks_here;
+    bool in_span; /* scene_in_span */
     bool field[KIT_FIELDS];
     float fields[KIT_FIELDS][4]; /* in the section */
 } section;
@@ -118,6 +119,7 @@ static struct {
     float width;          /* the last kit_layout's */
     uint32_t dock_at;     /* the content nodes before the dock's in the reading order */
     bool docks_here;      /* the section being declared called scene_dock */
+    bool in_span;         /* the section being declared called scene_in_span */
     bool spans[MAX_NODES]; /* the section's nodes made by scene_span */
     struct {
         kit_tree_header header;
@@ -387,10 +389,19 @@ void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementI
 
 void scene_dock(void) { scene.docks_here = true; }
 
-void scene_span(uint32_t role, Clay_String name, Clay_ElementId id) {
+int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id) {
     int32_t n = scene_node(role, 0, -1, 0, name, id);
     if (n >= 0 && (uint32_t)n < MAX_NODES && scene.at == &content) {
         scene.spans[n] = true;
+    }
+    return n;
+}
+
+void scene_in_span(void) { scene.in_span = true; }
+
+void scene_position(int32_t node, uint32_t position) {
+    if (node >= 0 && (uint32_t)node < scene.at->count) {
+        scene.at->nodes[node].position = position;
     }
 }
 
@@ -694,8 +705,8 @@ static char *keep_text(store *to, const char *chars, uint32_t length) {
 
 static uint32_t node_hash(const kit_node *n) {
     uint32_t h = 2166136261u;
-    uint32_t words[4] = {n->role, n->flags, n->key, n->length};
-    for (uint32_t w = 0; w < 4; w++) {
+    uint32_t words[5] = {n->role, n->flags, n->key, n->length, n->position};
+    for (uint32_t w = 0; w < 5; w++) {
         h = (h ^ words[w]) * 16777619u;
     }
     const uint8_t *b = (const uint8_t *)(uintptr_t)n->name;
@@ -712,6 +723,7 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
         return NULL;
     }
     scene.docks_here = false;
+    scene.in_span = false;
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         scene.field_shown[f] = false;
     }
@@ -720,9 +732,10 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
     ui_section(i);
     end(CLAY_ID("section"));
     section *d = &to->sections[to->count++];
-    *d = (section){.key = key.key, .row = key.row, .top = top, .height = content.header->height,
-                   .command = to->header.count, .node = to->node_count, .text = to->text_used,
-                   .docks_here = scene.docks_here};
+    *d = (section){.key = key.key, .row = key.row, .position = key.position, .top = top,
+                   .height = content.header->height, .command = to->header.count,
+                   .node = to->node_count, .text = to->text_used, .docks_here = scene.docks_here,
+                   .in_span = scene.in_span};
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
                                                   : (Clay_BoundingBox){0};
@@ -770,8 +783,10 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
     return d;
 }
 
-/* Section S of FROM copied to TO at TOP, its actions renamed for ROW. */
-static section *move_section(store *to, const store *from, const section *s, float top, uint32_t row) {
+/* Section S of FROM copied to TO at TOP, its actions renamed for ROW and
+ * its nodes' positions moved to count from POSITION. */
+static section *move_section(store *to, const store *from, const section *s, float top, uint32_t row,
+                             uint32_t position) {
     if (to->count == MAX_SECTIONS || to->header.count + s->commands > MAX_COMMANDS ||
         to->node_count + s->nodes > MAX_NODES) {
         fail(KIT_ERROR_TREE);
@@ -787,6 +802,7 @@ static section *move_section(store *to, const store *from, const section *s, flo
     *d = *s;
     d->top = top;
     d->row = row;
+    d->position = position;
     d->command = to->header.count;
     d->node = to->node_count;
     d->text = (uint32_t)(kept - to->text);
@@ -809,6 +825,10 @@ static section *move_section(store *to, const store *from, const section *s, flo
         if (action != 0 && s->row != KIT_NO_ROW && row != KIT_NO_ROW && (action & 0xff) == (s->row & 0xff)) {
             action = (action & ~0xffu) | (row & 0xff);
         }
+        if (node.position != 0 && s->position != 0 && position != s->position) {
+            node.position += position - s->position;
+            node.hash = node_hash(&node);
+        }
         to->parents[to->node_count] = from->parents[s->node + n];
         to->spans[to->node_count] = from->spans[s->node + n];
         to->actions[to->node_count] = action;
@@ -818,11 +838,13 @@ static section *move_section(store *to, const store *from, const section *s, flo
 }
 
 /* The content's nodes' parents in the content, and each span's box the
- * smallest that holds its nodes'. */
+ * smallest that holds its nodes' and the sections that lie in it. */
 static void join_nodes(store *to) {
     int32_t span = -1;
+    static int32_t holder[MAX_SECTIONS]; /* the span each section lies in, or -1 */
     for (uint32_t i = 0; i < to->count; i++) {
         const section *d = &to->sections[i];
+        holder[i] = d->in_span ? span : -1;
         for (uint32_t n = d->node; n < d->node + d->nodes; n++) {
             int32_t parent = to->parents[n];
             to->nodes[n].parent = parent == KIT_SPAN ? span : parent >= 0 ? (int32_t)d->node + parent : -1;
@@ -851,6 +873,22 @@ static void join_nodes(store *to) {
         outer->x = outer->x < inner->x ? outer->x : inner->x;
         outer->y = outer->y < inner->y ? outer->y : inner->y;
         outer->w = right - outer->x;
+        outer->h = bottom - outer->y;
+    }
+    for (uint32_t i = 0; i < to->count; i++) {
+        if (holder[i] < 0) {
+            continue;
+        }
+        kit_node *outer = &to->nodes[holder[i]];
+        const section *d = &to->sections[i];
+        if (outer->w == 0 && outer->h == 0) {
+            outer->w = to->width;
+            outer->y = d->top;
+            outer->h = d->height;
+            continue;
+        }
+        float bottom = outer->y + outer->h > d->top + d->height ? outer->y + outer->h : d->top + d->height;
+        outer->y = outer->y < d->top ? outer->y : d->top;
         outer->h = bottom - outer->y;
     }
 }
@@ -884,7 +922,8 @@ static void lay_content(float width) {
                 break;
             }
         }
-        same = same && found[i] == (int32_t)i && last->sections[i].row == keys[i].row;
+        same = same && found[i] == (int32_t)i && last->sections[i].row == keys[i].row &&
+               last->sections[i].position == keys[i].position;
     }
     if (same) {
         return;
@@ -896,7 +935,8 @@ static void lay_content(float width) {
     next->palette = palette;
     float top = 0;
     for (uint32_t i = 0; i < count; i++) {
-        section *d = found[i] >= 0 ? move_section(next, last, &last->sections[found[i]], top, keys[i].row)
+        section *d = found[i] >= 0 ? move_section(next, last, &last->sections[found[i]], top, keys[i].row,
+                                                  keys[i].position)
                                    : lay_section(next, i, keys[i], top);
         if (d == NULL) {
             break;
@@ -947,6 +987,21 @@ KIT_EXPORT(kit_dock) const kit_frame_header *kit_dock(void) {
 }
 
 KIT_EXPORT(kit_tree) const kit_tree_header *kit_tree(void) { return &scene.tree.header; }
+
+static struct {
+    kit_sections_header header;
+    kit_section_box boxes[MAX_SECTIONS];
+} boxes;
+
+KIT_EXPORT(kit_sections) const kit_sections_header *kit_sections(void) {
+    const store *shown = &stores[shown_store];
+    boxes.header.count = shown->count;
+    for (uint32_t i = 0; i < shown->count; i++) {
+        const section *d = &shown->sections[i];
+        boxes.boxes[i] = (kit_section_box){.top = d->top, .height = d->height, .row = d->row};
+    }
+    return &boxes.header;
+}
 
 KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
     static const float none[4];

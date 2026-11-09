@@ -44,8 +44,10 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8740
 ## The phone app's screen
 
 The phone app's screen is a C module laid out by [Clay](https://github.com/nicbarker/clay) and
-drawn on canvases: the content in tiles that the browser scrolls natively with the text box, and
-the dock on a layer fixed over it. JavaScript keeps the data and does the recording and uploads.
+drawn on canvases by a worker, off the page's main thread: the content in tiles that the browser
+scrolls natively with the text box, and the dock on a layer fixed over it. The recent list is
+built only near the viewport, however long it grows. JavaScript keeps the data and does the
+recording and uploads.
 On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
 how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
 `scripts/phone_actions.py` what each discrete action costs the main thread. The C sources

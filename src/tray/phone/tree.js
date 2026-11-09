@@ -8,7 +8,9 @@
 // are the browser's own, and each click activates its node. Each node
 // keeps its element from layout to layout by its key, so focus stays on a
 // control while the screen changes around it, and only what differs from
-// the page is written.
+// the page is written. A list's items say their place in it and its length
+// (aria-posinset, aria-setsize), so a list whose rows are built only near
+// the viewport reads as the whole list.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16;
@@ -17,7 +19,7 @@ const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]:
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
 
 /** The tree header at ADDRESS in MEMORY as nodes: {role, flags, parent,
- *  key, x, y, w, h, name}. */
+ *  key, x, y, w, h, name, position}. */
 export function readTree(memory, address) {
   const view = new DataView(memory.buffer);
   const bytes = new Uint8Array(memory.buffer);
@@ -31,6 +33,7 @@ export function readTree(memory, address) {
     nodes.push({
       role: u(0), flags: u(4), parent: view.getInt32(at + 8, true), key: u(12),
       x: f(16), y: f(20), w: f(24), h: f(28), name: decoder.decode(bytes.subarray(u(32), u(32) + u(36))),
+      position: u(44),
     });
   }
   return nodes;
@@ -124,6 +127,7 @@ export function mirror(root, activate, press, fields) {
     for (let index = 0; index < count; index++) {
       const at = index * (NODE / 4);
       const role = words[at], flags = words[at + 1], parent = ints[at + 2], hash = words[at + 10];
+      const position = words[at + 11];
       const e = elements[index];
       const outer = parent >= 0 ? parent * (NODE / 4) : -1;
       const left = floats[at + 4] - (outer >= 0 ? floats[outer + 4] : 0);
@@ -131,7 +135,7 @@ export function mirror(root, activate, press, fields) {
       const width = floats[at + 6], height = floats[at + 7];
       let was = given.get(e);
       if (was === undefined) {
-        was = {hash: null, left: NaN, top: NaN, width: NaN, height: NaN};
+        was = {hash: null, left: NaN, top: NaN, width: NaN, height: NaN, size: null};
         given.set(e, was);
       }
       if (was.hash !== hash) {
@@ -149,6 +153,13 @@ export function mirror(root, activate, press, fields) {
         attribute(e, "aria-pressed", role === TOGGLE ? String((flags & PRESSED) !== 0) : null);
         attribute(e, "aria-expanded", flags & EXPANDED ? "true" : flags & COLLAPSED ? "false" : null);
         attribute(e, "aria-disabled", flags & DISABLED ? "true" : null);
+        attribute(e, "aria-posinset", role === ITEM && position > 0 ? String(position) : null);
+      }
+      // An item's list length is its list's position.
+      const size = role === ITEM && parent >= 0 && words[outer] === LIST ? words[outer + 11] : 0;
+      if (was.size !== size) {
+        was.size = size;
+        attribute(e, "aria-setsize", size > 0 ? String(size) : null);
       }
       if (was.left !== left || was.top !== top || was.width !== width || was.height !== height) {
         Object.assign(was, {left, top, width, height});

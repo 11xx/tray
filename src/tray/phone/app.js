@@ -6,14 +6,16 @@
 //
 // The recent list follows the service's event stream while the page is
 // visible: each new generation, each reconnection and each return to the
-// page fetches it again, and the opened row's item with it. At rest
-// nothing else runs.
+// page fetches it again, as many rows as it shows, and the opened row's
+// item with it. It holds every item fetched, however many pages of them;
+// the screen builds only the rows near the viewport. At rest nothing else
+// runs.
 
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
 import * as queue from "./queue.js";
 import {Recording, inputs, saveMic, savedMic} from "./record.js";
-import {FLAGS, RECENT} from "./state.js";
+import {FLAGS} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
@@ -151,7 +153,9 @@ function view() {
     stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
     body: fetched?.body ?? "",
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
-    recent: recent.map(row),
+    // Every item; the host makes rows of those it shows.
+    recent,
+    row,
   };
 }
 
@@ -348,21 +352,36 @@ async function fetchJSON(path) {
   return response.json();
 }
 
-// The newest items, as many as are shown, and one more to learn whether
-// older ones follow.
+// Up to WANT items older than BEFORE (an item ID, or null for the newest),
+// in pages of at most MOST, and whether older ones follow.
+async function fetchItems(want, before = null) {
+  const items = [];
+  let more = true;
+  while (more && items.length < want) {
+    const room = Math.min(want - items.length, MOST - 1);
+    const after = items.at(-1)?.id ?? before;
+    const query = after === null ? "" : `&before=${encodeURIComponent(after)}`;
+    const {items: page} = await fetchJSON(`/items?recent=${room + 1}${query}`);
+    items.push(...page.slice(0, room));
+    more = page.length > room;
+  }
+  return {items, more};
+}
+
+// The newest items, as many as are shown, and whether older ones follow.
 async function fetchRecent() {
-  const wanted = () => Math.min(Math.max(app.recent?.length ?? 0, PAGE), RECENT);
+  const wanted = () => Math.max(app.recent?.length ?? 0, PAGE);
   const want = wanted();
   try {
-    const {items} = await fetchJSON(`/items?recent=${Math.min(want + 1, MOST)}`);
+    const {items, more} = await fetchItems(want);
     // Older rows shown while this was fetched: fetch them too, rather
     // than show fewer.
     if (wanted() > want) {
       fetchAgain = true;
       return;
     }
-    app.recent = items.slice(0, want);
-    app.more = items.length > want || items.length === MOST;
+    app.recent = items;
+    app.more = more;
     app.offline = false;
   } catch {
     app.offline = true;
@@ -391,21 +410,18 @@ function renderRecent() {
 
 async function showOlder() {
   const shown = app.recent ?? [];
-  const room = Math.min(PAGE, RECENT - shown.length);
-  if (app.loadingOlder || room <= 0 || shown.length === 0) return;
+  if (app.loadingOlder || shown.length === 0) return;
   app.loadingOlder = true;
   render();
   try {
-    const before = encodeURIComponent(shown.at(-1).id);
-    const {items} = await fetchJSON(`/items?recent=${room + 1}&before=${before}`);
-    const older = items.slice(0, room);
+    const {items: older, more} = await fetchItems(PAGE, shown.at(-1).id);
     for (let at = 0; at < older.length; at += OLDER_STEP) {
       const known = new Set(app.recent.map((item) => item.id));
       app.recent = [...app.recent, ...older.slice(at, at + OLDER_STEP).filter((item) => !known.has(item.id))];
       render();
       await app.host.shown();
     }
-    app.more = items.length > room;
+    app.more = more;
   } catch (error) {
     say(`Could not load older items: ${error.message}`, "error");
   } finally {
@@ -495,7 +511,8 @@ function unlisten() {
   stream = null;
 }
 
-async function act(action) {
+// Carries out ACTION, whose recent row counts from FIRST.
+async function act(action, first) {
   const control = action >> 8, row = action & 0xff;
   const entry = app.entries[row];
   switch (control) {
@@ -521,7 +538,7 @@ async function act(action) {
       if (entry) await queue.remove(entry.id);
       break;
     case EXPAND:
-      toggle(row);
+      toggle(first + row);
       break;
     case OLDER:
       await showOlder();
@@ -561,7 +578,7 @@ async function start() {
     content: $("content"),
     tree: $("tree"),
     fields: [$("text"), $("mic-choice")],
-  }, (action) => act(action).catch((error) => say(error.message, "error")), meterLevel);
+  }, (action, first) => act(action, first).catch((error) => say(error.message, "error")), meterLevel);
   render();
   app.host.frame();
   bind();

@@ -210,13 +210,13 @@ The screen, top to bottom:
 - **The text box** and **Send**: a typed note. The line beside Send says what just happened.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
-- **Recent**: the 20 newest notes with their time, what they hold (voice or text, or the
-  source for others), duration, first line or "(transcribing)", state and targets. Tapping a
-  note opens it in place to its whole text and transcripts, wrapped, with its date and time,
-  source, duration, destination, state, targets and triage note; tapping its date folds it
-  again, and one note is open at a time. **Show older items** follows the list while older
-  notes remain, 20 at a time, up to 100 notes; past that, `tray list` and Emacs have the
-  rest.
+- **Recent**: the 20 newest notes, each on two lines: its first line or "(transcribing)",
+  then its time, what it holds (voice or text, or the source for others), duration,
+  destination, targets and triage note, cut to the line, and its state. Tapping a note opens
+  it in place to its whole text and transcripts, wrapped, with its date and time, source,
+  duration, destination, state, targets and triage note; tapping its date folds it again, and
+  one note is open at a time. **Show older items** follows the list while older notes remain,
+  20 at a time, as far back as they go.
 - **Settings**: the microphone and the bitrate in use.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:

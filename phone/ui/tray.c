@@ -572,9 +572,12 @@ static Clay_String details_said(const kit_recent_row *r, Clay_String when) {
     return scene_end_string();
 }
 
+static Clay_String targets_said(const kit_recent_row *r);
+
 /* The meta line: the time when WHEN is given, the source and duration, the
- * destination, and the state with its mark at the right. */
-static void meta_line(const kit_recent_row *r, Clay_String when) {
+ * destination, with DETAILS the targets and the note, cut to what room is
+ * left, and the state with its mark at the right. */
+static void meta_line(const kit_recent_row *r, Clay_String when, bool details) {
     Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
     Clay_String source = text_of(r->source), duration = text_of(r->duration), hint = text_of(r->hint);
     Clay_String st = text_of(r->state);
@@ -596,6 +599,17 @@ static void meta_line(const kit_recent_row *r, Clay_String when) {
             scene_append_text(hint);
             one_line(scene_end_string(), meta, false);
         }
+        Clay_String note = text_of(r->note);
+        if (details && (r->targets.length > 0 || note.length > 0)) {
+            Clay_String targets = r->targets.length > 0 ? targets_said(r) : (Clay_String){0};
+            scene_begin_string();
+            scene_append_text(targets);
+            if (targets.length > 0 && note.length > 0) {
+                scene_append_text(CLAY_STRING(". "));
+            }
+            scene_append_text(note);
+            one_line(scene_end_string(), meta, false);
+        }
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 8,
                          .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
@@ -612,31 +626,25 @@ static Clay_String targets_said(const kit_recent_row *r) {
     return scene_end_string();
 }
 
-/* A row folded: the first line and the meta line, cut to fit, and the
- * targets and note under them. The whole row is the control that opens
- * it. */
+/* A row folded: the first line, and the meta line with the targets and
+ * the note, each cut to fit, so every folded row is as tall as the next.
+ * The whole row is the control that opens it. */
 static void folded_row(uint32_t i, int32_t list) {
     const kit_recent_row *r = &S->recent[i];
     bool placeholder;
-    Clay_String first = first_of(r, &placeholder), when = text_of(r->when), note = text_of(r->note);
+    Clay_String first = first_of(r, &placeholder), when = text_of(r->when);
     Clay_ElementId id = CLAY_IDI("recent-item", item_of(i));
     int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, when), id);
+    scene_position(item, S->recent_first + i + 1);
     uint32_t action = KIT_ACTION(KIT_DO_EXPAND, i);
     scene_node(KIT_ROLE_BUTTON, KIT_COLLAPSED, item, action, first, id);
     bool pressed = scene_pressed() == action;
-    Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 14, 14},
                                .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM},
           .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
           .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
         one_line(first, line(BODY, KIT_REGULAR, tone(placeholder ? KIT_QUIET : KIT_INK)), true);
-        meta_line(r, when);
-        if (r->targets.length > 0) {
-            one_line(targets_said(r), meta, true);
-        }
-        if (note.length > 0) {
-            CLAY_TEXT(note, words(META, KIT_REGULAR, tone(KIT_QUIET)));
-        }
+        meta_line(r, when, true);
     }
 }
 
@@ -717,6 +725,7 @@ static void open_row(uint32_t i, int32_t list) {
     Clay_ElementId id = CLAY_IDI("recent-item", item_of(i)), head = CLAY_IDI("recent-head", item_of(i));
     Clay_ElementId text = CLAY_IDI("recent-body", item_of(i));
     int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, stamp.length ? stamp : text_of(r->when)), id);
+    scene_position(item, S->recent_first + i + 1);
     uint32_t action = KIT_ACTION(KIT_DO_EXPAND, i);
     scene_node(KIT_ROLE_BUTTON, KIT_EXPANDED, item, action, first, head);
     bool pressed = scene_pressed() == action;
@@ -757,7 +766,7 @@ static void open_row(uint32_t i, int32_t list) {
                     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
                           .backgroundColor = tone(KIT_RULE)}) {}
                     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(6)}}}) {}
-                    meta_line(r, (Clay_String){0});
+                    meta_line(r, (Clay_String){0}, false);
                     if (r->targets.length > 0) {
                         wrapped(targets_said(r), meta, room, 4);
                     }
@@ -770,19 +779,9 @@ static void open_row(uint32_t i, int32_t list) {
     }
 }
 
-/* After the rows: Show older items while the last page was full and the
- * list has room, or where the rest is once it has none. */
-static void older(uint32_t count) {
+/* After the rows: Show older items while the last page was full. */
+static void older(void) {
     if (!has(KIT_MORE)) {
-        return;
-    }
-    if (count >= KIT_RECENT) {
-        Clay_String said = CLAY_STRING("Older items are in tray list and Emacs");
-        Clay_ElementId id = CLAY_ID("recent-rest");
-        scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
-        CLAY({.id = id, .layout = {.padding = {0, 0, 12, 0}}}) {
-            CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
-        }
         return;
     }
     bool loading = has(KIT_LOADING_OLDER);
@@ -804,6 +803,13 @@ static void older(uint32_t count) {
 
 static uint32_t recent_count(void) { return S->recent_count < KIT_RECENT ? S->recent_count : KIT_RECENT; }
 
+/* Whether row I of the window has a rule drawn above it: not the list's
+ * first row, nor the row after the open one. */
+static bool ruled(uint32_t i) {
+    bool after_open = i == 0 ? has(KIT_OPEN_BEFORE) : S->expanded == (int32_t)i - 1;
+    return S->recent_first + i > 0 && !after_open;
+}
+
 /* The recent list's heading, what stands in for an empty list, and the
  * list its rows' sections fill. */
 static void recent_head(void) {
@@ -823,21 +829,27 @@ static void recent_head(void) {
         }
     }
     if (count > 0) {
-        scene_span(KIT_ROLE_LIST, CLAY_STRING("Recent"), CLAY_ID("recent-list"));
+        int32_t list = scene_span(KIT_ROLE_LIST, CLAY_STRING("Recent"), CLAY_ID("recent-list"));
+        scene_position(list, S->recent_total);
     }
 }
 
-/* Recent row I, under a rule unless it or the row before is open. */
+/* Row I of the window, open or folded; a folded row under the room for a
+ * rule, drawn where ruled says. */
 static void recent_row(uint32_t i) {
-    bool open = S->expanded == (int32_t)i;
-    if (i > 0 && !open && S->expanded != (int32_t)i - 1) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}}, .backgroundColor = tone(KIT_RULE)}) {}
-    }
-    if (open) {
+    if (S->expanded == (int32_t)i) {
         open_row(i, KIT_SPAN);
-    } else {
-        folded_row(i, KIT_SPAN);
+        return;
     }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
+          .backgroundColor = ruled(i) ? tone(KIT_RULE) : faded(KIT_PAPER, 0)}) {}
+    folded_row(i, KIT_SPAN);
+}
+
+/* The room the list's rows before or after the window take. */
+static void list_room(float height) {
+    scene_in_span();
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(height)}}}) {}
 }
 
 static void settings(void) {
@@ -883,8 +895,10 @@ static void settings(void) {
 const uint32_t *ui_palette(const tray_state *state) { return state->flags & KIT_DARK ? DARK : LIGHT; }
 
 /* The content's sections: the capture, what waits to upload, the recent
- * list's heading, each recent row, Show older items and the settings. */
-enum section_kind { CAPTURE, WAITING, RECENT, ROW, OLDER, SETTINGS };
+ * list's heading, the room for the rows before the window, each row of the
+ * window, the room for the rows after it, Show older items and the
+ * settings. */
+enum section_kind { CAPTURE, WAITING, RECENT, BEFORE, ROW, AFTER, OLDER, SETTINGS };
 
 static struct {
     uint32_t count;
@@ -905,9 +919,15 @@ uint32_t ui_sections(const tray_state *state, float width) {
         sections.kind[n++] = WAITING;
     }
     sections.kind[n++] = RECENT;
+    if (recent_count() > 0 && S->recent_before > 0) {
+        sections.kind[n++] = BEFORE;
+    }
     for (uint32_t i = 0; i < recent_count(); i++) {
         sections.row_of[n] = (uint8_t)i;
         sections.kind[n++] = ROW;
+    }
+    if (recent_count() > 0 && S->recent_after > 0) {
+        sections.kind[n++] = AFTER;
     }
     if (has(KIT_MORE)) {
         sections.kind[n++] = OLDER;
@@ -952,6 +972,13 @@ kit_section ui_section_key(uint32_t i) {
     case RECENT:
         key = key_word(key, recent_count() == 0 ? S->flags & (KIT_RECENT_LOADED | KIT_OFFLINE) : 1);
         key = key_word(key, S->queue_count > 0);
+        key = key_word(key, S->recent_total);
+        break;
+    case BEFORE:
+        key = scene_key(key, &S->recent_before, sizeof S->recent_before);
+        break;
+    case AFTER:
+        key = scene_key(key, &S->recent_after, sizeof S->recent_after);
         break;
     case ROW: {
         uint32_t row = sections.row_of[i];
@@ -962,16 +989,15 @@ kit_section ui_section_key(uint32_t i) {
         }
         bool open = S->expanded == (int32_t)row;
         key = key_word(key_word(key_word(key, r->item), r->transcript), open);
-        key = key_word(key, row == 0);
-        key = key_word(key, row > 0 && !open && S->expanded != (int32_t)row - 1);
+        key = key_word(key, !open && ruled(row));
         key = key_word(key, scene_pressed() == KIT_ACTION(KIT_DO_EXPAND, row));
         if (open) {
             key = key_word(key_text(key_text(key, S->body), S->stamp), S->body_state);
         }
-        return (kit_section){key, row};
+        return (kit_section){key, row, S->recent_first + row + 1};
     }
     case OLDER:
-        key = key_word(key_word(key, recent_count() >= KIT_RECENT), has(KIT_LOADING_OLDER));
+        key = key_word(key, has(KIT_LOADING_OLDER));
         key = key_word(key, pressing(KIT_DO_OLDER));
         break;
     default:
@@ -980,15 +1006,16 @@ kit_section ui_section_key(uint32_t i) {
         key = scene_key(key, &sections.below, sizeof sections.below);
         break;
     }
-    return (kit_section){key, KIT_NO_ROW};
+    return (kit_section){key, KIT_NO_ROW, 0};
 }
 
 void ui_section(uint32_t i) {
     uint32_t kind = sections.kind[i];
     /* Above each part of the page, and between the recent list's parts. */
     uint16_t top = kind == WAITING ? 28 : kind == RECENT ? (S->queue_count > 0 ? 32 : 28)
-                   : kind == SETTINGS ? 32 : kind == OLDER || (kind == ROW && sections.row_of[i] == 0) ? 4 : 0;
-    uint16_t side = kind == CAPTURE ? 0 : PAD, bottom = kind == SETTINGS ? (uint16_t)sections.below : 0;
+                   : kind == SETTINGS ? 32 : kind == OLDER ? 4 : 0;
+    uint16_t side = kind == CAPTURE ? 0 : PAD;
+    uint16_t bottom = kind == SETTINGS ? (uint16_t)sections.below : kind == RECENT && recent_count() > 0 ? 4 : 0;
     CLAY({.id = CLAY_ID("section"), .layout = {.sizing = {CLAY_SIZING_FIXED(width_now), CLAY_SIZING_FIT(0)},
                                                .padding = {side, side, top, bottom},
                                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
@@ -1005,11 +1032,17 @@ void ui_section(uint32_t i) {
         case RECENT:
             recent_head();
             break;
+        case BEFORE:
+            list_room(S->recent_before);
+            break;
         case ROW:
             recent_row(sections.row_of[i]);
             break;
+        case AFTER:
+            list_room(S->recent_after);
+            break;
         case OLDER:
-            older(recent_count());
+            older();
             break;
         default:
             settings();

@@ -13,19 +13,21 @@ export const FLAGS = {
   offline: 64,
   more: 128,
   loadingOlder: 256,
+  openBefore: 512,
 };
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
 const BODY_CUT = 3;
 
-export const RECENT = 100;
+export const RECENT = 128; // the most rows of the recent list's window
 export const BODY = 16384;
 const DESTINATIONS = 8, QUEUE = 24, POOL = 98304;
 const AT = {
   flags: 0, picked: 4, started: 8, bitrate: 16, destinationCount: 20, destinations: 24,
   status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
-  recent: 1264, body: 8464, stamp: 8472, bodyState: 8480, pool: 8488,
+  recent: 1264, body: 10480, stamp: 10488, bodyState: 10496, recentFirst: 10500, recentTotal: 10504,
+  recentBefore: 10508, recentAfter: 10512, pool: 10520,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 72;
 export const STATE_SIZE = AT.pool + POOL;
@@ -66,9 +68,12 @@ function itemHash(id) {
  *  {flags, picked, started, bitrate, destinations, status, statusError,
  *   queue: [{what, when, hint, error, voice, state, duration}],
  *   recent: [{id, text, when, source, duration, hint, state, targets,
- *             note, transcript}],
- *   expanded, the recent row shown whole or -1, and for it body, stamp and
- *   bodyState ("shown", "loading" or "failed")}. Every short detail is
+ *             note, transcript}], the recent list's window,
+ *   recentFirst, the list's row it starts at, recentTotal, the list's rows
+ *   in all, and recentBefore and recentAfter, the heights of the rows
+ *   before and after it, which default to the window being the list,
+ *   expanded, the window's row shown whole or -1, and for it body, stamp
+ *   and bodyState ("shown", "loading" or "failed")}. Every short detail is
  *  written first. The expanded row's targets and note, up to WHOLE bytes
  *  each, and its body take the next BODY bytes; a body cut there is shown
  *  as cut. Free text (a row's words, error, targets and note) is cut to
@@ -125,6 +130,10 @@ export function writeState(memory, address, view) {
   const whole = [];
   data.setUint32(AT.recentCount, recent.length, true);
   data.setInt32(AT.expanded, shown, true);
+  data.setUint32(AT.recentFirst, view.recentFirst ?? 0, true);
+  data.setUint32(AT.recentTotal, view.recentTotal ?? recent.length, true);
+  data.setFloat32(AT.recentBefore, view.recentBefore ?? 0, true);
+  data.setFloat32(AT.recentAfter, view.recentAfter ?? 0, true);
   recent.forEach((row, i) => {
     const at = AT.recent + RECENT_ROW * i;
     ["text", "when", "source", "duration", "hint", "state", "targets", "note"].forEach((key, k) => {

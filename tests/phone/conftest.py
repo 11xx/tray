@@ -329,6 +329,15 @@ def control(name):
     )
 
 
+def listed():
+    """An expression for how many rows the recent list holds, built or not:
+    its items' aria-setsize, or 0 while it has none."""
+    return (
+        "+(document.querySelector('#tree ul[aria-label=Recent] > li')"
+        "?.getAttribute('aria-setsize') ?? 0)"
+    )
+
+
 def mirrored_text():
     """An expression for the mirror's static texts and list items."""
     return "[...document.querySelectorAll('#tree p, #tree li')].map((e) => e.firstChild?.data)"
