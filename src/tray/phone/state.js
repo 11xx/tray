@@ -17,6 +17,8 @@ export const FLAGS = {
   showHandled: 1024,
 };
 export const MODES = {linked: 1, originals: 2, into: 4};
+// The kind of microphone chosen in the settings, by record.js's kind.
+export const MICROPHONES = {phone: 0, bluetooth: 1, wired: 2, usb: 3, other: 4};
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
@@ -32,7 +34,8 @@ const AT = {
   status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
   recent: 1264, body: 11504, stamp: 11512, bodyState: 11520, recentFirst: 11524, recentTotal: 11528,
   recentBefore: 11532, recentAfter: 11536, modes: 11540, attachmentCount: 11544, attachments: 11548,
-  recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, pool: 12008,
+  recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, microphone: 12004,
+  pool: 12008,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 80, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -115,6 +118,7 @@ export function writeState(memory, address, view) {
   const long = (offset, value) => free.push([offset, value]);
   data.setUint32(AT.flags, view.flags ?? 0, true);
   data.setUint32(AT.modes, view.modes ?? 0, true);
+  data.setUint32(AT.microphone, view.microphone ?? 0, true);
   data.setInt32(AT.picked, view.picked ?? -1, true);
   data.setFloat64(AT.started, view.started ?? 0, true);
   data.setUint32(AT.bitrate, view.bitrate ?? 0, true);

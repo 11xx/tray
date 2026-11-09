@@ -1297,6 +1297,23 @@ static void originals(void) {
     }
 }
 
+/* Where the chosen microphone's sound comes from. */
+static void microphone_said(void) {
+    Clay_String said;
+    switch (S->microphone) {
+    case KIT_MIC_BLUETOOTH: said = CLAY_STRING("Records from the headset, at call quality."); break;
+    case KIT_MIC_WIRED: said = CLAY_STRING("Records from the microphone on the headset's cord."); break;
+    case KIT_MIC_USB: said = CLAY_STRING("Records from the microphone plugged into the phone."); break;
+    case KIT_MIC_OTHER: said = CLAY_STRING("Records from the input named above."); break;
+    default: said = CLAY_STRING("Records from the phone's own microphone, even with a headset connected."); break;
+    }
+    Clay_ElementId note = CLAY_ID("microphone-said");
+    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, note);
+    CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
+        CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+    }
+}
+
 static void settings(void) {
     uint32_t action = KIT_ACTION(KIT_DO_SETTINGS, 0);
     bool pressed = scene_pressed() == action;
@@ -1320,6 +1337,7 @@ static void settings(void) {
             Clay_ElementId mic = CLAY_ID("microphone");
             scene_field(KIT_FIELD_MICROPHONE, -1, CLAY_STRING("Microphone"), mic);
             CLAY({.id = mic, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}}}) {}
+            microphone_said();
             scene_begin_string();
             scene_append_text(CLAY_STRING("Bitrate "));
             scene_append_uint(S->bitrate / 1000);
@@ -1468,7 +1486,7 @@ kit_section ui_section_key(uint32_t i) {
         key = key_word(key, pressing(KIT_DO_OLDER));
         break;
     default:
-        key = key_word(key_word(key, settings_open), S->bitrate);
+        key = key_word(key_word(key_word(key, settings_open), S->bitrate), S->microphone);
         key = key_word(key, pressing(KIT_DO_SETTINGS));
         key = key_word(key_word(key, mode(KIT_ORIGINALS)), pressing(KIT_DO_ORIGINALS));
         key = scene_key(key, &sections.below, sizeof sections.below);

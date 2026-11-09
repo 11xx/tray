@@ -2,17 +2,35 @@
 // meter and the screen wake lock.
 //
 // Dictation has nothing playing to cancel, and echo cancellation opens the
-// microphone on the call path, so it is off. Chrome on Android resolves its
-// "Default" input to a connected Bluetooth headset, which may be out of
-// earshot, so the phone's own microphone, which Chrome labels
-// "Speakerphone", is chosen by its device ID. Where there is no such input
-// the browser's default input is used. A choice saved in the settings wins
-// while its device is present.
+// microphone on the call path, so it is off. Chrome on Android names its
+// audio inputs by route rather than by microphone: "Speakerphone" is the
+// phone's own microphone, "Headset earpiece" the same microphone held to
+// the ear, and "Default" whatever the call path prefers, a connected
+// Bluetooth headset included, which may be out of earshot. The settings
+// offer one choice per microphone, named for what it is: the phone's own,
+// the default, asked for by its device ID, then any Bluetooth headset,
+// wired headset or USB microphone attached. "Default" and "Headset
+// earpiece" are not offered. Other browsers' inputs keep the names they
+// are given. A choice saved in the settings wins while it is offered;
+// otherwise the phone's own microphone is used, or the browser's default
+// input where there is none.
 
 import {VOICE_TYPE, addChunk, beginVoice, finish, recordingLock, remove} from "./queue.js";
 
 const MIC_KEY = "tray.mic";
 const PHONE_MIC = /^speakerphone$/i;
+// Chrome on Android's route names, by lower-case label: the choice each
+// becomes, or null for one not offered.
+const ROUTES = {
+  "speakerphone": {name: "Phone microphone", kind: "phone"},
+  "bluetooth headset": {name: "Bluetooth headset", kind: "bluetooth"},
+  "wired headset": {name: "Wired headset", kind: "wired"},
+  "usb audio": {name: "USB microphone", kind: "usb"},
+  "default": null,
+  "headset earpiece": null,
+};
+/** The choice that stands for the phone's own microphone, saved as "". */
+export const PHONE_CHOICE = {deviceId: "", name: "Phone microphone", kind: "phone"};
 // MediaRecorder hands over a chunk each TIMESLICE ms; a hidden page may get
 // several at once, seconds apart, which is not a failure.
 const TIMESLICE = 1000;
@@ -38,14 +56,34 @@ export async function inputs({labelled = false} = {}) {
   return mics;
 }
 
+/** The microphones offered besides PHONE_CHOICE, as {deviceId, name,
+ *  kind}, one per name, from the audio INPUTS. */
+export function choices(inputs) {
+  const offered = new Map();
+  for (const {deviceId, label} of inputs) {
+    if (!deviceId || !label) continue;
+    const key = label.toLowerCase();
+    const route = key in ROUTES ? ROUTES[key] : {name: label, kind: "other"};
+    if (!route || route.kind === "phone" || offered.has(route.name)) continue;
+    offered.set(route.name, {deviceId, ...route});
+  }
+  return [...offered.values()];
+}
+
+/** The choice in use among the INPUTS: the saved one while it is offered,
+ *  else PHONE_CHOICE. */
+export function chosenMic(inputs) {
+  const saved = savedMic();
+  return choices(inputs).find((choice) => saved && choice.deviceId === saved) ?? PHONE_CHOICE;
+}
+
 /** The getUserMedia audio constraints for dictation. */
 export async function micConstraints() {
   const constraints = {channelCount: 1, echoCancellation: false, noiseSuppression: true,
                        autoGainControl: true};
   const mics = await inputs({labelled: true});
-  const saved = savedMic();
-  const chosen = mics.find((mic) => saved && mic.deviceId === saved)
-    ?? mics.find((mic) => PHONE_MIC.test(mic.label));
+  const choice = chosenMic(mics);
+  const chosen = choice.deviceId ? choice : mics.find((mic) => PHONE_MIC.test(mic.label));
   if (chosen) constraints.deviceId = {exact: chosen.deviceId};
   return constraints;
 }

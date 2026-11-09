@@ -264,10 +264,19 @@ still when the phone asks for reduced motion. The typeface is Cantarell, under t
 License (`cantarell-OFL.txt`, served beside the app).
 
 **Microphone.** Dictation records with echo cancellation off, because it opens the microphone
-on the call path, and noise suppression and automatic gain on. Chrome on Android may resolve
-its default input to a connected Bluetooth headset, so the app records from the phone's own
-microphone, which Chrome lists as `Speakerphone`, and from the default input where there is
-none. The Settings picker overrides this, per device, and remembers the choice.
+on the call path, and noise suppression and automatic gain on. The Settings picker offers one
+choice per microphone, with a line under it saying where the chosen one records from:
+
+- **Phone microphone**, the default: the phone's own, even while a headset is connected. Chrome
+  on Android lists it as `Speakerphone`; where there is no such input, the browser's default
+  input is used.
+- **Bluetooth headset**, **Wired headset** and **USB microphone**, while one is attached. A
+  Bluetooth headset records at call quality.
+
+Chrome on Android also lists `Default`, which may resolve to a Bluetooth headset out of earshot,
+and `Headset earpiece`, the phone's own microphone again; neither is offered. Other browsers'
+inputs are offered under the names they give. The phone remembers the choice, and records from
+the phone's microphone while the chosen one is absent or not offered.
 
 **Recording.** Voice notes are Opus in WebM at `bitrate`. Recording continues with the screen
 off or the app in the background; the app keeps the screen awake while it is in front.

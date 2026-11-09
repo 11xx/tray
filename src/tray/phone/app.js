@@ -25,8 +25,8 @@ import {startHost} from "./host.js";
 import {mintId} from "./id.js";
 import * as photos from "./photos.js";
 import * as queue from "./queue.js";
-import {Recording, inputs, prepareMeter, saveMic, savedMic} from "./record.js";
-import {ATTACHMENTS, FLAGS, MODES} from "./state.js";
+import {PHONE_CHOICE, Recording, choices, chosenMic, inputs, prepareMeter, saveMic} from "./record.js";
+import {ATTACHMENTS, FLAGS, MICROPHONES, MODES} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
@@ -70,6 +70,9 @@ const app = {
   // photo's thumbnail's handle.
   draft: {linked: false, parts: []},
   originals: localStorage.getItem(ORIGINALS_KEY) === "true",
+  // The microphones the settings offer, and the kind of the one chosen.
+  mics: [PHONE_CHOICE],
+  microphone: MICROPHONES.phone,
   recording: null,
   recordingInto: null,
   saving: false,
@@ -179,6 +182,7 @@ function view() {
     flags,
     modes: (app.draft.linked ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
            (app.recordingInto === "draft" ? MODES.into : 0),
+    microphone: app.microphone,
     attachments: app.draft.parts.map((part) => ({kind: part.kind, image: part.image ?? 0,
                                                  duration: part.duration})),
     picked: destinations.indexOf(app.hint),
@@ -287,13 +291,18 @@ async function renderMics() {
   try {
     mics = await inputs();
   } catch {
-    // No media devices: only the automatic choice is offered.
+    // No media devices: only the phone's microphone is offered.
   }
-  const options = mics.filter((mic) => mic.deviceId && mic.label)
-    .map((mic) => new Option(mic.label, mic.deviceId));
-  select.replaceChildren(new Option("Automatic: the phone microphone", ""), ...options);
-  const saved = savedMic();
-  select.value = options.some((option) => option.value === saved) ? saved : "";
+  app.mics = [PHONE_CHOICE, ...choices(mics)];
+  select.replaceChildren(...app.mics.map((choice) => new Option(choice.name, choice.deviceId)));
+  showMic(chosenMic(mics));
+}
+
+function showMic(choice) {
+  $("mic-choice").value = choice.deviceId;
+  if (app.microphone === MICROPHONES[choice.kind]) return;
+  app.microphone = MICROPHONES[choice.kind];
+  render();
 }
 
 // Capture
@@ -818,7 +827,10 @@ function bind() {
   $("photo-input").addEventListener("change", picked);
   $("camera-input").addEventListener("change", picked);
   window.addEventListener("pagehide", () => typing !== null && storeText());
-  $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
+  $("mic-choice").addEventListener("change", (event) => {
+    saveMic(event.target.value);
+    showMic(app.mics.find((choice) => choice.deviceId === event.target.value) ?? PHONE_CHOICE);
+  });
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", () => upload());
   document.addEventListener("visibilitychange", () => {

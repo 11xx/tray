@@ -218,6 +218,116 @@ DEVICES = [
 ]
 
 
+def mic_choices(p):
+    return p.browser.evaluate(
+        "[...document.getElementById('mic-choice').options].map((o) => o.text)"
+    )
+
+
+def offer(p, devices):
+    """List DEVICES as the audio inputs and wait for the picker to show them."""
+    p.browser.evaluate(
+        f"""sessionStorage.setItem('devices', {json.dumps(json.dumps(devices))});
+            navigator.mediaDevices.dispatchEvent(new Event('devicechange'))"""
+    )
+    p.browser.wait_for(
+        "document.getElementById('mic-choice').options.length > 1",
+        what="the picker's choices",
+    )
+
+
+def choose_mic(p, value):
+    p.browser.evaluate(
+        f"""(() => {{ const select = document.getElementById('mic-choice');
+                     select.value = {json.dumps(value)};
+                     select.dispatchEvent(new Event('change')); }})()"""
+    )
+
+
+def hint_shown(p, text):
+    p.browser.wait_for(
+        f"document.getElementById('tree').textContent.includes({json.dumps(text)})",
+        what=text,
+    )
+
+
+ANDROID_DEVICES = [
+    ["default", "Default"],
+    ["phone", "Speakerphone"],
+    ["earpiece", "Headset earpiece"],
+    ["bt", "Bluetooth headset"],
+    ["bt2", "Bluetooth headset"],
+    ["wired", "Wired headset"],
+    ["usb", "USB audio"],
+]
+
+
+def test_android_inputs_are_offered_by_plain_names(phone):
+    """Chrome on Android's route names become one choice per microphone:
+    Phone microphone first, then Bluetooth headset, Wired headset and USB
+    microphone, each once, with Default and Headset earpiece left out, and a
+    line under the picker saying where the chosen one records from. Rejects
+    the route names shown as they come, and the duplicates they make."""
+    p = phone()
+    p.inject(DEVICE_STUBS)
+    p.open()
+    offer(p, ANDROID_DEVICES)
+    assert mic_choices(p) == [
+        "Phone microphone",
+        "Bluetooth headset",
+        "Wired headset",
+        "USB microphone",
+    ]
+    p.press("Settings")
+    hint_shown(p, "Records from the phone's own microphone")
+    choose_mic(p, "bt")
+    hint_shown(p, "Records from the headset, at call quality.")
+
+
+def test_a_saved_hidden_microphone_records_from_the_phone(phone):
+    """A choice saved as the Headset earpiece input, which is not offered,
+    records from the phone's own microphone and shows Phone microphone.
+    Rejects recording from a route the picker no longer names."""
+    p = phone()
+    p.inject(DEVICE_STUBS)
+    p.inject("localStorage.setItem('tray.mic', 'earpiece');")
+    p.open()
+    p.browser.evaluate(
+        f"sessionStorage.setItem('devices', {json.dumps(json.dumps(ANDROID_DEVICES))})"
+    )
+    p.record(0.3)
+    assert p.browser.evaluate("window.__constraints.at(-1).audio.deviceId") == {
+        "exact": "phone"
+    }
+    assert p.browser.evaluate("document.getElementById('mic-choice').value") == ""
+
+
+def test_other_browsers_inputs_keep_their_names(phone):
+    """Inputs not named by Chrome on Android's routes are offered as the
+    browser names them, after Phone microphone. Rejects renaming or hiding a
+    desktop browser's devices."""
+    p = phone()
+    p.inject(DEVICE_STUBS)
+    p.open()
+    offer(
+        p,
+        [
+            ["default", "Default - Built-in Microphone"],
+            ["mac", "MacBook Pro Microphone"],
+            ["yeti", "Yeti Stereo Microphone (046d:0ab7)"],
+        ],
+    )
+    assert mic_choices(p) == [
+        "Phone microphone",
+        "Default - Built-in Microphone",
+        "MacBook Pro Microphone",
+        "Yeti Stereo Microphone (046d:0ab7)",
+    ]
+    p.press("Settings")
+    choose_mic(p, "yeti")
+    hint_shown(p, "Records from the input named above.")
+
+
 def test_the_phone_microphone_is_chosen_without_echo_cancellation(phone):
     """With Default, Speakerphone and Bluetooth headset listed, recording
     asks for the Speakerphone device exactly, with echo cancellation off; a
@@ -243,23 +353,14 @@ def test_the_phone_microphone_is_chosen_without_echo_cancellation(phone):
         "autoGainControl": True,
         "deviceId": {"exact": "phone"},
     }
-    options = p.browser.evaluate(
-        "[...document.getElementById('mic-choice').options].map((o) => o.text)"
-    )
-    assert options[1:] == ["Default", "Speakerphone", "Bluetooth headset"]
+    assert mic_choices(p) == ["Phone microphone", "Bluetooth headset"]
 
-    p.browser.evaluate(
-        """(() => { const select = document.getElementById('mic-choice');
-                    select.value = 'bt'; select.dispatchEvent(new Event('change')); })()"""
-    )
+    choose_mic(p, "bt")
     assert recorded_with(DEVICES)["deviceId"] == {"exact": "bt"}
     p.browser.reload()
     assert p.browser.evaluate("document.getElementById('mic-choice').value") == "bt"
 
-    p.browser.evaluate(
-        """(() => { const select = document.getElementById('mic-choice');
-                    select.value = ''; select.dispatchEvent(new Event('change')); })()"""
-    )
+    choose_mic(p, "")
     audio = recorded_with([["default", "Default"], ["bt", "Bluetooth headset"]])
     assert "deviceId" not in audio and audio["echoCancellation"] is False
 

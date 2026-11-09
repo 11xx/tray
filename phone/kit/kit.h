@@ -316,6 +316,15 @@ enum kit_modes {
     KIT_INTO = 4,            /* the recording running or being stored joins the composer */
 };
 
+/* The kind of microphone chosen in the settings, in tray_state's microphone. */
+enum kit_microphone {
+    KIT_MIC_PHONE = 0,       /* the phone's own */
+    KIT_MIC_BLUETOOTH = 1,   /* a Bluetooth headset, at call quality */
+    KIT_MIC_WIRED = 2,       /* a headset on a cord */
+    KIT_MIC_USB = 3,         /* a USB microphone */
+    KIT_MIC_OTHER = 4,       /* an input the browser names */
+};
+
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
                        KIT_QUEUE_REFUSED = 3 };
 
@@ -400,7 +409,7 @@ typedef struct tray_state {
     uint32_t photos[KIT_PHOTOS];               /*  11940: the expanded row's photos'
                                                           thumbnails' handles, 0 for one
                                                           the host does not hold yet */
-    uint32_t reserved;                         /*  12004 */
+    uint32_t microphone;                       /*  12004: kit_microphone, chosen in the settings */
     char pool[KIT_POOL];                       /*  12008 */
 } tray_state;                                  /* 110312 bytes */
 
@@ -426,6 +435,7 @@ KIT_CHECK(recording_count, 11804);
 KIT_CHECK(recordings, 11808);
 KIT_CHECK(photo_count, 11936);
 KIT_CHECK(photos, 11940);
+KIT_CHECK(microphone, 12004);
 KIT_CHECK(pool, 12008);
 _Static_assert(sizeof(tray_state) == 110312, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
