@@ -511,3 +511,34 @@ def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
         assert p.browser.evaluate(f"{target}.matches(':focus-visible')")
         frames(p)
         assert painted_over(p, target).startswith("BUTTON"), painted_over(p, target)
+
+
+def test_a_moved_field_and_the_tiles_drawn_around_it_change_together(phone):
+    """When a layout moves a native field, the field takes its new place in
+    the task that hands over the bitmap of the tile under that place, so
+    no frame shows the field over drawing that has not moved with it.
+    Rejects a mirror that follows a layout before the worker has drawn it."""
+    p = open_phone(phone, items=3)
+    p.press("Settings")
+    p.browser.wait_for(
+        "!document.getElementById('mic-choice').hidden", what="the microphone field"
+    )
+    frames(p, 4)
+    p.browser.evaluate(
+        """(() => {
+             const field = document.getElementById('mic-choice');
+             const from = window.__probe.drawn.length;
+             window.__moves = [];
+             new MutationObserver(() => window.__moves.push(
+               [parseFloat(field.style.top), window.__probe.drawn.slice(from)]
+             )).observe(field, {attributes: true, attributeFilter: ['style']});
+           })()"""
+    )
+    p.browser.evaluate(
+        "document.querySelector('#tree ul[aria-label=Recent] > li button').click()"
+    )
+    p.browser.wait_for("window.__moves.length > 0", what="the field to move")
+    frames(p, 4)
+    tile = p.browser.evaluate("import('/host.js').then((h) => h.TILE)")
+    for top, drawn in p.browser.evaluate("window.__moves"):
+        assert f"tile {math.floor(top / tile) * tile}px" in drawn, (top, drawn)
