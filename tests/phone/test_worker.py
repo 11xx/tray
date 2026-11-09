@@ -4,6 +4,8 @@ worker fails."""
 
 import time
 
+import pytest
+from conftest import control
 from test_frames import emulate, frames
 
 # Holds the drawing worker's answers while window.__hold is set, until
@@ -61,3 +63,66 @@ def test_a_tap_while_the_worker_draws_acts_on_the_control_tapped(phone):
     frames(p, 3)
     assert p.browser.evaluate(entry)
     assert p.browser.evaluate(OPENED) == [tapped]
+
+
+# Drawing workers that fail: one that never loads, one that never answers,
+# as one the browser stopped, and one whose drawing throws. Each counts, in window.__shown, the bitmaps the page shows.
+FAULTS = {
+    "never loads": "`import '${location.origin}/no-such-module.js';`",
+    "never answers": "`self.onmessage = () => {};`",
+    "throws": """`OffscreenCanvasRenderingContext2D.prototype.roundRect = function () {
+                    throw new Error('broken for the test');
+                  };
+                  import '${real}';`""",
+}
+FAULTY = """
+window.__shown = 0;
+const show = ImageBitmapRenderingContext.prototype.transferFromImageBitmap;
+ImageBitmapRenderingContext.prototype.transferFromImageBitmap = function (bitmap) {
+  if (bitmap) window.__shown += 1;
+  return show.call(this, bitmap);
+};
+const Drawing = window.Worker;
+const blob = (source) => URL.createObjectURL(new Blob([source], {type: "text/javascript"}));
+window.Worker = function (url, options) {
+  const real = new URL(url, location.href).href;
+  return new Drawing(blob(SOURCE), options);
+};
+"""
+STATUS = "document.getElementById('status').textContent"
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_a_failed_worker_leaves_the_page_drawing_on_its_own(phone, fault):
+    """With a drawing worker that never loads, never answers, or whose
+    drawing throws, the page says that it draws on its own, and the mirror,
+    the fields and the canvases still follow the state: the dock's controls
+    are there, the note field shows, and opening the settings shows the
+    microphone picker and draws again. Rejects a page that waits on an
+    answer that never comes, blank and with its fields hidden."""
+    p = phone()
+    p.inject(FAULTY.replace("SOURCE", FAULTS[fault]))
+    emulate(p)
+    p.note("note 0: short")
+    p.open()
+    p.browser.wait_for(
+        f"!!{control('Start recording')} && {STATUS}.startsWith('Drawing on the page')",
+        what="the dock's controls and the word that the page draws",
+    )
+    assert not p.browser.evaluate("document.getElementById('text').hidden")
+    p.browser.wait_for(
+        "document.getElementById('dock').width > 0 &&"
+        " [...document.querySelectorAll('#tiles canvas')].some((c) => c.width > 0)",
+        what="the content and the dock drawn",
+    )
+    frames(p, 3)
+    shown = p.browser.evaluate("window.__shown")
+    p.press("Settings")
+    p.browser.wait_for(
+        f"!document.getElementById('mic-choice').hidden && window.__shown > {shown}",
+        what="the settings shown and drawn",
+    )
+    assert (
+        p.browser.evaluate(f"{control('Settings')}.getAttribute('aria-expanded')")
+        == "true"
+    )

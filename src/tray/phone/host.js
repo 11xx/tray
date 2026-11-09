@@ -32,7 +32,12 @@
 // places, the content's height and the palette change in the task that
 // shows its bitmaps, so the page shows each layout whole, the drawn gap
 // and the native field in it together. One request is in flight at a
-// time; a layout waits for the answer before it lays out again.
+// time; a layout waits for the answer before it lays out again, and a tap
+// waits for it too, so it acts on the tree the mirror then shows. A worker
+// that fails, by an answer that says so, by not loading, stopping or not
+// answering within ANSWER_WAIT, is answered for: the request's layout shows
+// without new bitmaps, and the page draws on its own from then on (draw.js's
+// painting), saying so once.
 //
 // The recent list may be any length: the state block holds its window,
 // the rows within REACH of the viewport, above and below, and the room the
@@ -49,7 +54,7 @@
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
-import {copyCommands, eachTile, readHashes, readHeader, same} from "./draw.js";
+import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, RECENT, STATE_SIZE, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
@@ -71,6 +76,8 @@ const REACH_LEAST = 1200;
 // A folded row's height until a layout has laid one out.
 const ROW_GUESS = 80;
 const NO_ROW = 0xffffffff;
+// How long the worker may take to answer before the host takes it for gone.
+const ANSWER_WAIT = 5000;
 
 /** Loads the typeface; the platform's faces stand in when it cannot load. */
 async function loadFont() {
@@ -87,8 +94,10 @@ async function loadFont() {
  *  mirror's root; fields: [the note textarea, the microphone select]}.
  *  ON_ACTION(action, first) carries out what an activation names, FIRST
  *  the recent list's row its window starts at; LEVEL() gives the meter's
- *  level, 0 to 1, or null when not recording. */
-export async function startHost({tiles, dock, scroller, content, tree, fields}, onAction, level) {
+ *  level, 0 to 1, or null when not recording; ON_TROUBLE(message) says,
+ *  once, that the drawing worker failed and the page draws instead. */
+export async function startHost({tiles, dock, scroller, content, tree, fields}, onAction, level,
+                                onTrouble = () => {}) {
   const family = `${FAMILY}, sans-serif`;
   const measurer = new OffscreenCanvas(1, 1).getContext("2d");
   const decoder = new TextDecoder();
@@ -117,6 +126,15 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     });
   const painter = new Worker(new URL("./paint.js", import.meta.url), {type: "module"});
   painter.postMessage({font: {family: FAMILY, url: new URL(FONT.url, location.href).href, weight: FONT.weight}});
+  // A worker that fails to load, stops, or sends what cannot be read is
+  // lost, and the page draws instead (lose, once the host has started).
+  let lost = null;
+  let lose = (why) => (lost ??= why);
+  painter.addEventListener("error", (event) => {
+    event.preventDefault();
+    lose(event.message || "the drawing worker failed to load or stopped");
+  });
+  painter.addEventListener("messageerror", () => lose("an answer from the drawing worker could not be read"));
   const [{instance}] = await Promise.all([streamed, loadFont()]);
   const kit = instance.exports;
   memory = kit.memory;
@@ -147,6 +165,11 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // answer}.
   let assembling = null;
   let inFlight = null;
+  let waited = null; // the timer that takes a worker that does not answer for gone
+  // The page's own drawing once the worker is lost, and whether the next
+  // layout sends the content again, as a new painter has none of it.
+  let local = null;
+  let resend = false;
   let requests = 0;
   // Updates given, the last a layout took in, and the last the page shows,
   // with the promises waiting on one.
@@ -378,7 +401,9 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const request = assemble();
     const update = taken;
     request.shown.push(() => shownUpTo(update));
-    if (header.generation !== laid.header.generation || width() !== laid.width || density() !== laid.density) {
+    if (resend || header.generation !== laid.header.generation || width() !== laid.width ||
+        density() !== laid.density) {
+      resend = false;
       laid = {width: width(), density: density(), header, ...tileKeys(header)};
       request.content = {...copyCommands(memory, header), background: header.background,
                          width: laid.width, density: laid.density, tile: TILE};
@@ -454,14 +479,44 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     }
     inFlight = request;
     const {id, content: sent, tiles: asked, dock: docking} = request;
+    if (local !== null) {
+      // Drawn in a task of its own, as the worker would.
+      setTimeout(() => answered(local.answer({id, content: sent, tiles: asked, dock: docking})));
+      return;
+    }
     const moved = [sent?.words, sent?.text, docking?.words, docking?.text, docking?.hashes].filter(Boolean);
     painter.postMessage({id, content: sent, tiles: asked, dock: docking}, moved);
+    waited = setTimeout(() => lose("the drawing worker did not answer"), ANSWER_WAIT);
   }
 
-  // The worker's answer: its bitmaps, and the layout they show, together.
-  painter.onmessage = ({data}) => {
+  // Draws on the page from now on, the worker lost for WHY: the request in
+  // flight, if any, is answered with no bitmaps, so its layout shows, and
+  // the next layout draws everything again.
+  function drawHere(why) {
+    if (local !== null) return;
+    painter.terminate();
+    local = painting(family);
+    resend = true;
+    drawn = {look: "", hashes: new Uint32Array(0)};
+    onTrouble(`Drawing on the page: ${why}`);
+    viewed = true;
+    wanted |= CONTENT | DOCK;
+    if (inFlight !== null) answered({id: inFlight.id, tiles: [], dock: null, error: null});
+    else raf ??= requestAnimationFrame(frame);
+  }
+
+  // An answer to the request in flight, from the worker or the page: its
+  // bitmaps, and the layout they show, together. One that says drawing
+  // failed shows what it drew, and the page draws from then on.
+  function answered(data) {
     const request = inFlight;
+    if (request === null || data.id !== request.id) {
+      for (const {bitmap} of data.tiles) bitmap.close();
+      data.dock?.close();
+      return;
+    }
     inFlight = null;
+    clearTimeout(waited);
     for (const {index, key, bitmap} of data.tiles) showTile(index, key, bitmap);
     if (data.dock) {
       const height = `${request.dock.height}px`;
@@ -472,10 +527,18 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       }
       dockRenderer.transferFromImageBitmap(data.dock);
     }
-    request?.shown.forEach((show) => show());
+    request.shown.forEach((show) => show());
     for (const run of held.splice(0)) run();
+    if (data.error !== null) drawHere(`drawing failed (${data.error})`);
     if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
+  }
+
+  painter.onmessage = ({data}) => answered(data);
+  lose = (why) => {
+    lost ??= why;
+    drawHere(lost);
   };
+  if (lost !== null) lose(lost);
 
   function frame() {
     raf = null;

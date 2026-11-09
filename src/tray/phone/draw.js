@@ -4,9 +4,10 @@
 // the content, or the dock. Text is drawn a line at a time, as layout broke
 // it, from a start and a baseline rounded to device pixels, with the font's
 // box centred on the command's line box; a line too wide for its box is cut
-// there with an ellipsis. It runs in the drawing worker
-// (paint.js), on commands the host copies out of the module's memory, and
-// in the tests' node harness, which reads them in place.
+// there with an ellipsis. It runs in the drawing worker (paint.js), on
+// commands the host copies out of the module's memory, on the page itself
+// once that worker has failed, and in the tests' node harness, which reads
+// them in place.
 
 export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
@@ -290,5 +291,95 @@ export function drawer(family) {
     fill();
     while (clips-- > 0) ctx.restore();
     ctx.restore();
+  };
+}
+
+/** The drawing of the host's requests (paint.js tells their shape), in the
+ *  font family FAMILY, on whichever thread runs it: the worker's, or the
+ *  page's once the worker has failed. Its ANSWER(request) draws what the
+ *  request asks for and returns {id, tiles: [{index, key, bitmap}], dock,
+ *  error}: DOCK the dock's bitmap or null, ERROR the message of what failed,
+ *  or null, the tiles drawn before it kept. A tile is drawn on one scratch
+ *  canvas and handed over whole. The dock keeps a canvas of its own, so a
+ *  request that changes part of it, as a recording's timer and meter do,
+ *  draws that part alone and hands over a copy. */
+export function painting(family) {
+  const draw = drawer(family);
+  let content = null; // the content's commands, as the last request that sent them
+  const tile = new OffscreenCanvas(1, 1);
+  const dock = {canvas: new OffscreenCanvas(1, 1), out: new OffscreenCanvas(1, 1),
+                look: "", hashes: new Uint32Array(0), commands: []};
+
+  // The part of the dock that differs between what WAS drawn and COMMANDS
+  // with HASHES: the boxes of the commands that are new, and of those that
+  // are gone; null for all of it when a clip is among them. A command the
+  // same before and after is the same wherever it falls in the order, as the
+  // dock does not reorder what it draws.
+  const changed = (was, commands, hashes) => {
+    const before = new Map();
+    was.hashes.forEach((hash, i) => before.set(hash, [...(before.get(hash) ?? []), was.commands[i]]));
+    const boxes = [];
+    hashes.forEach((hash, i) => {
+      const same = before.get(hash);
+      if (same?.length) same.pop();
+      else boxes.push(commands[i]);
+    });
+    for (const gone of before.values()) boxes.push(...gone);
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const c of boxes) {
+      if (c.kind === CLIP || c.kind === UNCLIP) return null;
+      x0 = Math.min(x0, c.x);
+      y0 = Math.min(y0, c.y);
+      x1 = Math.max(x1, c.x + c.w);
+      y1 = Math.max(y1, c.y + c.h);
+    }
+    return x1 > x0 ? {x: x0, y: y0, w: x1 - x0, h: y1 - y0} : {x: 0, y: 0, w: 0, h: 0};
+  };
+
+  const drawTile = (index) => {
+    const {commands, background, width, density} = content;
+    const height = content.tile;
+    const shown = [];
+    eachTile(commands.words, commands.count, height, (c, first, last) => {
+      if (first <= index && index <= last) shown.push(commands.at(c));
+    });
+    draw(tile, shown, background, index * height, width, height, density);
+    return tile.transferToImageBitmap();
+  };
+
+  const drawDock = (sent) => {
+    const list = copiedCommands(sent);
+    const commands = Array.from({length: list.count}, (_, i) => list.at(i));
+    const hashes = new Uint32Array(sent.hashes);
+    const look = `${sent.width} ${sent.density} ${sent.background} ${sent.height}`;
+    const w = Math.round(sent.width * sent.density), h = Math.round(sent.height * sent.density);
+    const fresh = dock.canvas.width !== w || dock.canvas.height !== h;
+    const dirty = look === dock.look && !fresh ? changed(dock, commands, hashes) : null;
+    // Forgotten until drawn, so a drawing that fails is drawn whole next time.
+    dock.look = "";
+    draw(dock.canvas, commands, sent.background, 0, sent.width, sent.height, sent.density, dirty);
+    Object.assign(dock, {look, hashes, commands});
+    if (dock.out.width !== w || dock.out.height !== h) {
+      dock.out.width = w;
+      dock.out.height = h;
+    }
+    if (w === 0 || h === 0) return null;
+    dock.out.getContext("2d", {alpha: false}).drawImage(dock.canvas, 0, 0);
+    return dock.out.transferToImageBitmap();
+  };
+
+  return {
+    answer(request) {
+      const tiles = [];
+      let dockBitmap = null, error = null;
+      try {
+        if (request.content) content = {...request.content, commands: copiedCommands(request.content)};
+        for (const {index, key} of request.tiles ?? []) tiles.push({index, key, bitmap: drawTile(index)});
+        if (request.dock) dockBitmap = drawDock(request.dock);
+      } catch (failure) {
+        error = String(failure?.message ?? failure);
+      }
+      return {id: request.id, tiles, dock: dockBitmap, error};
+    },
   };
 }

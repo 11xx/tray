@@ -583,7 +583,9 @@ async function start() {
     content: $("content"),
     tree: $("tree"),
     fields: [$("text"), $("mic-choice")],
-  }, (action, first) => act(action, first).catch((error) => say(error.message, "error")), meterLevel);
+  }, (action, first) => act(action, first).catch((error) => say(error.message, "error")), meterLevel,
+  // Said as news, not as an error an upload clears: the page goes on drawing.
+  (trouble) => say(trouble));
   render();
   app.host.frame();
   bind();
