@@ -423,7 +423,11 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   function layout() {
     const header = readHeader(memory, kit.kit_layout(width()));
     // Rows taller or shorter than the window was placed by: place it again.
-    if (measureRows()) {
+    // Rows that only moved, as under a field that grew, move the window
+    // only when it no longer holds the rows near the viewport.
+    const was = rows;
+    if (measureRows() && (rows.folded !== was.folded || rows.open !== was.open ||
+                          !holds((view.recent ?? []).length, view.expanded ?? -1))) {
       viewed = true;
       wanted |= CONTENT;
     }
