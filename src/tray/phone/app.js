@@ -547,20 +547,27 @@ async function toggleRecording() {
 // The composer
 
 // Changes to the stored draft, in order, each in a task after the frame
-// that shows it.
+// that shows it. One that fails stops none after it.
 let storing = Promise.resolve();
 let typing = null;
 
+// Runs CHANGE after the changes before it; resolves to its result, or
+// rejects with its failure.
 function store(change) {
-  storing = storing.then(() => new Promise((next) => setTimeout(next))).then(change)
-    .catch((error) => say(`Could not keep the draft: ${error.message}`, "error"));
-  return storing;
+  const done = storing.then(() => new Promise((next) => setTimeout(next))).then(change);
+  storing = done.catch(() => {});
+  return done;
+}
+
+// Runs CHANGE as store does, saying so when it fails.
+function keep(change) {
+  return store(change).catch((error) => say(`Could not keep the draft: ${error.message}`, "error"));
 }
 
 function storeText() {
   clearTimeout(typing);
   typing = null;
-  return store(() => queue.saveDraft({text: $("text").value, linked: app.draft.linked}));
+  return keep(() => queue.saveDraft({text: $("text").value, linked: app.draft.linked}));
 }
 
 function typed() {
@@ -607,7 +614,7 @@ async function addPhotos(files) {
     app.draft.parts.push(part);
     added += 1;
     say(added === 1 ? "Photo added" : `${added} photos added`);
-    store(() => queue.addDraftPart(stored(part)));
+    keep(() => queue.addDraftPart(stored(part)));
   }
 }
 
@@ -616,7 +623,7 @@ function removePart(index) {
   if (!part) return;
   say(part.kind === "image" ? "Photo removed" : "Recording removed");
   forget(part.image);
-  store(() => queue.removeDraftPart(part.id));
+  keep(() => queue.removeDraftPart(part.id));
 }
 
 function takePhoto() {
@@ -651,7 +658,7 @@ async function restoreDraft() {
 async function sendNote() {
   const field = $("text");
   const text = field.value;
-  const parts = app.draft.parts;
+  const {linked, parts} = app.draft;
   if (!text.trim() && parts.length === 0) {
     field.focus();
     return;
@@ -670,8 +677,9 @@ async function sendNote() {
     offerUndo("Note queued", {kind: "capture", id, content: {text, hint, parts}});
     captured();
   } catch (error) {
+    // Nothing was queued, and the stored draft is as it was.
     field.value = text;
-    app.draft.parts = parts;
+    app.draft = {linked, parts: [...parts, ...app.draft.parts]};
     say(`Could not queue: ${error.message}`, "error");
   }
 }

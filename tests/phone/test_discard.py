@@ -392,3 +392,42 @@ def test_the_new_controls_have_roles_and_names_and_discard_recording_works(phone
     p.browser.wait_for(f"{STATUS} === 'Recording discarded'", what="the drop")
     assert p.browser.evaluate(RECORDING) == "false"
     assert p.queue() == [] and len(p.items()) == 2
+
+
+# Makes IndexedDB's add throw while window.__failAdds is set, as a full or
+# broken store does.
+FAIL_ADDS = """
+window.__failAdds = false;
+const add = IDBObjectStore.prototype.add;
+IDBObjectStore.prototype.add = function (...args) {
+  if (window.__failAdds) throw new DOMException("the store is full", "QuotaExceededError");
+  return add.apply(this, args);
+};
+"""
+
+
+def test_a_note_that_cannot_be_queued_stays_in_the_composer(phone, tmp_path):
+    """When the phone cannot queue a note, Send says it could not, and the
+    composer gets its text, photo and Link back, with no Undo offered and
+    nothing queued; once the store takes writes again, Send sends it.
+    Rejects reporting a lost note as queued."""
+    p = phone()
+    p.inject(FAIL_ADDS)
+    p.open()
+    type_note(p, "kept when queueing fails")
+    p.choose("#photo-input", photos(p, tmp_path, 1))
+    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
+    p.press(LINK)
+    p.browser.evaluate("window.__failAdds = true")
+    p.press("Send")
+    p.browser.wait_for(f"{STATUS}.startsWith('Could not queue')", what="the failure")
+    assert p.browser.evaluate(TEXT) == "kept when queueing fails"
+    assert p.browser.evaluate(f"{removes(p, 'photo')}") == 1
+    assert p.browser.evaluate(f"{control(LINK)}.getAttribute('aria-pressed')") == "true"
+    assert not p.browser.evaluate(f"!!{control('Undo')}")
+    assert p.queue() == []
+
+    p.browser.evaluate("window.__failAdds = false")
+    p.press("Send")
+    [item] = received(p)
+    assert item.body == "kept when queueing fails" and len(item.parts) == 1
