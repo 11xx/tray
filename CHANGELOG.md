@@ -10,9 +10,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   release it leads to and the commit it came from. This changelog records what changed, day by
   day.
 - The phone app composes a note of text, recordings and photos. Link, Photo and Camera sit
-  beside Send: with Link on, a recording joins the note being written instead of being sent at
-  once; Photo adds pictures from the phone's gallery, and Camera opens a viewfinder in the app,
-  which Back closes. Photos are made at most 2560 pixels on their longer side and lose their
+  along the foot of the note box: with Link on, a recording joins the note being written
+  instead of being sent at once; Photo adds pictures from the phone's gallery, and Camera opens
+  a viewfinder in the app, which Back closes. The box grows a line at a time as the text fills
+  it, then scrolls, and the status line, Undo and Send share the row under it. Photos are made at most 2560 pixels on their longer side and lose their
   location, unless Settings keeps originals. A draft, with its recordings and photos, survives
   a reload or a closed app, and an opened note shows its photos full screen on a tap.
 - The phone app can take back what it sent. After Send, the status line offers Undo for a few
