@@ -1,15 +1,17 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a destination, Record, Send, a
-// queue entry's Retry or Discard, a recent row, Show older items, or
-// Settings.
+// queue entry's Retry or Discard, a recent row, Handled, Show older items,
+// or Settings.
 //
-// The recent list follows the service's event stream while the page is
-// visible: each new generation, each reconnection and each return to the
-// page fetches it again, as many rows as it shows, and the opened row's
-// item with it. It holds every item fetched, however many pages of them;
-// the screen builds only the rows near the viewport. At rest nothing else
-// runs.
+// The recent list holds the open items, or with Handled pressed every
+// item; the choice is kept on the phone. It follows the service's event
+// stream while the page is visible: each new generation, each reconnection
+// and each return to the page fetches it again, as many rows as it shows,
+// and the opened row's item with it, so an item triaged elsewhere leaves
+// the open list, and an opened row that leaves the list closes. It holds
+// every item fetched, however many pages of them; the screen builds only
+// the rows near the viewport. At rest nothing else runs.
 
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
@@ -19,9 +21,10 @@ import {FLAGS} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
+const HANDLED_KEY = "tray.handled";
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, destinations: []};
-const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8;
+const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9;
 // Recent items to a page, the most the service answers at once, and how
 // long a burst of changes is gathered into one fetch.
 const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
@@ -45,6 +48,8 @@ const launch = (() => {
 const app = {
   settings: JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") ?? FALLBACK_SETTINGS,
   hint: null,
+  // Whether the recent list shows handled items as well as open ones.
+  showHandled: localStorage.getItem(HANDLED_KEY) === "true",
   recording: null,
   saving: false,
   busy: false,
@@ -129,6 +134,7 @@ function view() {
   if (app.offline) flags |= FLAGS.offline;
   if (app.more) flags |= FLAGS.more;
   if (app.loadingOlder) flags |= FLAGS.loadingOlder;
+  if (app.showHandled) flags |= FLAGS.showHandled;
   const recent = app.recent ?? [];
   const expanded = recent.findIndex((item) => item.id === app.expanded);
   const fetched = app.bodies.get(app.expanded);
@@ -356,15 +362,17 @@ async function fetchJSON(path) {
 }
 
 // Up to WANT items older than BEFORE (an item ID, or null for the newest),
-// in pages of at most MOST, and whether older ones follow.
-async function fetchItems(want, before = null) {
+// in pages of at most MOST, and whether older ones follow: every item with
+// HANDLED, else the open ones.
+async function fetchItems(want, handled, before = null) {
   const items = [];
   let more = true;
+  const states = handled ? "" : "&state=open";
   while (more && items.length < want) {
     const room = Math.min(want - items.length, MOST - 1);
     const after = items.at(-1)?.id ?? before;
     const query = after === null ? "" : `&before=${encodeURIComponent(after)}`;
-    const {items: page} = await fetchJSON(`/items?recent=${room + 1}${query}`);
+    const {items: page} = await fetchJSON(`/items?recent=${room + 1}${states}${query}`);
     items.push(...page.slice(0, room));
     more = page.length > room;
   }
@@ -374,18 +382,19 @@ async function fetchItems(want, before = null) {
 // The newest items, as many as are shown, and whether older ones follow.
 async function fetchRecent() {
   const wanted = () => Math.max(app.recent?.length ?? 0, PAGE);
-  const want = wanted();
+  const want = wanted(), handled = app.showHandled;
   try {
-    const {items, more} = await fetchItems(want);
-    // Older rows shown while this was fetched: fetch them too, rather
-    // than show fewer.
-    if (wanted() > want) {
+    const {items, more} = await fetchItems(want, handled);
+    // Older rows shown, or Handled pressed, while this was fetched: fetch
+    // again, rather than show fewer or the other list.
+    if (wanted() > want || app.showHandled !== handled) {
       fetchAgain = true;
       return;
     }
     app.recent = items;
     app.more = more;
     app.offline = false;
+    closeGone();
   } catch {
     app.offline = true;
   }
@@ -414,17 +423,18 @@ function renderRecent() {
 async function showOlder() {
   const shown = app.recent ?? [];
   if (app.loadingOlder || shown.length === 0) return;
+  const handled = app.showHandled;
   app.loadingOlder = true;
   render();
   try {
-    const {items: older, more} = await fetchItems(PAGE, shown.at(-1).id);
-    for (let at = 0; at < older.length; at += OLDER_STEP) {
+    const {items: older, more} = await fetchItems(PAGE, handled, shown.at(-1).id);
+    for (let at = 0; at < older.length && app.showHandled === handled; at += OLDER_STEP) {
       const known = new Set(app.recent.map((item) => item.id));
       app.recent = [...app.recent, ...older.slice(at, at + OLDER_STEP).filter((item) => !known.has(item.id))];
       render();
       await app.host.shown();
     }
-    app.more = more;
+    if (app.showHandled === handled) app.more = more;
   } catch (error) {
     say(`Could not load older items: ${error.message}`, "error");
   } finally {
@@ -457,6 +467,24 @@ async function loadBody(id, again = false) {
     app.loadingBodies.delete(id);
     render();
   }
+}
+
+// The opened row closes once its item has left the list.
+function closeGone() {
+  if (app.expanded !== null && !app.recent.some((item) => item.id === app.expanded)) app.expanded = null;
+}
+
+// Handled pressed: the open items alone show at once, from those held; every
+// item shows once fetched.
+function toggleHandled() {
+  app.showHandled = !app.showHandled;
+  localStorage.setItem(HANDLED_KEY, String(app.showHandled));
+  if (!app.showHandled && app.recent !== null) {
+    app.recent = app.recent.filter((item) => item.state === "open");
+    closeGone();
+  }
+  render();
+  renderRecent();
 }
 
 function toggle(row) {
@@ -547,6 +575,9 @@ async function act(action, first) {
       break;
     case OLDER:
       await showOlder();
+      break;
+    case HANDLED:
+      toggleHandled();
       break;
   }
 }

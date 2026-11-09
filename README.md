@@ -30,8 +30,8 @@ procedure agents follow.
 `tray serve` takes notes from the phone over HTTP on loopback, each recording or photo uploaded
 by its digest before the note that holds it, and transcribes recordings with `ai-transcribe`.
 It also serves the phone app, an installable web app that records voice notes, takes typed or
-shared text, queues every capture on the phone until the service has it, and shows recent
-notes as they change, each one readable whole. `tailscale serve` publishes it on
+shared text, queues every capture on the phone until the service has it, and shows the open
+notes as they change, each one readable whole, with the handled ones a toggle away. `tailscale serve` publishes it on
 the tailnet, where only the logins in `allowed_logins` get in. Install it as user units, with a daily purge, and publish it:
 
 ```sh
