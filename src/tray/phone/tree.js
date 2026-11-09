@@ -1,8 +1,9 @@
-// The module's accessibility tree (phone/kit/kit.h) as DOM nodes over the
-// canvases: one element per node, nested as the nodes are, placed where a
-// canvas draws it, with a real role and its name as its own text, and
-// invisible. The dock's node is fixed to the bottom of the viewport, over
-// the content and its layer, with the dock's controls inside it. Controls
+// The module's accessibility tree (phone/kit/kit.h) as DOM nodes under the
+// canvases, which take no taps: one element per node, nested as the nodes
+// are, placed where a canvas draws it, with a real role and its name as its
+// own text, and invisible. The dock's node is fixed to the bottom of the
+// viewport, over the content's nodes and under the dock's canvas, with the
+// dock's controls inside it. app.css stacks the layers. Controls
 // are <button>s, so focus, Enter, Space and a screen reader's activation
 // are the browser's own, and each click activates its node. Each node
 // keeps its element from layout to layout by its key, so focus stays on a
@@ -133,7 +134,7 @@ export function mirror(root, activate, press, fields) {
         Object.assign(was, {left, top, width, height});
         const size = `width:${width}px;height:${height}px`;
         e.style.cssText = flags & OVER
-          ? `position:fixed;left:0;bottom:0;${size};z-index:2`
+          ? `position:fixed;left:0;bottom:0;${size}`
           : `left:${left}px;top:${top}px;${size}`;
       }
       const home = parent >= 0 ? elements[parent] : root;

@@ -55,12 +55,20 @@ html {
   width: 100%;
 }
 
-/* The content's tiles scroll with it, under the mirror and the fields. */
+/* The layers, bottom to top: the mirror's content nodes, the dock's
+   mirror node, the content's tiles, the native fields, the dock's canvas.
+   The mirror is invisible, so it lies under the canvases, which then cover
+   no element the compositor would have to lift over them; the canvases
+   take no taps, so the mirror's nodes take them through. The dock's node
+   lies over the content's nodes, so a tap on the dock reaches the dock at
+   any scroll. A node with keyboard focus, and the nodes it lies in, rise
+   over the canvases, so its ring shows. */
 #tiles {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  z-index: 2;
 }
 
 #tiles canvas {
@@ -71,14 +79,14 @@ html {
 }
 
 /* The dock's layer stays at the bottom of the viewport, over the content
-   and the fields, under the dock's mirror node, which takes its taps. */
+   and the fields, over the dock's mirror node, which takes its taps. */
 #dock {
   position: fixed;
   left: 0;
   bottom: 0;
   width: 100%;
   height: 0;
-  z-index: 1;
+  z-index: 4;
   display: block;
   pointer-events: none;
 }
@@ -123,8 +131,21 @@ body[data-keyboard] #tree .dock {
   outline-offset: 3px;
 }
 
+#tree .node.dock {
+  z-index: 1;
+}
+
+#tree .node:focus-visible, #tree .node:has(:focus-visible) {
+  z-index: 3;
+}
+
+#tree .node.dock:focus-visible, #tree .node.dock:has(:focus-visible) {
+  z-index: 5;
+}
+
 #text, #mic-choice {
   position: absolute;
+  z-index: 3;
   box-sizing: border-box;
   margin: 0;
   font: 17px/24px Tray, sans-serif;

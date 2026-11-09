@@ -445,3 +445,60 @@ def test_the_caret_stays_in_view_above_the_keyboard(phone, start):
     )
     assert caret["top"] >= 0 and caret["bottom"] <= caret["height"], caret
     assert caret["cover"] is None or caret["bottom"] <= caret["cover"], caret
+
+
+def painted_over(phone, element):
+    """What is painted topmost at the middle of ELEMENT, an expression, taps
+    aside: an element's id, or its tag and the start of its text."""
+    browser = phone.browser
+    x, y = browser.evaluate(
+        f"(() => {{ const r = ({element}).getBoundingClientRect();"
+        " return [r.left + r.width / 2, r.top + r.height / 2]; })()"
+    )
+    browser.call("DOM.getDocument")
+    found = browser.call(
+        "DOM.getNodeForLocation",
+        {"x": round(x), "y": round(y), "ignorePointerEventsNone": True},
+    )
+    target = browser.call("DOM.resolveNode", {"backendNodeId": found["backendNodeId"]})
+    said = browser.call(
+        "Runtime.callFunctionOn",
+        {
+            "objectId": target["object"]["objectId"],
+            "functionDeclaration": "function () { return this.id ||"
+            " `${this.tagName} ${(this.textContent || '').slice(0, 20)}`; }",
+            "returnByValue": True,
+        },
+    )
+    return said["result"]["value"]
+
+
+def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
+    """Hit-tested past what takes no taps, a recent row lies under the
+    content's tiles and a dock control under the dock's canvas, while the
+    note field shows over them; a row or a dock control with keyboard focus
+    shows over the canvases, and so does its ring. Rejects mirror nodes
+    over the canvases, which the compositor lifts into layers of their own,
+    and a focus ring hidden under them."""
+    p = open_phone(phone, items=6)
+    row = "document.querySelector('#tree ul[aria-label=Recent] > li button')"
+    record = control("Start recording")
+    assert painted_over(p, row).startswith("CANVAS"), painted_over(p, row)
+    assert painted_over(p, record) == "dock"
+    assert painted_over(p, "document.getElementById('text')") == "text"
+    for target in (row, record):
+        p.browser.evaluate(f"{target}.focus()")
+        if not p.browser.evaluate(f"{target}.matches(':focus-visible')"):
+            for kind in ("keyDown", "keyUp"):
+                p.browser.call(
+                    "Input.dispatchKeyEvent",
+                    {
+                        "type": kind,
+                        "key": "Shift",
+                        "code": "ShiftLeft",
+                        "windowsVirtualKeyCode": 16,
+                    },
+                )
+        assert p.browser.evaluate(f"{target}.matches(':focus-visible')")
+        frames(p)
+        assert painted_over(p, target).startswith("BUTTON"), painted_over(p, target)
