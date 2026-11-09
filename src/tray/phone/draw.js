@@ -22,9 +22,9 @@ export const ICONS = {
   // chain, in its cradle on its stem, with a second link hooked into it from
   // above. Each link is open at the end the other enters, and that end curls
   // inside the other, so no stroke crosses another.
-  1: "M11.58 9.51A3 3 0 0 0 15 6.54V4A3 3 0 0 0 9 4V5.45" +
-     "M12.42 6.97A3 3 0 0 0 9 9.94V12.48A3 3 0 0 0 15 12.48V11.03" +
-     "M6 9.2V12.48A6 6 0 0 0 18 12.48V9.2M12 18.48V22.5",
+  1: "M11.55 10.08A3.2 3.2 0 0 0 15.2 6.91V4.2A3.2 3.2 0 0 0 8.8 4.2V5.75" +
+     "M12.45 7.37A3.2 3.2 0 0 0 8.8 10.53V13.25A3.2 3.2 0 0 0 15.2 13.25V11.7" +
+     "M5.8 9.6V13.25A6.2 6.2 0 0 0 18.2 13.25V9.6M12 19.45V22.5",
   // Photo: a frame with hills and the sun.
   2: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" +
      "M3 17l5-5 4 4 3-3 5 5M15.5 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
