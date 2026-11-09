@@ -18,13 +18,13 @@ export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5, ICON = 6, IMA
  *  controls draw the same paths as SVG. */
 export const GRID = 24, GRID_STROKE = 2;
 export const ICONS = {
-  // Link: recordings join the note: a microphone's capsule hanging through a
-  // link of a chain. The link's lower end is the cradle; from it the link
-  // rises to the right and turns back in a loop, and it passes behind the
-  // capsule between the loop's end and the cradle's left arm.
-  1: "M6.5 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z" +
-     "M3.4 8.8A6.5 6.5 0 0 0 9.5 17.5A6.5 6.5 0 0 0 14.1 15.6L20.1 9.6a3 3 0 0 0-4.24-4.24" +
-     "M9.5 17.5V22",
+  // Link: recordings join the note: a microphone whose head is a link of a
+  // chain, in its cradle on its stem, with a second link hooked into it from
+  // above. Each link is open at the end the other enters, and that end curls
+  // inside the other, so no stroke crosses another.
+  1: "M11.58 9.51A3 3 0 0 0 15 6.54V4A3 3 0 0 0 9 4V5.45" +
+     "M12.42 6.97A3 3 0 0 0 9 9.94V12.48A3 3 0 0 0 15 12.48V11.03" +
+     "M6 9.2V12.48A6 6 0 0 0 18 12.48V9.2M12 18.48V22.5",
   // Photo: a frame with hills and the sun.
   2: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" +
      "M3 17l5-5 4 4 3-3 5 5M15.5 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
