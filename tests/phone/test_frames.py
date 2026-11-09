@@ -514,6 +514,63 @@ def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
         assert painted_over(p, target).startswith("BUTTON"), painted_over(p, target)
 
 
+SIDEWAYS = 360  # a phone's viewport height held sideways
+# The dock's controls whose middles a native field lies under: each as
+# [its name, x, y, the element hit-tested there, whether it is that control].
+UNDER_THE_DOCK = """(() => {
+  const field = document.getElementById(FIELD).getBoundingClientRect();
+  return [...document.querySelectorAll('#tree .node.dock button')].flatMap((b) => {
+    const r = b.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (r.width === 0 || x < field.left || x > field.right || y < field.top || y > field.bottom) return [];
+    const hit = document.elementFromPoint(x, y);
+    return [[b.textContent, x, y, hit.id || hit.tagName, hit === b]];
+  });
+})()"""
+
+
+@pytest.mark.parametrize("field", ["mic-choice", "text"])
+def test_a_dock_control_takes_its_tap_over_a_field_under_the_dock(phone, field):
+    """With a native field scrolled under the dock, the microphone picker
+    with the settings open, or the note field, each dock control it lies
+    under is what a tap at the control's middle reaches, and a tap there
+    on a destination picks it. Rejects fields stacked over the dock's
+    controls, which take the taps meant for them."""
+    p = open_phone(phone, items=20, destinations=["arc", "karst", "writing"])
+    if field == "mic-choice":
+        p.press("Settings")
+        p.browser.wait_for("!document.getElementById('mic-choice').hidden")
+    else:
+        # A short viewport, as a phone held sideways, where the note field
+        # lies under the dock at the top of the page.
+        emulate(p, height=SIDEWAYS)
+    frames(p, 3)
+    top = p.browser.evaluate(
+        f"""(() => {{
+          const s = {SCROLLER}, f = document.getElementById({field!r}).getBoundingClientRect();
+          const dock = document.getElementById('dock').getBoundingClientRect();
+          s.scrollTop += Math.max(0, f.top - dock.top - 4);
+          return s.scrollTop;
+        }})()"""
+    )
+    frames(p, 4)
+    covered = p.browser.evaluate(UNDER_THE_DOCK.replace("FIELD", repr(field)))
+    assert covered, (top, "no dock control lies over the field")
+    assert all(itself for *_, itself in covered), covered
+    [(_, x, y, _, _)] = [c for c in covered if c[0] == "arc"]
+    for kind in ("touchStart", "touchEnd"):
+        p.browser.call(
+            "Input.dispatchTouchEvent",
+            {
+                "type": kind,
+                "touchPoints": [] if kind == "touchEnd" else [{"x": x, "y": y}],
+            },
+        )
+    p.browser.wait_for(
+        f"{control('arc')}.getAttribute('aria-pressed') === 'true'", what="arc picked"
+    )
+
+
 def test_a_moved_field_and_the_tiles_drawn_around_it_change_together(phone):
     """When a layout moves a native field, the field takes its new place in
     the task that hands over the bitmap of the tile under that place, so
