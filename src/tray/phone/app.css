@@ -168,12 +168,31 @@ body[data-keyboard] #tree .dock {
   border-radius: 16px;
 }
 
-/* The tool row and Send lie right under the field: brought into view above
-   the keyboard, the field brings them with it. */
+/* The note field lies in the note box, which the module draws: the box's
+   fill and frame are the field's, and the box's ring in the mirror is its
+   focus ring. Its padding fits whole lines to the box's least and most
+   heights. The tools along the box's foot, and the status line and Send
+   under the box, lie right under the field: brought into view above the
+   keyboard, the field brings them with it. */
 #text {
-  padding: 14px 16px;
+  padding: 14px 16px 6px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  outline: none;
   resize: none;
-  scroll-margin-bottom: 64px;
+  scroll-margin-bottom: 112px;
+}
+
+/* The box that holds a field lies over the canvases, as the field does. */
+#tree .node:has(> textarea) {
+  z-index: 3;
+  border-radius: 16px;
+}
+
+#tree .node:has(> textarea:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 
 #text::placeholder {
@@ -185,7 +204,7 @@ body[data-keyboard] #tree .dock {
   border-radius: 14px;
 }
 
-#text:focus-visible, #mic-choice:focus-visible {
+#mic-choice:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }

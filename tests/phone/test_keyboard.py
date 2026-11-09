@@ -23,7 +23,11 @@ KEYBOARD = "document.body.dataset.keyboard"
 # places it: inside the band the dock covers once it shows.
 LOW = 300
 ITEMS = 3
-TYPED = "a note typed with the keyboard up"
+# Six lines, which grow the note box to its most, so the tools along its
+# foot lie in the band the dock covers when shown.
+TYPED = (
+    "a note typed\nwith the keyboard up\nover six lines\nso the box\ngrows\nto its most"
+)
 
 
 def keyboard_up(p, text=TYPED):
@@ -61,6 +65,7 @@ CONTROLS = {
     "send": ("Send", False, None),
     "link": (LINK, False, f"{PRESSED} === 'true'"),
     "photo": ("Add photos", False, "window.__picked > 0"),
+    "camera": ("Take a photo", False, "!document.getElementById('camera').hidden"),
     "handled": (
         "Show handled notes",
         True,
@@ -84,7 +89,8 @@ def test_a_tap_with_the_keyboard_up_acts_on_the_control_under_it(phone, which):
     """With text typed, the note field focused and the keyboard up, a finger
     put down and lifted on a control in the band the dock covers when shown
     acts on that control: Send queues exactly one note, Link turns on, Photo
-    opens the picker, Handled turns on, a recent row opens, Settings open.
+    opens the picker, Camera opens the viewfinder, Handled turns on, a
+    recent row opens, Settings open.
     Rejects a dock shown as the field loses focus, at the pointer's down,
     whose mirror then lies under the finger and takes its up, so the click
     lands on the common ancestor and nothing acts."""

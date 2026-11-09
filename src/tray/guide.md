@@ -250,7 +250,9 @@ The screen, top to bottom:
 
 - **The composer**: the note being written. Above the text box are the parts it holds:
   each recording as a pill with its length, and the photos in a grid, each with a control
-  that takes it out. Under the text box are three tools and **Send**:
+  that takes it out. The text box grows a line at a time as its text needs, by the height
+  of one control at most, and then scrolls; it shrinks again as the text goes, and the
+  rest of the screen moves down and up with it. Along its foot are three tools:
   - **Link** (a toggle): while it is on, the dock's Record says it records into the note,
     and a stopped recording joins the composer instead of being sent; while it is off, a
     recording is a voice note of its own, sent at once. Link turns off after Send.
@@ -260,19 +262,21 @@ The screen, top to bottom:
     composer. Where the app cannot use the camera, or it is refused, the phone's own camera
     app takes the photo, and the app says so.
 
-  Send makes one note of the text and every part, and is ready whenever the composer
-  holds either. The status line under the tools says only what the screen does not show
-  otherwise: an error, work under way such as "Undoing", or what Undo would take back. It
-  keeps its room while blank, so nothing moves when it speaks. A screen reader also hears
-  the routine news the line leaves out, such as "Photo added". The composer is kept on the
-  phone as it changes, so a reload or a closed app finds it as it was.
+  Under the text box are the status line and, at the end of its row, **Send**, which
+  makes one note of the text and every part, and is ready whenever the composer holds
+  either. The status line says only what the screen does not show otherwise: an error,
+  work under way such as "Undoing", or what Undo would take back. It is cut to the room
+  Send leaves it and keeps that room while blank, so nothing moves when it speaks. A
+  screen reader also hears the routine news the line leaves out, such as "Photo added".
+  The composer is kept on the phone as it changes, so a reload or a closed app finds it as
+  it was.
 
-  After Send, or a recording sent at once, the line offers **Undo** for `undo_seconds`,
-  until the next thing it says. Undo takes the note back: one still waiting on the phone
-  leaves the queue and never reaches the service, and one the service has is discarded
-  there (see This device). Its text and parts come back to the composer, after anything
-  it holds, as anything joining it does, so redoing a note is fixing it and sending it
-  again. Undo needs the service once the service may have the note; when it cannot be
+  After Send, or a recording sent at once, the line offers **Undo** after what it says,
+  well apart from Send, for `undo_seconds`, until the next thing it says. Undo takes the
+  note back: one still waiting on the phone leaves the queue and never reaches the
+  service, and one the service has is discarded there (see This device). Its text and
+  parts come back to the composer, after anything it holds, as anything joining it does,
+  so redoing a note is fixing it and sending it again. Undo needs the service once the service may have the note; when it cannot be
   reached, Undo says so and the note stays as it is. An upload on its way is let finish
   first, so a note is never both back in the composer and open on the service.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
@@ -314,14 +318,15 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
 
 While the keyboard is up for the text box, the dock steps aside to leave typing the room, and
 comes back once the keyboard has gone, not as the text box loses focus, so a tap on any
-control with the keyboard up acts on that control. The text box, and the caret in it, stay
-in view above the keyboard.
+control with the keyboard up acts on that control. The text box, the caret in it, its tools
+and Send stay in view above the keyboard.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll
 with the browser's own scrolling, and the dock on a layer of its own, the only part that redraws
 while recording. The text box and the microphone picker are the browser's own, placed where
-the module leaves room, and every control has an invisible element of its own for the keyboard
+the module leaves room, the text box inside the box the module draws around it and its
+tools, and every control has an invisible element of its own for the keyboard
 and screen readers. Light and dark follow the phone's setting, and the recording meter holds
 still when the phone asks for reduced motion. The typeface is Cantarell, under the SIL Open Font
 License (`cantarell-OFL.txt`, served beside the app).

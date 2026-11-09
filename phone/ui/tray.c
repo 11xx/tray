@@ -2,10 +2,11 @@
  *
  * The content, top to bottom: the composer, the captures waiting to
  * upload, the recent items and the settings. The composer is the parts
- * the note holds, recordings then photos, over the note field,
- * with the tool row under the field: Link, Photo and Camera, three equal
- * icon buttons, and Send at the far end, so the field, its tools and Send
- * stay together in the room the keyboard leaves. The dock, the
+ * the note holds, recordings then photos, over the note box: the note
+ * field with its tools along the box's foot, Link, Photo and Camera, three
+ * equal icon buttons. Under the box, the status line and Send at the far
+ * end, so the field, its tools and Send stay together in the room the
+ * keyboard leaves. The dock, the
  * destinations and the record bar, is laid out apart: the host holds it at
  * the bottom of the viewport where a thumb rests, over the content as it
  * scrolls. */
@@ -16,7 +17,9 @@ enum {
     PAD = 20,          /* the page's side margin */
     TOUCH = 48,        /* the least height of anything that takes a tap */
     BAR = 112,         /* the record bar's height */
-    NOTE = 168,        /* the note field's height */
+    NOTE = 168,        /* the note box's height while its text fits */
+    FRAME = 2,         /* the note box's frame */
+    BOX_RADIUS = 16,
     DOCK_TOP = 14,     /* the dock's padding above the destinations */
     DOCK_GAP = 12,     /* between the destinations and the record bar */
     DOCK_BOTTOM = 18,
@@ -34,13 +37,14 @@ enum {
     LONG_WORD = 16,    /* bytes a word needs before it can outgrow a line */
     TOOL = 56,         /* a tool's width; it is TOUCH tall */
     TOOL_GAP = 8,
+    TOOL_PILL = 44,    /* a tool's pill, which shows it on or pressed, 36 tall */
+    SEND_GAP = 20,     /* the least room between Undo and Send, besides the row's gap */
     ICON = 24,         /* a control's icon */
     SMALL_ICON = 16,   /* an icon in a line of meta text */
     TILE = 80,         /* the least side of a photo's tile in the composer */
     TILE_GAP = 10,
     BADGE = 28,        /* a photo's remove mark, in the corner of its TOUCH-square control */
     PILL_PAD = 14,     /* a recording's pill's padding left of its icon */
-    STATUS = 20,       /* the status line under the tool row */
     UNDO_PILL = 36,    /* Undo's pill, centred on the status line in its TOUCH-tall control */
     FUSE = 6,          /* the hold to discard's line along the record bar's foot */
 };
@@ -171,24 +175,28 @@ static uint32_t item_of(uint32_t i) { return S->recent[i].item != 0 ? S->recent[
 
 /* Capture ----------------------------------------------------------------- */
 
-/* One of the tool row's icon buttons, TOOL by TOUCH; a toggle drawn as a
- * picked destination is while it is ON. */
-static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle, bool on, Clay_ElementId id) {
+/* One of the note box's tools: an icon button TOOL by TOUCH, unframed on
+ * the box's fill. A steel pill behind the icon shows it on, as a picked
+ * destination is, and a pill of the ink's tint shows it pressed. */
+static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle, bool on, int32_t box,
+                 Clay_ElementId id) {
     uint32_t action = KIT_ACTION(control, 0);
     bool pressed = scene_pressed() == action;
-    scene_node(toggle ? KIT_ROLE_TOGGLE : KIT_ROLE_BUTTON, on ? KIT_PRESSED : 0, -1, action, name, id);
+    scene_node(toggle ? KIT_ROLE_TOGGLE : KIT_ROLE_BUTTON, on ? KIT_PRESSED : 0, box, action, name, id);
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_FIXED(TOOL), CLAY_SIZING_FIXED(TOUCH)},
-                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(14),
-          .border = {.color = tone(on ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-        icon(which, ICON, on ? KIT_ON_STEEL : KIT_INK);
+                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(TOOL_PILL), CLAY_SIZING_FIXED(UNDO_PILL)},
+                         .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+              .backgroundColor = on || pressed ? pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed) : (Clay_Color){0},
+              .cornerRadius = CLAY_CORNER_RADIUS(UNDO_PILL / 2)}) {
+            icon(which, ICON, on ? KIT_ON_STEEL : KIT_INK);
+        }
     }
 }
 
-/* Undo, at the end of the status line: a steel-ringed pill, the line's
- * height and more, in a control TOUCH tall that floats over the line, so
- * offering it moves nothing on the page. */
+/* Undo, after the status line: a steel-ringed pill in a control TOUCH tall,
+ * the row's height, so offering it moves nothing on the page. */
 static void undo_control(float pill_w) {
     uint32_t action = KIT_ACTION(KIT_DO_UNDO, 0);
     bool pressed = scene_pressed() == action;
@@ -196,10 +204,7 @@ static void undo_control(float pill_w) {
     scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Undo"), id);
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(TOUCH)},
-                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
-                       .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_CENTER,
-                                        .parent = CLAY_ATTACH_POINT_RIGHT_CENTER}}}) {
+                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UNDO_PILL)},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(UNDO_PILL / 2),
@@ -209,22 +214,29 @@ static void undo_control(float pill_w) {
     }
 }
 
-/* Under the note field: the tools, then Send at the far end, and under
- * them the status line, its room kept while it is blank, so what it says
- * moves nothing: an error, work under way, or what Undo would take back,
- * with Undo at its end. */
+/* Under the note box, one row TOUCH tall: the status line, which says
+ * only what the screen does not show, an error, work under way, or what
+ * Undo would take back, with Undo after it; and Send at the far end. The
+ * line is cut to the room Send leaves, so what it says moves nothing, and
+ * Undo keeps SEND_GAP and more from Send. Send comes before Undo in the
+ * reading order, right after the note's tools. */
 static void send_row(void) {
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = TOOL_GAP,
+    uint32_t action = KIT_ACTION(KIT_DO_SEND, 0);
+    bool ready = has(KIT_HAS_NOTE), pressed = scene_pressed() == action;
+    Clay_ElementId id = CLAY_ID("send");
+    scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Send"), id);
+    bool undo = has(KIT_UNDO);
+    float pill_w = undo ? scene_width(CLAY_STRING("Undo"), BODY.size, KIT_BOLD) + 2 * 18 + 4 : 0;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = 12,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        tool(KIT_DO_LINK, KIT_ICON_LINK, CLAY_STRING("Link recordings to this note"), true, mode(KIT_LINKED),
-             CLAY_ID("tool-link"));
-        tool(KIT_DO_PHOTO, KIT_ICON_PHOTO, CLAY_STRING("Add photos"), false, false, CLAY_ID("tool-photo"));
-        tool(KIT_DO_CAMERA, KIT_ICON_CAMERA, CLAY_STRING("Take a photo"), false, false, CLAY_ID("tool-camera"));
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}}}) {}
-        uint32_t action = KIT_ACTION(KIT_DO_SEND, 0);
-        bool ready = has(KIT_HAS_NOTE), pressed = scene_pressed() == action;
-        Clay_ElementId id = CLAY_ID("send");
-        scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Send"), id);
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .padding = {2, SEND_GAP, 0, 0},
+                         .childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            one_line(text_of(S->status), line(META, KIT_REGULAR, tone(S->status_error ? KIT_TALLY : KIT_QUIET)),
+                     false);
+            if (undo) {
+                undo_control(pill_w);
+            }
+        }
         CLAY({.id = id,
               .layout = {.sizing = {CLAY_SIZING_FIT(96), CLAY_SIZING_FIXED(TOUCH)}, .padding = {28, 28, 0, 0},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
@@ -232,16 +244,6 @@ static void send_row(void) {
               .cornerRadius = CLAY_CORNER_RADIUS(14),
               .border = {.color = ready ? tone(KIT_STEEL) : tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
             CLAY_TEXT(CLAY_STRING("Send"), words(BODY, KIT_BOLD, tone(ready ? KIT_ON_STEEL : KIT_QUIET)));
-        }
-    }
-    bool undo = has(KIT_UNDO);
-    float pill_w = undo ? scene_width(CLAY_STRING("Undo"), BODY.size, KIT_BOLD) + 2 * 18 + 4 : 0;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(STATUS)}, .padding = {2, 2, 0, 0},
-                     .childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        one_line(text_of(S->status), line(META, KIT_REGULAR, tone(S->status_error ? KIT_TALLY : KIT_QUIET)), true);
-        if (undo) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(1)}}}) {}
-            undo_control(pill_w);
         }
     }
 }
@@ -617,16 +619,42 @@ static void record_bar(float inner, int32_t parent) {
     }
 }
 
-/* The top of the content, the composer: its parts, the note field, the
- * tool row and Send. */
+/* The note box, one control: its fill, its frame and, in the mirror, its
+ * focus ring hold the note field and, along its foot, the tools. The field
+ * has the box less the tools' row. It follows its text: from NOTE, the box
+ * grows with each line the field needs, by the tools' row at most, where
+ * the field has the room it would have filling the box, and the text
+ * scrolls past it. */
+static void note_box(void) {
+    Clay_ElementId box = CLAY_ID("note-box"), note = CLAY_ID("note");
+    int32_t group = scene_node(KIT_ROLE_GROUP, 0, -1, 0, CLAY_STRING("Note"), box);
+    float least = NOTE - 2 * FRAME - TOUCH;
+    float field = scene_fit(KIT_FIELD_NOTE, least, least + TOUCH);
+    scene_field(KIT_FIELD_NOTE, group, CLAY_STRING("Note"), note);
+    CLAY({.id = box,
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(FRAME),
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM},
+          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BOX_RADIUS),
+          .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(FRAME)}}) {
+        CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(field)}}}) {}
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = TOOL_GAP}}) {
+            tool(KIT_DO_LINK, KIT_ICON_LINK, CLAY_STRING("Link recordings to this note"), true, mode(KIT_LINKED),
+                 group, CLAY_ID("tool-link"));
+            tool(KIT_DO_PHOTO, KIT_ICON_PHOTO, CLAY_STRING("Add photos"), false, false, group, CLAY_ID("tool-photo"));
+            tool(KIT_DO_CAMERA, KIT_ICON_CAMERA, CLAY_STRING("Take a photo"), false, false, group,
+                 CLAY_ID("tool-camera"));
+        }
+    }
+}
+
+/* The top of the content, the composer: its parts, the note box, and the
+ * status line and Send. */
 static void capture(void) {
     CLAY({.id = CLAY_ID("capture"),
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, PAD, 0},
                      .childGap = 14, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         attachments(width_now - 2 * PAD);
-        Clay_ElementId note = CLAY_ID("note");
-        scene_field(KIT_FIELD_NOTE, -1, CLAY_STRING("Note"), note);
-        CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(NOTE)}}}) {}
+        note_box();
         send_row();
     }
 }

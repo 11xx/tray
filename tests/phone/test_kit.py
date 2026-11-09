@@ -131,16 +131,87 @@ def test_recording_draws_a_timer_and_a_meter(node):
     assert recording["wake"] == 0 and idle["wake"] == -1
 
 
+def test_the_note_field_follows_its_content_between_its_least_and_its_most(node):
+    """kit_field_content moves the note field's height with its content,
+    held between the field's least and its most: content within the least,
+    or past the most, answers 0 and the next layout keeps the content's
+    generation; content between them answers 1, and the next layout gives
+    the field that height and moves Send, under it, by as much. Rejects a
+    field of fixed height, and one laid out again for content that leaves
+    its height as it was."""
+    steps = [{"state": state()}, {"layout": WIDTH}]
+    for height in (60, 140, 400, 900, 0):
+        steps += [{"content": [0, height]}, {"layout": WIDTH}]
+    first, *rest = run(node, steps)
+    answers = [r["shown"] for r in rest[0::2]]
+    layouts = [first] + rest[1::2]
+    heights = [r["fields"][0][3] for r in layouts]
+    generations = [r["content"]["generation"] for r in layouts]
+    sends = [node_named(r, "Send")["y"] for r in layouts]
+    assert answers == [1 if moved else 0 for moved in (False, True, True, False, True)]
+    least, most = heights[0], heights[3]
+    assert heights == [least, least, 140, most, most, least]
+    assert most - least == 48  # the tools' row
+    assert generations[1] == generations[0] and generations[4] == generations[3]
+    assert len(set(generations)) == 4
+    assert [s - sends[0] for s in sends] == [h - least for h in heights]
+
+
+def test_the_status_line_moves_nothing_and_keeps_undo_apart_from_send(node):
+    """Under the note box, Send ends the row whatever the status line says;
+    a long status, and one that offers Undo, change neither Send's place
+    nor the content's height, and Undo, after the status, keeps at least
+    32 pixels from Send. Rejects a status that pushes the page down, and
+    an Undo close enough to Send for a thumb to take one for the other."""
+    long = "Could not queue: the phone's storage is full, so the note stays here"
+    quiet, said, undo = run(
+        node,
+        [
+            {"state": state()},
+            {"layout": WIDTH},
+            {"state": state(status=long, statusError=1)},
+            {"layout": WIDTH},
+            {"state": state(status="Note queued", flags=2048)},  # KIT_UNDO
+            {"layout": WIDTH},
+        ],
+    )
+    sends = [node_named(r, "Send") for r in (quiet, said, undo)]
+    assert all((s["x"], s["y"]) == (sends[0]["x"], sends[0]["y"]) for s in sends)
+    assert sends[0]["x"] + sends[0]["w"] == WIDTH - 20  # the page's margin
+    heights = {r["content"]["height"] for r in (quiet, said, undo)}
+    assert len(heights) == 1, heights
+    offer = node_named(undo, "Undo")
+    assert offer["y"] == sends[2]["y"] and offer["h"] >= 48
+    assert sends[2]["x"] - (offer["x"] + offer["w"]) >= 32
+    text = [
+        c
+        for c in said["content"]["commands"]
+        if c["kind"] == 3
+        and c["y"] >= sends[1]["y"]
+        and c["y"] < sends[1]["y"] + 48
+        and c["x"] < sends[1]["x"]
+    ]
+    assert text and all(c["x"] + c["w"] <= sends[1]["x"] for c in text)
+
+
 def test_the_note_field_is_the_gap_the_canvas_leaves(node):
     """kit_field_rect gives the note field's place in content coordinates:
-    the content's commands, in the same coordinates, draw nothing inside it,
-    and the commands around it come right up to it. Rejects a field rect
-    that the canvas draws over or that is not where the layout left room."""
+    the content's commands, in the same coordinates, draw inside it only
+    the fill and the frame of the box that encloses it whole, and the
+    commands around it come right up to it. Rejects a field rect that the
+    canvas draws text or a control over, or that is not where the layout
+    left room."""
     [frame] = run(node, [{"state": state()}, {"layout": WIDTH}])
     x, y, w, h = frame["fields"][0]
     assert w > WIDTH / 2 and h > 96
-    commands = [c for c in frame["content"]["commands"] if drawn(c)]
-    assert not [c for c in commands if overlaps(c, x, y, w, h)]
+    field = {"x": x, "y": y, "w": w, "h": h}
+    commands = [
+        c for c in frame["content"]["commands"] if drawn(c) or c["kind"] == 6
+    ]  # and icons
+    box = [c for c in commands if overlaps(c, x, y, w, h)]
+    assert sorted(c["kind"] for c in box) == [1, 2], box  # the fill and the frame
+    assert all(inside(field, c) for c in box), box
+    commands = [c for c in commands if c not in box]
     column = [c for c in commands if c["x"] < x + w and c["x"] + c["w"] > x]
     # The content's top edge stands for what is above when nothing is drawn there.
     above = max((c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y), default=0)

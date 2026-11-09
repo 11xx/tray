@@ -541,8 +541,14 @@ def test_a_dock_control_takes_its_tap_over_a_field_under_the_dock(phone, field):
         p.press("Settings")
         p.browser.wait_for("!document.getElementById('mic-choice').hidden")
     else:
-        # A short viewport, as a phone held sideways, where the note field
-        # lies under the dock at the top of the page.
+        # A short viewport, as a phone held sideways, where the note field,
+        # grown to its most by six lines, lies under the dock at the top of
+        # the page.
+        p.browser.evaluate(
+            """(() => { const field = document.getElementById('text');
+                 field.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix';
+                 field.dispatchEvent(new Event('input')); })()"""
+        )
         emulate(p, height=SIDEWAYS)
     frames(p, 3)
     top = p.browser.evaluate(
