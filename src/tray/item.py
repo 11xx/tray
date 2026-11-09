@@ -17,6 +17,9 @@ ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
 # grammar, which tray does not parse further.
 TARGET = re.compile(r"[a-z][a-z0-9-]*:\S+")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# A device is 128 random bits in lowercase hex, minted once by the phone app
+# that sends a note: it scopes what that app may change, and proves nothing.
+DEVICE = re.compile(r"[0-9a-f]{32}")
 CREATED_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z")
 ORG_TIME = re.compile(r"\[(\d{4}-\d{2}-\d{2})(?: [^\s\d\]]+)? (\d{1,2}:\d{2})\]")
 MD_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?")
@@ -48,11 +51,13 @@ PROPERTIES = (
     "id",
     "created",
     "source",
+    "device",
     "hint",
     "parts",
     "state",
     "targets",
     "triaged",
+    "discarded_by",
     "note",
     "purged",
     "digest",
@@ -258,16 +263,21 @@ def parse_parts(value):
 @dataclass(frozen=True, kw_only=True)
 class Item:
     """One note's file. Construction validates every property; the body is
-    the person's text, never a machine's."""
+    the person's text, never a machine's.
+
+    device is the phone app's that sent the note, and discarded_by the
+    phone app's that discarded it, which only a discarded note has."""
 
     id: str
     created: datetime
     source: str
+    device: str | None = None
     hint: str | None = None
     parts: tuple[Part, ...] = ()
     state: str
     targets: tuple[str, ...] = ()
     triaged: datetime | None = None
+    discarded_by: str | None = None
     note: str | None = None
     purged: datetime | None = None
     digest: str | None = None
@@ -284,6 +294,7 @@ class Item:
             "id": valid_id(self.id),
             "created": _is_time(self.created),
             "source": self.source in SOURCES,
+            "device": self.device is None or _matches(DEVICE, self.device),
             "hint": self.hint is None or _is_line(self.hint),
             "parts": all(isinstance(part, Part) for part in self.parts),
             "state": self.state in STATES,
@@ -292,6 +303,8 @@ class Item:
                 for target in self.targets
             ),
             "triaged": self.triaged is None or _is_time(self.triaged),
+            "discarded_by": self.discarded_by is None
+            or (_matches(DEVICE, self.discarded_by) and self.state == "discarded"),
             "note": self.note is None or _is_line(self.note),
             "purged": self.purged is None or _is_time(self.purged),
             "digest": self.digest is None or _matches(DIGEST, self.digest),

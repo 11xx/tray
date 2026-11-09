@@ -25,6 +25,7 @@ from pathlib import Path
 
 from .item import (
     CREATED_FORMAT,
+    DEVICE,
     DIGEST,
     ID_ALPHABET,
     SOURCES,
@@ -56,8 +57,10 @@ EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
 TRIAGE_STATES = tuple(state for state in STATES if state != "open")
 RETRY_SCHEMA = "tray-transcribe-state/2"
 RETRY_KEYS = ("attempts", "next_at", "last_exit", "last_error")
-NOTE_SCHEMA = "tray-note/1"
-NOTE_KEYS = ("schema", "created", "source", "hint", "text", "parts")
+NOTE_SCHEMA = "tray-note/2"
+# The manifests taken: tray-note/2, and tray-note/1, which has no device.
+NOTE_SCHEMAS = ("tray-note/1", NOTE_SCHEMA)
+NOTE_KEYS = ("schema", "created", "source", "device", "hint", "text", "parts")
 NOTE_PART_KEYS = ("kind", "blob", "type", "duration", "width", "height")
 MAX_PARTS = 32
 # How long a blob no note holds is kept: room for its note to arrive.
@@ -76,6 +79,18 @@ class MissingBlobs(ValueError):
     def __init__(self, missing):
         super().__init__(f"missing blobs: {', '.join(missing)}")
         self.missing = missing
+
+
+class UnknownItem(ValueError):
+    """An ID no note has."""
+
+
+class NotThisDevice(ValueError):
+    """A note another device sent, or no device did."""
+
+
+class StateRefused(ValueError):
+    """A note whose state does not allow the change asked for."""
 
 
 class TypeRefused(ValueError):
@@ -146,15 +161,23 @@ def _optional_count(spec, key, least):
 
 
 def read_manifest(manifest):
-    """The fields of a tray-note/1 manifest, checked: created (a time or
-    None), source, hint, text and parts, each part a dict of kind, blob,
-    type, duration, width and height."""
+    """The fields of a tray-note/2 or tray-note/1 manifest, checked:
+    created (a time or None), source, device (or None), hint, text and
+    parts, each part a dict of kind, blob, type, duration, width and
+    height."""
     require(isinstance(manifest, dict), "the manifest is a JSON object")
     unknown = sorted(set(manifest) - set(NOTE_KEYS))
     if unknown:
         raise ValueError(f"the manifest has unknown keys: {', '.join(unknown)}")
-    if manifest.get("schema") != NOTE_SCHEMA:
-        raise ValueError(f"the manifest's schema must be {NOTE_SCHEMA}")
+    if manifest.get("schema") not in NOTE_SCHEMAS:
+        raise ValueError(f"the manifest's schema must be {' or '.join(NOTE_SCHEMAS)}")
+    device = manifest.get("device")
+    if device is not None:
+        require(manifest["schema"] != "tray-note/1", "a tray-note/1 has no device")
+        require(
+            isinstance(device, str) and DEVICE.fullmatch(device),
+            "device must be 32 lowercase hex digits",
+        )
     created = manifest.get("created")
     if created is not None:
         if not isinstance(created, str) or not CREATED_FORMAT.fullmatch(created):
@@ -208,6 +231,7 @@ def read_manifest(manifest):
     return {
         "created": created,
         "source": source,
+        "device": device,
         "hint": one_line(hint or "") or None,
         "text": text,
         "parts": specs,
@@ -316,7 +340,7 @@ class Store:
         """The item's path, raw bytes and parsed item."""
         path = self.item_path(id)
         if path is None:
-            raise ValueError(f"no item {id}")
+            raise UnknownItem(f"no item {id}")
         return path, *self._load(path)
 
     def _load(self, path):
@@ -356,7 +380,7 @@ class Store:
         return sorted(found, key=lambda item: item.id)
 
     def create(self, manifest, id=None, now=None):
-        """Store a note from a tray-note/1 manifest whose blobs the store
+        """Store a note from a tray-note/2 manifest whose blobs the store
         holds; returns its receipt and whether it was created. The same ID
         with the same manifest returns the stored receipt; another manifest
         raises ConflictError, and absent blobs MissingBlobs."""
@@ -389,6 +413,7 @@ class Store:
                 id=id,
                 created=fields["created"] or id_time(id),
                 source=fields["source"],
+                device=fields["device"],
                 hint=fields["hint"],
                 parts=[self._held_part(spec) for spec in fields["parts"]],
                 state="open",
@@ -426,7 +451,7 @@ class Store:
         """Record a disposition of an open item: a state with its targets and
         note, or a note alone, which leaves the item open. With amend, correct
         a triaged item's disposition instead: its state, targets and note are
-        replaced, and it is triaged again now."""
+        replaced, and it is triaged again now, by no device."""
         targets = tuple(targets)
         note = one_line(note) if note is not None else None
         if amend and state is None:
@@ -456,9 +481,60 @@ class Store:
             changes = {"note": note if amend else note or item.note}
             if state is not None:
                 changes.update(state=state, targets=targets, triaged=utc_now(now))
+                changes.update(discarded_by=None)
             updated = replace(item, **changes)
             self.write(path, render(updated))
             return updated
+
+    def _device_note(self, id, device):
+        """The path and note of ID, which DEVICE must have sent."""
+        if not (isinstance(device, str) and DEVICE.fullmatch(device)):
+            raise ValueError("device must be 32 lowercase hex digits")
+        path, _, item = self.read(id)
+        if item.device != device:
+            raise NotThisDevice(f"item {id} was not sent by this device")
+        return path, item
+
+    def discard(self, id, device, now=None):
+        """Discard an open note DEVICE sent, recording that DEVICE did.
+        Returns the note and whether it changed: a note DEVICE discarded
+        already is left as it is. Raises UnknownItem, NotThisDevice, or
+        StateRefused for a note in any other state."""
+        with self.locked():
+            path, item = self._device_note(id, device)
+            if item.state == "discarded" and item.discarded_by == device:
+                return item, False
+            if item.state != "open":
+                raise StateRefused(f"item {id} is {item.state}, not open")
+            updated = replace(
+                item, state="discarded", triaged=utc_now(now), discarded_by=device
+            )
+            self.write(path, render(updated))
+            return updated, True
+
+    def restore(self, id, device):
+        """Reopen a note DEVICE sent and discarded, while every blob it
+        holds is kept: its state, triage time and discarder are dropped,
+        and any note it had while open stays. Returns the note and whether
+        it changed: an open note is left as it is. Raises UnknownItem,
+        NotThisDevice, or StateRefused for a note triaged otherwise or
+        whose media has been purged."""
+        with self.locked():
+            path, item = self._device_note(id, device)
+            if item.state == "open":
+                return item, False
+            if item.state != "discarded" or item.discarded_by != device:
+                raise StateRefused(
+                    f"item {id} is {item.state} by a triage, not by this device"
+                )
+            held = all(self.blob_path(part.hex) is not None for part in item.parts)
+            if item.purged is not None or not held:
+                raise StateRefused(f"item {id} has had its media purged")
+            updated = replace(
+                item, state="open", targets=(), triaged=None, discarded_by=None
+            )
+            self.write(path, render(updated))
+            return updated, True
 
     # Blobs
 
@@ -701,9 +777,9 @@ class Store:
         return described
 
     def describe(self, item, local=True):
-        """The tray-item/2 contract: show --json's object, and with local
+        """The tray-item/3 contract: show --json's object, and with local
         false, what the service answers, which names no local path."""
-        described = {"schema": "tray-item/2", "id": item.id}
+        described = {"schema": "tray-item/3", "id": item.id}
         if local:
             described["path"] = str(self.path("items", f"{item.id}.{item.format}"))
         described.update(
@@ -711,10 +787,12 @@ class Store:
                 "format": item.format,
                 "created": iso_time(item.created),
                 "source": item.source,
+                "device": item.device,
                 "hint": item.hint,
                 "state": item.state,
                 "targets": list(item.targets),
                 "triaged": item.triaged and iso_time(item.triaged),
+                "discarded_by": item.discarded_by,
                 "note": item.note,
                 "purged": item.purged and iso_time(item.purged),
                 "digest": item.digest,

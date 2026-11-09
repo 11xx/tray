@@ -3,6 +3,12 @@
 
 Every route but GET /readyz needs a login from allowed_logins. A request made
 straight to loopback carries no login and is refused like any other.
+
+The phone app changes only the notes it sent itself: POST
+/items/<ID>/discard and /items/<ID>/restore act for the device the request
+names, which must be the one the note records. A device ID scopes what the
+phone's main page may change; it is not a credential, since any allowed
+login may name any device.
 """
 
 import gzip
@@ -23,9 +29,19 @@ from pathlib import Path
 
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
-from .item import STATES, id_time, iso_time, valid_id
+from .item import DEVICE, STATES, id_time, iso_time, valid_id
 from .media import MAX_BLOB, canonical_type
-from .store import EXTENSIONS, HEX, ConflictError, MissingBlobs, TypeRefused
+from .store import (
+    EXTENSIONS,
+    HEX,
+    ConflictError,
+    MissingBlobs,
+    NotThisDevice,
+    StateRefused,
+    TypeRefused,
+    UnknownItem,
+    receipt,
+)
 from .transcribe import Transcriber, Worker, log
 
 MAX_MANIFEST = 1024 * 1024
@@ -36,7 +52,12 @@ HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
-RECENT_SCHEMA = "tray-recent/3"
+RECENT_SCHEMA = "tray-recent/4"
+SETTINGS_SCHEMA = "tray-phone-settings/2"
+DEVICE_SCHEMA = "tray-device/1"
+MAX_DEVICE_BODY = 4096
+# What POST /items/<ID>/<action> does, by its action.
+DEVICE_ACTIONS = ("discard", "restore")
 LOGIN_HEADER = "Tailscale-User-Login"
 DIGITS = re.compile(r"[0-9]+")
 STATIC_TYPES = {
@@ -88,16 +109,20 @@ def content_type(value):
 
 
 def recent_row(store, item):
-    """What the phone lists of a note: what it holds and where it went,
-    never its text, a transcript or a file path."""
+    """What the phone lists of a note: what it holds, where it went, and
+    which device sent and discarded it, never its text, a transcript or a
+    file path."""
     return {
         "id": item.id,
         "created": iso_time(item.created),
         "source": item.source,
+        "device": item.device,
         "hint": item.hint,
         "state": item.state,
         "targets": list(item.targets),
+        "discarded_by": item.discarded_by,
         "note": item.note,
+        "purged": item.purged and iso_time(item.purged),
         "first_line": store.first_line(item),
         "parts": [
             {
@@ -163,6 +188,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         self.dispatch()
 
+    def do_POST(self):
+        self.dispatch()
+
     def dispatch(self):
         url = urllib.parse.urlsplit(self.path)
         try:
@@ -184,6 +212,17 @@ class Handler(BaseHTTPRequestHandler):
                     raise HTTPError(
                         404, "PUT takes /blobs/<hex> or /items/<ID> with a valid ID"
                     )
+            elif self.command == "POST":
+                id, _, action = url.path.removeprefix("/items/").partition("/")
+                if not (
+                    url.path.startswith("/items/")
+                    and valid_id(id)
+                    and action in DEVICE_ACTIONS
+                ):
+                    raise HTTPError(
+                        404, "POST takes /items/<ID>/discard or /items/<ID>/restore"
+                    )
+                self.device_action(id, action)
             elif url.path.startswith("/blobs/"):
                 self.blob(blob)
             elif self.command == "HEAD":
@@ -291,6 +330,41 @@ class Handler(BaseHTTPRequestHandler):
         pending = any(part.transcript == "pending" for part in item.parts)
         if created and pending and self.server.worker:
             self.server.worker.wake()
+
+    def device_action(self, id, action):
+        """Discard or restore a note for the device a tray-device/1 body
+        names: 200 with the note's receipt, the same for a repeat; 403 for a
+        note another device sent, or none; 409 for a state that does not
+        allow it; 404 for an unknown ID."""
+        media, params = content_type(self.headers.get("Content-Type", ""))
+        if media != "application/json" or params.get("charset", "utf-8") != "utf-8":
+            raise HTTPError(415, "the body must be application/json in UTF-8")
+        body = self.read_body(MAX_DEVICE_BODY, "the body")
+        try:
+            asked = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise HTTPError(400, "the body is not JSON in UTF-8") from None
+        if not (
+            isinstance(asked, dict)
+            and asked.get("schema") == DEVICE_SCHEMA
+            and set(asked) == {"schema", "device"}
+            and isinstance(asked["device"], str)
+            and DEVICE.fullmatch(asked["device"])
+        ):
+            raise HTTPError(
+                400, f"the body is {DEVICE_SCHEMA}: schema, and device in 32 hex digits"
+            )
+        store = self.server.store
+        act = store.discard if action == "discard" else store.restore
+        try:
+            item, _ = act(id, asked["device"])
+        except UnknownItem:
+            raise HTTPError(404, "no such item") from None
+        except NotThisDevice as error:
+            raise HTTPError(403, str(error)) from None
+        except StateRefused as error:
+            raise HTTPError(409, str(error)) from None
+        self.send_json(200, receipt(item))
 
     def recent(self, query):
         """The newest items in the states asked for, every state when none
@@ -455,9 +529,11 @@ class Server(ThreadingHTTPServer):
         self.allowed_logins = frozenset(allowed_logins)
         config = config or defaults()
         self.phone_settings = {
-            "schema": "tray-phone-settings/1",
+            "schema": SETTINGS_SCHEMA,
             "bitrate": config["bitrate"],
             "destinations": list(config["destinations"]),
+            "undo_seconds": config["undo_seconds"],
+            "discard_hold_ms": config["discard_hold_ms"],
         }
         self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker

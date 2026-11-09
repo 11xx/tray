@@ -28,10 +28,13 @@ RECENT_KEYS = [
     "id",
     "created",
     "source",
+    "device",
     "hint",
     "state",
     "targets",
+    "discarded_by",
     "note",
+    "purged",
     "first_line",
     "parts",
 ]
@@ -335,7 +338,7 @@ def test_manifest_rules(service):
         b"{not json",
         b"\xff\xfe",
         {**good, "source": "cli"},
-        {**good, "schema": "tray-note/2"},
+        {**good, "schema": "tray-note/3"},
         {**good, "created": "2026-11-08T12:00:00+00:00"},
         {**good, "text": " ", "parts": []},
         {**good, "parts": [{"kind": "audio", "type": "audio/webm", "blob": "x"}]},
@@ -395,17 +398,20 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     recent = json.loads(data)
     assert list(recent) == ["schema", "states", "items"]
-    assert recent["schema"] == "tray-recent/3"
+    assert recent["schema"] == "tray-recent/4"
     assert [row["id"] for row in recent["items"]] == [OTHER, ids[4], ids[3]]
     assert all(list(row) == RECENT_KEYS for row in recent["items"])
     assert recent["items"][2] == {
         "id": ids[3],
         "created": "2026-11-08T12:00:03Z",
         "source": "phone",
+        "device": None,
         "hint": None,
         "state": "filed",
         "targets": ["arc:tray::x.md"],
+        "discarded_by": None,
         "note": "filed it",
+        "purged": None,
         "first_line": "line 3",
         "parts": [],
     }
@@ -431,18 +437,28 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
 
 
 def test_settings_give_the_phone_its_bitrate_and_destinations(service):
-    """GET /settings answers the configured bitrate and destinations, never
-    cached, and only to an allowed login. Rejects a phone that records at a
-    rate of its own or offers hints the configuration does not name."""
-    config = {**defaults(), "bitrate": 16000, "destinations": ["arc", "été"]}
+    """GET /settings answers the configured bitrate, destinations, Undo
+    window and hold to discard, never cached, and only to an allowed login.
+    Rejects a phone that records at a rate of its own, offers hints the
+    configuration does not name, or times Undo and the hold by constants of
+    its own."""
+    config = {
+        **defaults(),
+        "bitrate": 16000,
+        "destinations": ["arc", "été"],
+        "undo_seconds": 5,
+        "discard_hold_ms": 2000,
+    }
     _, port, _ = service(config=config)
     status, response, data = request(port, "GET", "/settings")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     assert response["Content-Type"] == "application/json"
     assert json.loads(data) == {
-        "schema": "tray-phone-settings/1",
+        "schema": "tray-phone-settings/2",
         "bitrate": 16000,
         "destinations": ["arc", "été"],
+        "undo_seconds": 5,
+        "discard_hold_ms": 2000,
     }
     assert request(port, "GET", "/settings", login=None)[0] == 403
     _, plain, _ = service()

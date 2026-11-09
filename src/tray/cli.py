@@ -102,7 +102,7 @@ def list_items(store, args, _config):
             row = store.describe(item)
             del row["text"]
             rows.append(row)
-        emit({"schema": "tray-list/2", "items": rows, "total": len(rows)})
+        emit({"schema": "tray-list/3", "items": rows, "total": len(rows)})
         return
     for item in items:
         held = holds(item.body, item.parts) or "-"
@@ -259,7 +259,7 @@ def unit(_store, args, _config):
 
 def show_config(_store, args, config):
     if args.json:
-        emit({"schema": "tray-config/2", **config})
+        emit({"schema": "tray-config/3", **config})
     else:
         for key, value in config.items():
             print(f"{key} = {json.dumps(value)}")

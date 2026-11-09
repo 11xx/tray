@@ -8,6 +8,10 @@ from pathlib import Path
 from .item import FORMATS
 
 BITRATES = (16000, 24000)
+# The phone's Undo window, in seconds, and how long Record is held to
+# discard a recording, in milliseconds: always well past a tap.
+UNDO_SECONDS = (2, 60)
+HOLD_MS = (1000, 5000)
 
 
 def config_path():
@@ -31,6 +35,8 @@ def defaults():
         "destinations": ["arc", "karst"],
         "transcriber": "ai-transcribe",
         "bitrate": 24000,
+        "undo_seconds": 8,
+        "discard_hold_ms": 1500,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
     }
@@ -72,6 +78,14 @@ CHECKS = {
     "destinations": (_is_names, "must be a list of names"),
     "transcriber": (lambda v: v.strip() != "", "must be a program name"),
     "bitrate": (lambda v: _is_int(v) and v in BITRATES, "must be 16000 or 24000"),
+    "undo_seconds": (
+        lambda v: _is_int(v) and UNDO_SECONDS[0] <= v <= UNDO_SECONDS[1],
+        f"must be a whole number of seconds from {UNDO_SECONDS[0]} to {UNDO_SECONDS[1]}",
+    ),
+    "discard_hold_ms": (
+        lambda v: _is_int(v) and HOLD_MS[0] <= v <= HOLD_MS[1],
+        f"must be a whole number of milliseconds from {HOLD_MS[0]} to {HOLD_MS[1]}",
+    ),
     "allowed_logins": (_is_names, "must be a list of logins"),
     "listen": (_is_loopback, "must be a loopback HOST:PORT"),
 }

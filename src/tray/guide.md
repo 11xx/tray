@@ -23,9 +23,9 @@ directory. A Karst address is whatever Karst prints.
 A note is one file under `<data_dir>/items/`, Markdown with front matter or Org with a
 property drawer. The file's body is the person's text, and machines never write it: a
 recording's transcript lives beside the recording. Edit your own note's text freely until it
-is triaged. Its properties are `id`, `created`, `source` (`phone`, `emacs` or `cli`), `hint`,
-`parts`, `state`, `targets`, `triaged`, `note`, `purged` and `digest`. `parts` is one JSON
-array; each part has:
+is triaged. Its properties are `id`, `created`, `source` (`phone`, `emacs` or `cli`),
+`device`, `hint`, `parts`, `state`, `targets`, `triaged`, `discarded_by`, `note`, `purged` and
+`digest`. `parts` is one JSON array; each part has:
 
 - `kind`, `audio` or `image`;
 - `blob`, `sha256:<hex>` of its bytes;
@@ -38,6 +38,9 @@ array; each part has:
 
 `digest` is the SHA-256 of the manifest the note was made from (see Service), so a
 repeated upload is recognised and a changed one conflicts.
+
+`device` names the phone app that sent the note, and `discarded_by` the phone app that
+discarded it (see This device); notes from Emacs or a terminal have neither.
 
 A note's first line is its text's first non-blank line, else its first transcript's, else a
 placeholder that says what it holds, such as `(transcribing)` or `(2 photos)`.
@@ -87,7 +90,8 @@ kept.
 - `tray path ID`: print a note's file path, for opening in an editor.
 - `tray triage ID [--state filed|done|discarded] [--target REF]... [--note TEXT]`: record
   where an open note went. `--amend` corrects a triaged note instead: its state, targets
-  and note are replaced by those given, and `triaged` becomes now.
+  and note are replaced by those given, `triaged` becomes now, and a phone's
+  `discarded_by` is dropped, so that phone can no longer restore it.
 - `tray purge [--dry-run] [--json]`: delete old media (see The store), printing the purged
   note IDs and the orphan blobs.
 - `tray serve`: run the intake service in the foreground (see Service).
@@ -112,6 +116,12 @@ given with `tray --config PATH`. Every key is optional:
 - `allowed_logins`: the tailnet logins the service accepts, default none.
 - `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
 - `bitrate`: the phone's recording bitrate, `16000` or `24000` (default).
+- `undo_seconds`: how long the phone offers Undo after a capture or a discard, 2 to 60,
+  default `8`: time to notice a slip, and to reach the service when the note has already
+  arrived.
+- `discard_hold_ms`: how long Record is held to discard the recording running, 1000 to
+  5000, default `1500`: nearly four times the 400 ms after which a press stops being a
+  tap, so it is never done by accident, and short enough to feel like an answer.
 
 ## Service
 
@@ -137,12 +147,13 @@ every such request is refused, and `tray serve` warns on start.
 - `HEAD /blobs/<hex>`: 200 with the blob's type and size when it is held, else 404.
 - `GET /blobs/<hex>`: the blob's bytes with its type, cacheable for good, since a digest's
   bytes never change; 404 when it is not held.
-- `PUT /items/<ID>`: a note's manifest, `tray-note/1`, as `application/json` in UTF-8 of at
-  most 1 MiB: `{"schema": "tray-note/1", "created", "source": "phone", "hint", "text",
-  "parts": [{"kind", "blob", "type", "duration", "width", "height"}]}`. `created` is
+- `PUT /items/<ID>`: a note's manifest, `tray-note/2`, as `application/json` in UTF-8 of at
+  most 1 MiB: `{"schema": "tray-note/2", "created", "source": "phone", "device", "hint",
+  "text", "parts": [{"kind", "blob", "type", "duration", "width", "height"}]}`. `created` is
   ISO 8601 UTC ending in `Z`; without it the note is created at the time its ID encodes.
-  `hint`, `text` and the parts' sizes are optional, and `parts` may be empty when `text` is
-  not blank.
+  `device` is the sending phone app's ID (see This device). `device`, `hint`, `text` and the
+  parts' sizes are optional, and `parts` may be empty when `text` is not blank. A
+  `tray-note/1` manifest, which has no `device`, is taken too.
   - Upload the blobs first: a manifest naming a blob the service lacks is 422 with
     `{"error", "missing": ["sha256:<hex>", ...]}`, and nothing is stored. Upload those
     and send the manifest again.
@@ -154,11 +165,11 @@ every such request is refused, and `tray serve` warns on start.
     `\uXXXX`. A client compares it with the digest of what it sent.
   - Any other manifest is 400. Each part uploads and retries on its own, and a note appears
     whole or not at all.
-- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/3`:
-  `{"schema", "states", "items"}`. Each item has `id`, `created`, `source`, `hint`, `state`,
-  `targets`, `note`, `first_line` and `parts`, each part with `kind`, `blob`, `type`, `size`,
-  `duration`, `width`, `height` and `transcript`. It never has a note's text, a transcript's
-  text or a file path.
+- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/4`:
+  `{"schema", "states", "items"}`. Each item has `id`, `created`, `source`, `device`, `hint`,
+  `state`, `targets`, `discarded_by`, `note`, `purged`, `first_line` and `parts`, each part
+  with `kind`, `blob`, `type`, `size`, `duration`, `width`, `height` and `transcript`. It
+  never has a note's text, a transcript's text or a file path.
   - `&state=S`, repeated for several, keeps only the notes in those states: `&state=open`
     lists what `tray list --open` does. Without it every state is kept. `states` names the
     states the answer kept, in the order `open`, `filed`, `done`, `discarded`; any other
@@ -166,9 +177,19 @@ every such request is refused, and `tray serve` warns on start.
   - `&before=ID` gives the N newest of those created before that note, whatever its state,
     the next older page within the same states; an ID with no note stands for the time it
     encodes.
-- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/2`), text and
+- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/3`), text and
   each part's `transcript_text` included, without any local path: no `path`, and no part's
   `path`, `transcriber_output` or `transcribe`. 404 for an unknown ID.
+- `POST /items/<ID>/discard` and `POST /items/<ID>/restore`: discard an open note, or reopen
+  a discarded one, for the phone app named by the body, `{"schema": "tray-device/1",
+  "device"}` as `application/json`. Discard makes the note `discarded`, triaged now and
+  `discarded_by` that device. Restore makes it `open` again, without `triaged`, `targets`
+  or `discarded_by`; a note it had while open stays. The answer is the note's
+  `tray-receipt/2`, 200, the same for a repeat, which changes nothing. A note that another
+  device sent, or no device did, is 403; a state that does not allow the change is 409:
+  Discard takes only an open note, and Restore only a note that device discarded, while
+  every blob it holds is kept. An unknown ID is 404, and any other body 400. These two are
+  the only changes the service makes for the phone; triage stays `tray triage`'s.
 - `GET /events`: a `text/event-stream` that sends the store's generation on connect and
   again whenever an item changes, through the service, `tray` in a shell or an editor. Each
   event's data is `{"schema": "tray-events/1", "generation": N}`, a number to compare for
@@ -176,12 +197,26 @@ every such request is refused, and `tray serve` warns on start.
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
-  `tray-phone-settings/1`: `bitrate` and `destinations`.
+  `tray-phone-settings/2`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
 A note with a recording to transcribe wakes the transcription worker, which also runs on
 start and at each retry time.
+
+### This device
+
+The phone app mints a device ID once, 128 random bits as 32 lowercase hex digits, keeps it
+on the phone, and names it in every note it sends. The app compares it with each listed
+note's `device` and `discarded_by` to know its own: it offers Discard only on its own open
+notes, and Restore only on notes it discarded itself. Notes from Emacs, a terminal or
+another phone, and every disposition made by triage, are out of its reach, and the service
+refuses them too. Clearing the app's site data mints a new ID, and the notes sent before
+then count as another device's.
+
+The device ID is a scope guard, not authentication: any allowed login may name any ID.
+It keeps the phone's main page acting on its own notes alone; managing the whole tray
+is not the main page's to do.
 
 The generation moves at once on the service's own writes. Changes from other processes are
 seen within a second while any stream is open: a watcher lists `<data_dir>/items/` once a
@@ -364,10 +399,14 @@ transcriber runs per recording at a time.
 Every JSON object tray prints or serves names its schema, which changes version whenever its
 shape does:
 
-- `tray-item/2`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`.
-- `tray-list/2`: `tray list --json`, each item as `tray-item/2` without `text`.
-- `tray-recent/3`: `GET /items`, naming the `states` it kept.
-- `tray-note/1`: the manifest `PUT /items/<ID>` takes.
+- `tray-item/3`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`, with
+  `device` and `discarded_by`.
+- `tray-list/3`: `tray list --json`, each item as `tray-item/3` without `text`.
+- `tray-recent/4`: `GET /items`, naming the `states` it kept, each item with `device`,
+  `discarded_by` and `purged`.
+- `tray-note/2`: the manifest `PUT /items/<ID>` takes, with `device`; `tray-note/1`, the
+  same without it, is taken too.
+- `tray-device/1`: the body of `POST /items/<ID>/discard` and `/restore`.
 - `tray-receipt/2`: the receipt of a note, from `PUT /items/<ID>`; `tray add --json` adds
   `created`.
 - `tray-blob/1`: the receipt of `PUT /blobs/<hex>`.
@@ -375,8 +414,8 @@ shape does:
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
   `exit`.
 - `tray-transcribe-state/2`: a recording's retry state file.
-- `tray-config/2`: `tray config --json`.
-- `tray-events/1` and `tray-phone-settings/1`: `GET /events` and `GET /settings`.
+- `tray-config/3`: `tray config --json`, with `undo_seconds` and `discard_hold_ms`.
+- `tray-events/1` and `tray-phone-settings/2`: `GET /events` and `GET /settings`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## For agents: Triage
@@ -458,4 +497,4 @@ argv = ["tray", "list", "--open", "--json"]
    dropped. Without `--amend`, a triaged item is refused.
 
 9. **Never** edit an item's text or its file, or a transcript. Only `tray triage` changes an
-   item's disposition.
+   item's disposition; the phone app discards and restores only the notes it sent itself.

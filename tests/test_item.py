@@ -205,3 +205,27 @@ def test_parts_are_one_json_value_and_survive_a_round_trip(fmt):
         for line in render(bare).decode().split("\n")
     )
     assert parse(render(bare), fmt).parts == ()
+
+
+@pytest.mark.parametrize("fmt", ["md", "org"])
+def test_a_phone_discard_survives_a_round_trip_and_needs_its_state(fmt):
+    """A note's sending device and the device that discarded it read back
+    equal in either format; a discarder on a note not discarded, and a
+    device of another shape, are refused. Rejects a store that loses who
+    may restore a note, or records a discarder triage could not have
+    left."""
+    device = "0123456789abcdef" * 2
+    item = replace(
+        full_item(fmt, "words"),
+        state="discarded",
+        targets=(),
+        device=device,
+        discarded_by=device,
+    )
+    data = render(item)
+    assert parse(data, fmt) == item
+    assert render(parse(data, fmt)) == data
+    with pytest.raises(ValueError, match="discarded_by"):
+        replace(item, state="done")
+    with pytest.raises(ValueError, match="device"):
+        replace(item, device=device.upper())

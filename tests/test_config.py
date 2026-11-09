@@ -22,6 +22,8 @@ def test_a_missing_config_means_defaults(tmp_path, config_file):
         "destinations": ["arc", "karst"],
         "transcriber": "ai-transcribe",
         "bitrate": 24000,
+        "undo_seconds": 8,
+        "discard_hold_ms": 1500,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
     }
@@ -57,6 +59,10 @@ def test_config_values_override_defaults(config_file, monkeypatch, tmp_path):
         ('media_keep_days = "30"', "media_keep_days"),
         ('destinations = "arc"', "destinations"),
         ("transcriber = 1", "transcriber"),
+        ("undo_seconds = 1", "undo_seconds"),
+        ("undo_seconds = 8.5", "undo_seconds"),
+        ("discard_hold_ms = 400", "discard_hold_ms"),
+        ("discard_hold_ms = 6000", "discard_hold_ms"),
     ],
 )
 def test_invalid_config_is_refused_naming_the_key(config_file, text, key):

@@ -218,7 +218,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
             del part[key]
     assert item == local
     assert (item["schema"], item["text"], item["note"]) == (
-        "tray-item/2",
+        "tray-item/3",
         text,
         "filed",
     )
@@ -232,7 +232,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
 
 def test_before_pages_back_through_older_items(server):
     """GET /items?recent=N&before=ID gives the N items created before that
-    one, newest first, in tray-recent/3, and an empty page past the oldest;
+    one, newest first, in tray-recent/4, and an empty page past the oldest;
     an ID with no item pages from the time it encodes. Rejects paging that
     repeats or skips items."""
     s = server()
@@ -245,7 +245,7 @@ def test_before_pages_back_through_older_items(server):
         assert status == 200
         answer = json.loads(data)
         assert list(answer) == ["schema", "states", "items"]
-        assert answer["schema"] == "tray-recent/3"
+        assert answer["schema"] == "tray-recent/4"
         return [row["id"] for row in answer["items"]]
 
     newest = page("recent=3")
@@ -264,7 +264,7 @@ def filtered(port, query):
     status, _, data = request(port, "GET", f"/items?{query}")
     assert status == 200, data
     answer = json.loads(data)
-    assert answer["schema"] == "tray-recent/3"
+    assert answer["schema"] == "tray-recent/4"
     return answer["states"], [row["id"] for row in answer["items"]]
 
 

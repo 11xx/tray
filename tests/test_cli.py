@@ -18,10 +18,12 @@ ITEM_KEYS = [
     "format",
     "created",
     "source",
+    "device",
     "hint",
     "state",
     "targets",
     "triaged",
+    "discarded_by",
     "note",
     "purged",
     "digest",
@@ -51,6 +53,8 @@ CONFIG_KEYS = [
     "destinations",
     "transcriber",
     "bitrate",
+    "undo_seconds",
+    "discard_hold_ms",
     "allowed_logins",
     "listen",
 ]
@@ -142,16 +146,18 @@ def test_json_contract_keys(tray, tmp_path):
     assert list(show) == ITEM_KEYS
     data_dir = tmp_path / "ai" / "tray"
     assert show == {
-        "schema": "tray-item/2",
+        "schema": "tray-item/3",
         "id": ID,
         "path": str(data_dir / "items" / f"{ID}.md"),
         "format": "md",
         "created": show["created"],
         "source": "cli",
+        "device": None,
         "hint": "arc",
         "state": "open",
         "targets": [],
         "triaged": None,
+        "discarded_by": None,
         "note": None,
         "purged": None,
         "digest": show["digest"],
@@ -163,14 +169,14 @@ def test_json_contract_keys(tray, tmp_path):
 
     listing = tray("list", "--json")
     assert list(listing) == ["schema", "items", "total"]
-    assert listing["schema"] == "tray-list/2" and listing["total"] == 1
+    assert listing["schema"] == "tray-list/3" and listing["total"] == 1
     row = listing["items"][0]
     assert list(row) == [key for key in ITEM_KEYS if key != "text"]
     assert row["first_line"] == "first words"
 
     config = tray("config", "--json")
     assert list(config) == CONFIG_KEYS
-    assert config["schema"] == "tray-config/2"
+    assert config["schema"] == "tray-config/3"
     assert config["data_dir"] == str(data_dir)
 
 

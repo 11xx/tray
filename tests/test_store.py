@@ -122,7 +122,7 @@ def test_a_manifest_with_a_missing_blob_stores_nothing_until_the_blob_arrives(st
     ("changes", "message"),
     [
         ({"text": "  \n"}, "text or a part"),
-        ({"schema": "tray-note/2"}, "schema"),
+        ({"schema": "tray-note/3"}, "schema"),
         ({"source": "phone-voice"}, "source"),
         ({"colour": "red"}, "unknown"),
         ({"created": "2026-11-03T23:16:20+00:00"}, "created"),
