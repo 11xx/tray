@@ -232,7 +232,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
 
 def test_before_pages_back_through_older_items(server):
     """GET /items?recent=N&before=ID gives the N items created before that
-    one, newest first, in tray-recent/1, and an empty page past the oldest;
+    one, newest first, in tray-recent/3, and an empty page past the oldest;
     an ID with no item pages from the time it encodes. Rejects paging that
     repeats or skips items."""
     s = server()
@@ -244,8 +244,8 @@ def test_before_pages_back_through_older_items(server):
         status, _, data = request(port_of(s), "GET", f"/items?{query}")
         assert status == 200
         answer = json.loads(data)
-        assert list(answer) == ["schema", "items"]
-        assert answer["schema"] == "tray-recent/2"
+        assert list(answer) == ["schema", "states", "items"]
+        assert answer["schema"] == "tray-recent/3"
         return [row["id"] for row in answer["items"]]
 
     newest = page("recent=3")
@@ -257,3 +257,72 @@ def test_before_pages_back_through_older_items(server):
     assert page("recent=2&before=20261108T120003Z-zzzz") == ids[3:1:-1]
     for bad in ("x", ids[0] + f"&before={ids[1]}", ""):
         assert request(port_of(s), "GET", f"/items?before={bad}")[0] == 400, bad
+
+
+def filtered(port, query):
+    """The states and IDs GET /items?QUERY answers."""
+    status, _, data = request(port, "GET", f"/items?{query}")
+    assert status == 200, data
+    answer = json.loads(data)
+    assert answer["schema"] == "tray-recent/3"
+    return answer["states"], [row["id"] for row in answer["items"]]
+
+
+def test_a_state_filter_returns_only_items_in_those_states(server):
+    """GET /items?state=open answers only open items, newest first, and says
+    it applied ["open"]; repeated, state= takes each state named; with no
+    state= every state is applied and named. Rejects a filter that is
+    ignored, or an answer that does not say what it held back."""
+    s = server()
+    ids = [f"20261108T1200{n:02d}Z-aaaa" for n in range(6)]
+    for id in ids:
+        note(s.store, f"note {id}", id=id, created=id_time(id))
+    s.store.triage(ids[1], state="filed", targets=["arc:tray::x.md"])
+    s.store.triage(ids[3], state="done")
+    s.store.triage(ids[4], state="discarded")
+    port = port_of(s)
+    assert filtered(port, "state=open") == (["open"], [ids[5], ids[2], ids[0]])
+    assert filtered(port, "state=done&state=filed") == (
+        ["filed", "done"],
+        [ids[3], ids[1]],
+    )
+    assert filtered(port, "recent=2") == (
+        ["open", "filed", "done", "discarded"],
+        [ids[5], ids[4]],
+    )
+
+
+def test_paging_with_before_stays_inside_the_filter(server):
+    """GET /items?state=open&before=ID pages back through the open items
+    alone: each page holds the next older open items, an anchor that is not
+    open pages from its own place, and the page past the oldest open item is
+    empty. Rejects paging that counts handled items into a page or ends it
+    short, and paging that skips open items between pages."""
+    s = server()
+    ids = [f"20261108T1200{n:02d}Z-aaaa" for n in range(9)]
+    for id in ids:
+        note(s.store, f"note {id}", id=id, created=id_time(id))
+    for n in (7, 6, 4, 2):
+        s.store.triage(ids[n], state="done")
+    port = port_of(s)
+    states, first = filtered(port, "state=open&recent=2")
+    assert (states, first) == (["open"], [ids[8], ids[5]])
+    _, second = filtered(port, f"state=open&recent=2&before={first[-1]}")
+    assert second == [ids[3], ids[1]]
+    _, third = filtered(port, f"state=open&recent=2&before={second[-1]}")
+    assert third == [ids[0]]
+    assert filtered(port, f"state=open&recent=2&before={ids[0]}") == (["open"], [])
+    _, handled_anchor = filtered(port, f"state=open&recent=2&before={ids[6]}")
+    assert handled_anchor == [ids[5], ids[3]]
+
+
+def test_an_unknown_state_is_refused(server):
+    """GET /items with a state that is not open, filed, done or discarded,
+    or an empty one, is 400 with an error naming the states, even beside a
+    valid one. Rejects a typo silently answering every item, or none."""
+    s = server()
+    note(s.store, "one", id=ID)
+    for bad in ("handled", "Open", "", "open&state=closed"):
+        status, _, data = request(port_of(s), "GET", f"/items?state={bad}")
+        assert status == 400, bad
+        assert "open, filed, done, discarded" in json.loads(data)["error"], bad

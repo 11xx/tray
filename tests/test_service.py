@@ -394,7 +394,8 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
     status, response, data = request(port, "GET", "/items?recent=3")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     recent = json.loads(data)
-    assert list(recent) == ["schema", "items"] and recent["schema"] == "tray-recent/2"
+    assert list(recent) == ["schema", "states", "items"]
+    assert recent["schema"] == "tray-recent/3"
     assert [row["id"] for row in recent["items"]] == [OTHER, ids[4], ids[3]]
     assert all(list(row) == RECENT_KEYS for row in recent["items"])
     assert recent["items"][2] == {

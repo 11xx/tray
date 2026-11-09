@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
-from .item import id_time, iso_time, valid_id
+from .item import STATES, id_time, iso_time, valid_id
 from .media import MAX_BLOB, canonical_type
 from .store import EXTENSIONS, HEX, ConflictError, MissingBlobs, TypeRefused
 from .transcribe import Transcriber, Worker, log
@@ -36,6 +36,7 @@ HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
+RECENT_SCHEMA = "tray-recent/3"
 LOGIN_HEADER = "Tailscale-User-Login"
 DIGITS = re.compile(r"[0-9]+")
 STATIC_TYPES = {
@@ -292,8 +293,10 @@ class Handler(BaseHTTPRequestHandler):
             self.server.worker.wake()
 
     def recent(self, query):
-        """The newest items, or with before=ID the newest of those created
-        before that item: an unknown ID stands for the time it encodes."""
+        """The newest items in the states asked for, every state when none
+        is, or with before=ID the newest of those created before that item,
+        whatever its state: an unknown ID stands for the time it encodes.
+        The answer names the states it holds."""
         params = urllib.parse.parse_qs(query, keep_blank_values=True)
         values = params.get("recent", [str(RECENT_DEFAULT)])
         if (
@@ -305,6 +308,10 @@ class Handler(BaseHTTPRequestHandler):
         before = params.get("before")
         if before is not None and (len(before) != 1 or not valid_id(before[0])):
             raise HTTPError(400, "before must be one item ID")
+        asked = params.get("state", STATES)
+        if not set(asked) <= set(STATES):
+            raise HTTPError(400, f"state must be one of {', '.join(STATES)}")
+        states = [state for state in STATES if state in asked]
         items = self.server.store.scan(on_error=self.server.log)
         items.sort(key=lambda item: (item.created, item.id), reverse=True)
         if before is not None:
@@ -312,9 +319,10 @@ class Handler(BaseHTTPRequestHandler):
             anchor = next((item for item in items if item.id == id), None)
             key = (anchor.created if anchor else id_time(id), id)
             items = [item for item in items if (item.created, item.id) < key]
+        items = [item for item in items if item.state in states]
         store = self.server.store
         rows = [recent_row(store, item) for item in items[: int(values[0])]]
-        self.send_json(200, {"schema": "tray-recent/2", "items": rows})
+        self.send_json(200, {"schema": RECENT_SCHEMA, "states": states, "items": rows})
 
     def item(self, id):
         if not valid_id(id):

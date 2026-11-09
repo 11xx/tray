@@ -154,12 +154,18 @@ every such request is refused, and `tray serve` warns on start.
     `\uXXXX`. A client compares it with the digest of what it sent.
   - Any other manifest is 400. Each part uploads and retries on its own, and a note appears
     whole or not at all.
-- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/2`. Each
-  has `id`, `created`, `source`, `hint`, `state`, `targets`, `note`, `first_line` and
-  `parts`, each part with `kind`, `blob`, `type`, `size`, `duration`, `width`, `height` and
-  `transcript`. It never has a note's text, a transcript's text or a file path. With
-  `&before=ID` it gives the N newest of those created before that note, the next older page;
-  an ID with no note stands for the time it encodes.
+- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/3`:
+  `{"schema", "states", "items"}`. Each item has `id`, `created`, `source`, `hint`, `state`,
+  `targets`, `note`, `first_line` and `parts`, each part with `kind`, `blob`, `type`, `size`,
+  `duration`, `width`, `height` and `transcript`. It never has a note's text, a transcript's
+  text or a file path.
+  - `&state=S`, repeated for several, keeps only the notes in those states: `&state=open`
+    lists what `tray list --open` does. Without it every state is kept. `states` names the
+    states the answer kept, in the order `open`, `filed`, `done`, `discarded`; any other
+    state is 400.
+  - `&before=ID` gives the N newest of those created before that note, whatever its state,
+    the next older page within the same states; an ID with no note stands for the time it
+    encodes.
 - `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/2`), text and
   each part's `transcript_text` included, without any local path: no `path`, and no part's
   `path`, `transcriber_output` or `transcribe`. 404 for an unknown ID.
@@ -321,7 +327,7 @@ shape does:
 
 - `tray-item/2`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`.
 - `tray-list/2`: `tray list --json`, each item as `tray-item/2` without `text`.
-- `tray-recent/2`: `GET /items`.
+- `tray-recent/3`: `GET /items`; version 3 added `states`.
 - `tray-note/1`: the manifest `PUT /items/<ID>` takes.
 - `tray-receipt/2`: the receipt of a note, from `PUT /items/<ID>`; `tray add --json` adds
   `created`.
