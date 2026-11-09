@@ -5,12 +5,12 @@ import hashlib
 import json
 import shutil
 import sys
-from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
 
 from . import config as configuration
 from . import service
+from ._version import version
 from .item import MAX_BODY, TYPES, format_duration, holds, one_line, placeholder
 from .media import MAX_BLOB, sniff
 from .store import NOTE_SCHEMA, TRIAGE_STATES, Store, read_manifest, utc_now
@@ -265,11 +265,22 @@ def show_config(_store, args, config):
             print(f"{key} = {json.dumps(value)}")
 
 
+class VersionAction(argparse.Action):
+    """Prints tray's version, established only when asked for."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(
+            option_strings, dest, nargs=0, help="print tray's version and exit"
+        )
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(f"tray {version()}")
+        parser.exit()
+
+
 def parser():
     root = argparse.ArgumentParser(prog="tray", description=__doc__)
-    root.add_argument(
-        "--version", action="version", version="%(prog)s " + version("tray")
-    )
+    root.add_argument("--version", action=VersionAction)
     root.add_argument("--config", help="config file (default: the XDG config path)")
     commands = root.add_subparsers(dest="command", metavar="COMMAND")
 

@@ -90,7 +90,6 @@ wheels = [
 
 [[package]]
 name = "tray"
-version = "2026.11.8"
 source = { editable = "." }
 
 [package.dev-dependencies]

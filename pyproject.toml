@@ -1,6 +1,6 @@
 [project]
 name = "tray"
-version = "2026.11.8"
+dynamic = ["version"]
 description = "Capture for people, triage for agents"
 requires-python = ">=3.11"
 dependencies = []
@@ -9,8 +9,24 @@ dependencies = []
 tray = "tray.cli:main"
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.11", "packaging>=24"]
+
+[tool.hatch.version]
+source = "code"
+path = "src/tray/_version.py"
+expression = "version()"
+
+[tool.hatch.build.hooks.custom]
+
+[tool.hatch.build]
+exclude = ["/src/tray/_build_version.json", "**/.build-version-*"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tray"]
+
+[tool.uv]
+reinstall-package = ["tray"]
