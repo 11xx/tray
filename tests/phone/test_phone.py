@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -439,18 +440,27 @@ def test_the_recorder_uses_the_bitrate_from_the_service(phone):
 
 def test_the_settings_end_with_the_service_version(phone):
     """Open Settings ends with one line naming the version GET /settings
-    gives, which the screen reader's mirror holds as text. Rejects a
-    version left out of the settings, kept from the page's own build, or
-    drawn where a screen reader cannot read it."""
+    gives, a build's commit cut to 12 hex digits, which the screen reader's
+    mirror holds as text and which fits the page's width. Rejects a version
+    left out of the settings, kept from the page's own build, drawn where a
+    screen reader cannot read it, or run past the screen's edge."""
     p = phone()
     p.open()
     p.press("Settings")
-    line = f"tray {version()}"
+    line = "tray " + re.sub(r"\+g([0-9a-f]{12})[0-9a-f]+", r"+g\1", version())
     p.browser.wait_for(
         f"{mirrored_text()}.includes({json.dumps(line)})", what="the version shown"
     )
     texts = p.browser.evaluate(mirrored_text())
     assert texts[-1] == line
+    width, room = p.browser.evaluate(
+        f"""(() => {{
+          const measure = new OffscreenCanvas(1, 1).getContext("2d");
+          measure.font = "400 14px Tray, sans-serif";
+          return [measure.measureText({json.dumps(line)}).width, innerWidth - 40];
+        }})()"""
+    )
+    assert width <= room
 
 
 # Keeps every AudioContext the page makes.

@@ -207,6 +207,10 @@ function offerOf(item) {
   return null;
 }
 
+// The service's version as Settings shows it: a build's commit by its first
+// 12 hex digits, so the line fits the narrowest screen.
+const shownVersion = (version) => version.replace(/\+g([0-9a-f]{12})[0-9a-f]+/, "+g$1");
+
 function view() {
   const {destinations, bitrate} = app.settings;
   let flags = 0;
@@ -238,7 +242,7 @@ function view() {
     destinations,
     status: app.status.text,
     statusError: app.status.error,
-    version: app.settings.version ? `tray ${app.settings.version}` : "",
+    version: app.settings.version ? `tray ${shownVersion(app.settings.version)}` : "",
     queue: app.entries.map((entry) => {
       const audio = entry.parts.filter((part) => part.kind === "audio");
       return {
