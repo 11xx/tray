@@ -24,7 +24,11 @@
 // taps through it. While a recording runs it alone redraws, at most once a
 // display frame. While the software keyboard is up for the note field the
 // dock and its controls are hidden: typing needs the room, and the field is
-// brought into view above the keyboard.
+// brought into view above the keyboard. They come back only once the
+// keyboard has gone, never as the field loses focus: a tap elsewhere takes
+// the focus as its pointer goes down, and the keyboard leaves after its
+// click, so a dock shown at the focus's loss would land under the finger
+// and take the tap.
 //
 // The worker draws on canvases of its own and answers each request with
 // bitmaps, which the host shows on bitmap canvases. A request's layout
@@ -589,13 +593,14 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (inFlight === null) raf ??= requestAnimationFrame(frame);
   }
 
-  // The keyboard is up while the note field has focus and the visual
-  // viewport is well short of its height without it.
+  // The keyboard comes up as the note field takes focus and the visual
+  // viewport falls well short of its height without it, and is up until
+  // the viewport grows back, wherever the focus has gone meanwhile.
   function checkKeyboard() {
     const height = window.visualViewport?.height ?? window.innerHeight;
     if (tallest.width !== width()) tallest = {width: width(), height: 0};
     tallest.height = Math.max(tallest.height, height);
-    const up = document.activeElement === note && height < tallest.height * KEYBOARD;
+    const up = height < tallest.height * KEYBOARD && (keyboard || document.activeElement === note);
     if (up === keyboard) return;
     keyboard = up;
     if (up) {
@@ -638,7 +643,6 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   note.addEventListener("focus", checkKeyboard);
-  note.addEventListener("blur", checkKeyboard);
   for (const query of [dark, still]) {
     query.addEventListener("change", () => {
       viewed = true;
