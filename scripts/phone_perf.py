@@ -277,7 +277,11 @@ def button(name):
 def show(phone, rows, opened):
     """Pages the recent list back to ROWS rows and opens the long note."""
     browser = phone.browser
-    count = "document.querySelectorAll('#tree ul[aria-label=Recent] > li').length"
+    # The list's length, built or not: its rows are built near the viewport.
+    count = (
+        "+(document.querySelector('#tree ul[aria-label=Recent] > li')"
+        "?.getAttribute('aria-setsize') ?? 0)"
+    )
     browser.wait_for(f"{count} >= {min(rows, 20)}", what="the first page")
     # A page's rows arrive a few a frame, so the last page can still be
     # coming in when the button is gone for good.
@@ -291,6 +295,16 @@ def show(phone, rows, opened):
         )
         browser.wait_for(f"!{button('Loading older items')}", what="older rows")
     if opened:
+        # Its row is built once it is near the viewport, wherever notes
+        # made in the same second put it: the list is scrolled through
+        # until it is.
+        scroller = "document.getElementById('scroller')"
+        end = browser.evaluate(f"{scroller}.scrollHeight")
+        for top in range(0, int(end) + 600, 600):
+            browser.evaluate(f"{scroller}.scrollTo(0, {top})")
+            time.sleep(0.2)
+            if browser.evaluate(f"!!{button(OPENED)}"):
+                break
         browser.wait_for(f"!!{button(OPENED)}", what="the long note")
         browser.evaluate(f"{button(OPENED)}.click()")
         browser.wait_for(
