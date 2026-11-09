@@ -18,7 +18,11 @@ own. Each action runs REPEAT times:
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
 - the recording's ticks: every task while a recording runs;
-- Show older items, on a page of its own whose first page is full.
+- Show older items, on a page of its own whose first page is full;
+- this device's, on a page of their own: Undo of a note still queued and
+  of one received, Discard on an opened row and its Undo, Restore under
+  Handled, and Record held to discard, its start as it shows and its
+  completion as it drops the recording.
 
 Each action starts in the page from a timer, its control found
 beforehand, and marks its start, so the DevTools protocol's own evaluation
@@ -50,6 +54,7 @@ from phone_perf import DENSITY, GPU, HEIGHT, OPENED, WIDTH, button, populate, sh
 from phone_use import _tone
 
 from tray.config import defaults
+from tray.store import NOTE_SCHEMA
 
 BUDGET_MS = 8.3
 # How long after it is set up an action starts, and how long it may take.
@@ -306,6 +311,143 @@ def actions(phone, run, photo):
     ]
 
 
+# The hold to discard on that page, at its least, so a run waits less.
+HOLD_MS = 1000
+
+
+def own_actions(phone, run):
+    """This device's actions, as (name, set up, act, settle, clean up) for
+    repetition RUN, on a page holding this device's notes made by
+    own_notes."""
+    browser = phone.browser
+
+    def field(text):
+        browser.evaluate(
+            f"""(() => {{ const field = document.getElementById('text');
+                 field.value = {json.dumps(text)};
+                 field.dispatchEvent(new Event('input', {{bubbles: true}})); }})()"""
+        )
+
+    def sent(fail):
+        def setup():
+            field("")
+            phone.proxy.fail_puts = fail
+            field(f"sent to take back {run}")
+            browser.evaluate(f"{button('Send')}.click()")
+            settled = "es.length === 1 && es[0].error" if fail else "es.length === 0"
+            browser.wait_for(
+                f"import('/queue.js').then((q) => q.list()).then((es) => {settled})",
+                what="the note sent",
+            )
+            browser.wait_for(f"!!{button('Undo')}", what="Undo")
+            time.sleep(0.3)
+
+        return setup
+
+    def opened(name, handled):
+        def setup():
+            field("")
+            phone.proxy.fail_puts = False
+            toggle = button("Show handled notes")
+            if (
+                browser.evaluate(f"{toggle}.getAttribute('aria-pressed') === 'true'")
+                != handled
+            ):
+                browser.evaluate(f"{toggle}.click()")
+            browser.wait_for(f"!!{button(name)}", what=name)
+            browser.evaluate(f"{button(name)}.click()")
+            browser.wait_for(
+                f"!!({button('Discard this')} ?? {button('Restore this')})"
+            )
+            time.sleep(0.3)
+
+        return setup
+
+    def point():
+        x, y = browser.evaluate(
+            f"(() => {{ const b = {button('Stop recording')}.getBoundingClientRect();"
+            " return [b.x + b.width / 2, b.y + b.height / 2]; })()"
+        )
+        return {"x": x, "y": y, "button": "left", "clickCount": 1}
+
+    def recording():
+        field("")
+        browser.evaluate(f"{button('Start recording')}.click()")
+        browser.wait_for("document.body.dataset.recording === 'true'")
+        time.sleep(1)
+
+    held = {}
+
+    def press_record():
+        time.sleep(LEAD)
+        held.update(point())
+        browser.evaluate("performance.mark('act')")
+        browser.call("Input.dispatchMouseEvent", {"type": "mousePressed", **held})
+
+    def pressed():
+        recording()
+        press_record()
+        time.sleep(0.6)
+
+    def mark():
+        time.sleep(LEAD)
+        browser.evaluate("performance.mark('act')")
+
+    def let_go():
+        browser.call("Input.dispatchMouseEvent", {"type": "mouseReleased", **held})
+        time.sleep(0.3)
+        if browser.evaluate("document.body.dataset.recording === 'true'"):
+            browser.evaluate(f"{button('Stop recording')}.click()")
+        browser.wait_for("document.body.dataset.recording === 'false'")
+        time.sleep(0.5)
+
+    def press(name):
+        return lambda: browser.evaluate(click(name))
+
+    def nothing():
+        pass
+
+    return [
+        ("Undo a queued note", sent(True), press("Undo"), SETTLE, nothing),
+        ("Undo a received note", sent(False), press("Undo"), SETTLE, nothing),
+        (
+            "discard a note",
+            opened(f"a note of this device {run}", False),
+            press("Discard this note"),
+            SETTLE,
+            nothing,
+        ),
+        ("Undo the discard", nothing, press("Undo"), SETTLE, nothing),
+        (
+            "restore a note",
+            opened(f"discarded by this device {run}", True),
+            press("Restore this note"),
+            SETTLE,
+            nothing,
+        ),
+        ("the hold's start", recording, press_record, 0.8, let_go),
+        ("the hold completes", pressed, mark, HOLD_MS / 1000, let_go),
+    ]
+
+
+def own_notes(phone, repeat):
+    """Notes this device sent, one open and one it discarded for each
+    repetition."""
+    device = phone.browser.evaluate("import('/queue.js').then((q) => q.device())")
+    for run in range(repeat):
+        for text in (f"a note of this device {run}", f"discarded by this device {run}"):
+            manifest = {
+                "schema": NOTE_SCHEMA,
+                "source": "phone",
+                "device": device,
+                "text": text,
+                "parts": [],
+            }
+            id = phone.store.create(manifest)[0]["id"]
+            if text.startswith("discarded"):
+                phone.store.discard(id, device)
+
+
 def camera_photo(phone):
     """A JPEG the size of a phone camera's, 4032 by 3024, drawn by the
     browser with enough detail to encode as a photo does."""
@@ -354,13 +496,13 @@ def emulate(phone, rate):
     phone.browser.call("Emulation.setCPUThrottlingRate", {"rate": rate})
 
 
-def start(tmp, browser, static):
+def start(tmp, browser, static, **config):
     tmp.mkdir()
     phone = Phone(
         tmp,
         (browser, shutil.which("node")),
         _tone(tmp),
-        {**defaults(), "destinations": ["arc", "karst", "garden"]},
+        {**defaults(), "destinations": ["arc", "karst", "garden"], **config},
         GPU,
     )
     if static:
@@ -425,6 +567,28 @@ def main():
                 results.setdefault("show older", []).append(
                     measure(phone, lambda: b.evaluate(click("Show older items")))
                 )
+        finally:
+            phone.close()
+        phone = start(
+            Path(scratch) / "own", browser, args.static, discard_hold_ms=HOLD_MS
+        )
+        try:
+            b = phone.browser
+            phone.open()
+            own_notes(phone, args.repeat)
+            b.reload()
+            b.wait_for(
+                f"!!{button('a note of this device 0')}", what="this device's notes"
+            )
+            if args.profile:
+                b.call("Profiler.enable")
+                b.call("Profiler.setSamplingInterval", {"interval": 100})
+            emulate(phone, args.rate)
+            for run in range(args.repeat):
+                for name, setup, act, settle, clean in own_actions(phone, run):
+                    setup()
+                    results.setdefault(name, []).append(measure(phone, act, settle))
+                    clean()
         finally:
             phone.close()
     report = {
