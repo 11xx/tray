@@ -105,24 +105,30 @@ body[data-keyboard] #tree .dock {
 }
 
 /* Mirror nodes are invisible but present: the canvases draw what they say.
-   Their text may run past their boxes unseen; the scroller clips it. Each
-   is sized by its node alone and lays out on its own, so a node that
-   moves, or whose name changes, lays out nothing around it. */
+   Their text, which names them, is a pixel tall, so painting it costs
+   little while the list scrolls, and may run past their boxes unseen; the
+   scroller clips it. Each is sized by its node alone and lays out on its
+   own, so a node that moves, or whose name changes, lays out nothing
+   around it. */
 #tree .node {
   position: absolute;
   box-sizing: border-box;
   color: transparent;
   background: none;
   border: 0;
+  font-size: 1px;
+  line-height: 1px;
   white-space: nowrap;
   contain: size layout style;
 }
 
 /* The ring's radius suits the record bar and the destinations, the
-   controls with the roundest corners; on the rest it stands clear of them. */
+   controls with the roundest corners; on the rest it stands clear of them.
+   A tap needs no touch-action to be taken at once: the page is as wide as
+   the device, so no double tap zooms it. A touch-action would have the
+   browser keep the region of every button through each frame that paints. */
 #tree button.node {
   cursor: pointer;
-  touch-action: manipulation;
   border-radius: 24px;
 }
 
