@@ -134,6 +134,9 @@ class Proxy:
             def do_HEAD(self):
                 self.forward()
 
+            def do_POST(self):
+                self.forward()
+
             def forward(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else None

@@ -91,6 +91,10 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   Activates tree node NODE, as a click, a key or a screen reader does,
  *   and names what the host must carry out (KIT_ACTION below), or 0.
  *
+ * kit_action(node) -> action
+ *   What activating tree node NODE would name, without activating it, so
+ *   the host can tell the app which control a pointer holds down.
+ *
  * kit_press(node, down) -> shown
  *   A pointer went down on tree node NODE, or came up. The module only
  *   draws a pressed control as pressed; activation comes through
@@ -121,6 +125,7 @@ const struct kit_tree_header *kit_tree(void);
 const struct kit_sections_header *kit_sections(void);
 const float *kit_field_rect(uint32_t field);
 uint32_t kit_activate(uint32_t node);
+uint32_t kit_action(uint32_t node);
 uint32_t kit_press(uint32_t node, uint32_t down);
 void kit_level(float level);
 double kit_wake(void);
@@ -199,6 +204,8 @@ enum kit_node_flags {
     KIT_DISABLED = 8,
     KIT_OVER = 16,        /* the dock, held at the bottom of the viewport over the
                              content; it and the nodes in it are in dock coordinates */
+    KIT_UNTOUCHED = 32,   /* a control for keys and screen readers alone: a pointer
+                             reaches what lies under it */
 };
 
 typedef struct kit_node {      /* 48 bytes */
@@ -259,6 +266,10 @@ enum kit_control {
     KIT_DO_REMOVE = 13,     /* row: the composer's part to take out of it */
     KIT_DO_VIEW = 14,       /* row: the recent row; at: its photo to show full screen */
     KIT_DO_ORIGINALS = 15,  /* keep photos as taken, or encode them on the phone */
+    KIT_DO_UNDO = 16,       /* undo what the status line says just happened */
+    KIT_DO_DISCARD_NOTE = 17, /* row: discard the expanded row's note */
+    KIT_DO_RESTORE_NOTE = 18, /* row: reopen the expanded row's discarded note */
+    KIT_DO_DROP = 19,       /* stop the recording running and keep nothing of it */
 };
 
 /* Colours, by kit_palette's index. */
@@ -307,7 +318,14 @@ enum kit_flags {
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
     KIT_OPEN_BEFORE = 512,   /* the row just before the window is shown whole */
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
+    KIT_UNDO = 2048,         /* the status line offers Undo */
+    KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
 };
+
+/* What the expanded row offers to change, in tray_state's offer: its note
+ * is this device's and open, or this device discarded it and its media is
+ * still held. */
+enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2 };
 
 /* The composer's and the expanded row's modes, in tray_state's modes. */
 enum kit_modes {
@@ -410,8 +428,13 @@ typedef struct tray_state {
                                                           thumbnails' handles, 0 for one
                                                           the host does not hold yet */
     uint32_t microphone;                       /*  12004: kit_microphone, chosen in the settings */
-    char pool[KIT_POOL];                       /*  12008 */
-} tray_state;                                  /* 110312 bytes */
+    uint32_t offer;                            /*  12008: kit_offer */
+    uint32_t hold_at;                          /*  12012: ms after started that a hold
+                                                          to discard shows, while holding */
+    uint32_t hold_for;                         /*  12016: ms from then until it discards */
+    uint32_t reserved;                         /*  12020 */
+    char pool[KIT_POOL];                       /*  12024 */
+} tray_state;                                  /* 110328 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -436,8 +459,11 @@ KIT_CHECK(recordings, 11808);
 KIT_CHECK(photo_count, 11936);
 KIT_CHECK(photos, 11940);
 KIT_CHECK(microphone, 12004);
-KIT_CHECK(pool, 12008);
-_Static_assert(sizeof(tray_state) == 110312, "tray_state size");
+KIT_CHECK(offer, 12008);
+KIT_CHECK(hold_at, 12012);
+KIT_CHECK(hold_for, 12016);
+KIT_CHECK(pool, 12024);
+_Static_assert(sizeof(tray_state) == 110328, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

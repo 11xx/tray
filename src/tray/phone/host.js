@@ -98,12 +98,17 @@ async function loadFont() {
 /** Starts the host. ELEMENTS: {tiles, the content's tile layer; dock, the
  *  dock's canvas; scroller; content, the scroller's content; tree, the
  *  mirror's root; fields: [the note textarea, the microphone select]}.
- *  ON_ACTION(action, first) carries out what an activation names, FIRST
- *  the recent list's row its window starts at; LEVEL() gives the meter's
- *  level, 0 to 1, or null when not recording; ON_TROUBLE(message) says,
- *  once, that the drawing worker failed and the page draws instead. */
+ *  ON_ACTION(action, first, held) carries out what an activation names,
+ *  FIRST the recent list's row its window starts at and HELD how long a
+ *  pointer was down for it, 0 for a key or a screen reader; LEVEL() gives
+ *  the meter's level, 0 to 1, or null when not recording;
+ *  ON_TROUBLE(message) says, once, that the drawing worker failed and the
+ *  page draws instead; ON_PRESS(action, down, at) tells that a pointer went
+ *  down on a control or came up, AT the event's performance.now(), ACTION()
+ *  naming the control's action, 0 once it has gone: asked only when
+ *  wanted, a scroll's touches cost the module nothing. */
 export async function startHost({tiles, dock, scroller, content, tree, fields}, onAction, level,
-                                onTrouble = () => {}) {
+                                onTrouble = () => {}, onPress = () => {}) {
   const family = `${FAMILY}, sans-serif`;
   const measurer = new OffscreenCanvas(1, 1).getContext("2d");
   const decoder = new TextDecoder();
@@ -308,12 +313,12 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // its key; one whose node has gone is dropped.
   const held = [];
   const whenShown = (run) => (inFlight === null ? run() : held.push(run));
-  const activate = (key) => {
+  const activate = (key, held) => {
     const index = mirrorTree.indexOf(key);
     if (index === undefined) return;
     const action = kit.kit_activate(index);
     request(CONTENT);
-    if (action !== 0) onAction(action, windowed.first);
+    if (action !== 0) onAction(action, windowed.first, held);
   };
   const press = (key, on) => {
     const index = mirrorTree.indexOf(key);
@@ -322,7 +327,11 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const shown = kit.kit_press(index ?? -1, on ? 1 : 0);
     if (shown !== 0) request(shown & CONTENT ? CONTENT : DOCK);
   };
-  const mirrorTree = mirror(tree, (key) => whenShown(() => activate(key)), (key, down) => {
+  const mirrorTree = mirror(tree, (key, held) => whenShown(() => activate(key, held)), (key, down, at) => {
+    whenShown(() => {
+      const index = mirrorTree.indexOf(key);
+      onPress(() => (index === undefined ? 0 : kit.kit_action(index)), down, at);
+    });
     clearTimeout(pressing);
     pressing = null;
     if (down) pressing = setTimeout(() => whenShown(() => press(key, true)), PRESS_DELAY);

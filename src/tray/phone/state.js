@@ -15,6 +15,8 @@ export const FLAGS = {
   loadingOlder: 256,
   openBefore: 512,
   showHandled: 1024,
+  undo: 2048,
+  holding: 4096,
 };
 export const MODES = {linked: 1, originals: 2, into: 4};
 // The kind of microphone chosen in the settings, by record.js's kind.
@@ -23,6 +25,7 @@ export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
+const OFFERS = {discard: 1, restore: 2};
 const BODY_CUT = 3;
 
 export const RECENT = 128; // the most rows of the recent list's window
@@ -35,7 +38,7 @@ const AT = {
   recent: 1264, body: 11504, stamp: 11512, bodyState: 11520, recentFirst: 11524, recentTotal: 11528,
   recentBefore: 11532, recentAfter: 11536, modes: 11540, attachmentCount: 11544, attachments: 11548,
   recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, microphone: 12004,
-  pool: 12008,
+  offer: 12008, holdAt: 12012, holdFor: 12016, pool: 12024,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 80, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -74,6 +77,8 @@ function itemHash(id) {
 
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
  *  {flags, modes, picked, started, bitrate, destinations, status, statusError,
+ *   holdAt and holdFor, while Record is held to discard: when, in ms after
+ *   started, the hold shows, and how long from then until it discards,
  *   queue: [{what, when, hint, error, recordings, photos, state,
  *            duration}], where voice: true stands for one recording,
  *   attachments: [{kind: "audio" | "image", image, duration}], the
@@ -86,7 +91,8 @@ function itemHash(id) {
  *   expanded, the window's row shown whole or -1, and for it body, stamp,
  *   bodyState ("shown", "loading" or "failed"), recordings: [{transcript,
  *   duration, state}] and photos, its thumbnails' handles, 0 for one not
- *   held yet}. Every short detail is written first. The expanded row's
+ *   held yet, and offer, what it offers to change: "discard", "restore" or
+ *   none}. Every short detail is written first. The expanded row's
  *  targets and note, up to WHOLE bytes each, then its body and its
  *  transcripts take the next BODY bytes; a text cut there is shown as
  *  cut. Free text (a row's words, error, targets and note) is cut to LONG
@@ -122,6 +128,8 @@ export function writeState(memory, address, view) {
   data.setInt32(AT.picked, view.picked ?? -1, true);
   data.setFloat64(AT.started, view.started ?? 0, true);
   data.setUint32(AT.bitrate, view.bitrate ?? 0, true);
+  data.setUint32(AT.holdAt, view.holdAt ?? 0, true);
+  data.setUint32(AT.holdFor, view.holdFor ?? 0, true);
   const destinations = (view.destinations ?? []).slice(0, DESTINATIONS);
   data.setUint32(AT.destinationCount, destinations.length, true);
   destinations.forEach((name, i) => text(AT.destinations + 8 * i, name));
@@ -171,6 +179,7 @@ export function writeState(memory, address, view) {
     data.setUint32(at + 76, row.photos ?? 0, true);
   });
   text(AT.stamp, shown >= 0 ? view.stamp : "");
+  data.setUint32(AT.offer, shown >= 0 ? OFFERS[view.offer] ?? 0 : 0, true);
   const recordings = shown >= 0 ? (view.recordings ?? []).slice(0, RECORDINGS) : [];
   const photos = shown >= 0 ? (view.photos ?? []).slice(0, PHOTOS) : [];
   data.setUint32(AT.recordingCount, recordings.length, true);

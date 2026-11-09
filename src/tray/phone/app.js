@@ -2,8 +2,8 @@
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a destination, Record, Send,
 // Link, Photo, Camera, a part's remove, a queue entry's Retry or Discard,
-// a recent row or one of its photos, Handled, Show older items, or a
-// setting.
+// a recent row or one of its photos, Discard or Restore on an opened row,
+// Undo, Handled, Show older items, or a setting.
 //
 // The composer is the note being written: the note field's text and the
 // parts it holds, photos and, while Link is on, recordings. It is kept in
@@ -19,6 +19,28 @@
 // the open list, and an opened row that leaves the list closes. It holds
 // every item fetched, however many pages of them; the screen builds only
 // the rows near the viewport. At rest nothing else runs.
+//
+// This device acts on its own notes alone: an opened row offers Discard
+// when its note is open and this device sent it, and Restore when this
+// device discarded it and its media is still held; the service refuses
+// the rest. Both need the service, and neither queues.
+//
+// After Send, a recording sent at once, or a Discard, the status line
+// offers Undo for the Undo window, until the next message replaces it.
+// What was sent is kept on the page meanwhile, even once its receipt
+// comes. Undoing a capture still queued takes it out of the queue, while
+// no upload runs, so it never reaches the service; one the service holds,
+// or may, is discarded there first, and one the service cannot be asked
+// about stays as it is. Either way the composer gets back only what the
+// service no longer keeps open: its text after the composer's, and its
+// parts after the composer's, as anything joins it. Undoing a Discard
+// restores the note.
+//
+// Record held while recording discards the recording: a press longer than
+// a tap shows the hold on the record bar, one held for the hold's length
+// drops the recording, and one let go sooner keeps recording; neither's
+// click stops it. "Discard recording" does the same for keys and screen
+// readers.
 
 import {cameraShown, openCamera} from "./camera.js";
 import {startHost} from "./host.js";
@@ -27,15 +49,20 @@ import * as photos from "./photos.js";
 import * as queue from "./queue.js";
 import {PHONE_CHOICE, Recording, choices, chosenMic, inputs, prepareMeter, saveMic} from "./record.js";
 import {ATTACHMENTS, FLAGS, MICROPHONES, MODES} from "./state.js";
-import {drain} from "./upload.js";
+import {drain, exclusive} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
 const ORIGINALS_KEY = "tray.originals";
 const SYNC_TAG = "tray-upload";
-const FALLBACK_SETTINGS = {bitrate: 24000, destinations: []};
+const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
-      LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15;
+      LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
+      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19;
+const DEVICE_SCHEMA = "tray-device/1";
+// How long a press lasts before it is a hold, not a tap: Android's own
+// long-press timeout.
+const TAP = 400;
 // How long typing rests before the draft's text is stored.
 const TYPING = 400;
 // Recent photos' thumbnails kept, at most.
@@ -61,7 +88,15 @@ const launch = (() => {
 })();
 
 const app = {
-  settings: JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") ?? FALLBACK_SETTINGS,
+  settings: {...FALLBACK_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null")},
+  // This device's ID, once read.
+  device: null,
+  // What Undo would undo while the status line offers it: {kind: "capture",
+  // id, content: {text, hint, parts}} or {kind: "discard", id, item}.
+  undo: null,
+  // While Record is held to discard: {at, for}, when the hold shows, in ms
+  // after the recording started, and how long from then it runs.
+  holding: null,
   hint: null,
   // Whether the recent list shows handled items as well as open ones.
   showHandled: localStorage.getItem(HANDLED_KEY) === "true",
@@ -164,9 +199,19 @@ function opened(item) {
   };
 }
 
+// What ITEM's opened row offers this device: "discard", "restore" or null.
+function offerOf(item) {
+  if (!item || app.device === null) return null;
+  if (item.state === "open" && item.device === app.device) return "discard";
+  if (item.state === "discarded" && item.discarded_by === app.device && !item.purged) return "restore";
+  return null;
+}
+
 function view() {
   const {destinations, bitrate} = app.settings;
   let flags = 0;
+  if (app.undo !== null) flags |= FLAGS.undo;
+  if (app.holding !== null) flags |= FLAGS.holding;
   if (app.recording) flags |= FLAGS.recording;
   if (app.saving) flags |= FLAGS.saving;
   if ($("text").value.trim() || app.draft.parts.length > 0) flags |= FLAGS.hasNote;
@@ -187,6 +232,8 @@ function view() {
                                                  duration: part.duration})),
     picked: destinations.indexOf(app.hint),
     started: app.recording ? performance.now() - app.recording.elapsed() : 0,
+    holdAt: app.holding?.at ?? 0,
+    holdFor: app.holding?.for ?? 0,
     bitrate,
     destinations,
     status: app.status.text,
@@ -210,6 +257,7 @@ function view() {
     recordings: fetched?.recordings ?? [],
     photos: (fetched?.photos ?? []).map((blob) => app.thumbs.get(blob) ?? 0),
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
+    offer: expanded >= 0 ? offerOf(recent[expanded]) : null,
     // Every item; the host makes rows of those it shows.
     recent,
     row,
@@ -254,9 +302,39 @@ function render() {
   app.host?.update(view());
 }
 
+// Says TEXT on the status line, in place of anything said before, an Undo
+// offered with it included.
 function say(text, tone = "") {
+  endUndo();
   app.status = {text, error: tone === "error"};
   $("status").textContent = text;
+  render();
+}
+
+// Lets go of the thumbnails UNDO kept for the composer.
+function release(undo) {
+  for (const part of undo.content?.parts ?? []) forget(part.image);
+}
+
+// Takes Undo off the status line; what it kept goes, unless an undo of it
+// is under way, which settles what becomes of it.
+function endUndo() {
+  const undo = app.undo;
+  if (undo === null) return;
+  app.undo = null;
+  clearTimeout(undo.timer);
+  if (!undo.busy) release(undo);
+}
+
+// Says TEXT with Undo beside it, which undoes UNDO for the Undo window.
+function offerUndo(text, undo) {
+  say(text);
+  app.undo = undo;
+  undo.timer = setTimeout(() => {
+    if (app.undo !== undo) return;
+    endUndo();
+    render();
+  }, app.settings.undo_seconds * 1000);
   render();
 }
 
@@ -274,8 +352,9 @@ async function refreshSettings() {
   try {
     const response = await fetch("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
-      const {bitrate, destinations} = await response.json();
-      app.settings = {bitrate, destinations};
+      const {bitrate, destinations, undo_seconds, discard_hold_ms} = await response.json();
+      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations,
+                      ...(undo_seconds ? {undo_seconds} : {}), ...(discard_hold_ms ? {discard_hold_ms} : {})};
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
     }
   } catch {
@@ -370,9 +449,86 @@ async function stopRecording() {
     say(entry ? `Recorded ${clock(entry.duration)} into the note` : "Nothing was recorded");
     return;
   }
-  say(entry ? `Recorded ${clock(entry.parts[0].duration)}` : "Nothing was recorded");
+  if (entry) {
+    offerUndo(`Recorded ${clock(entry.parts[0].duration)}`,
+              {kind: "capture", id: entry.id, content: {text: "", hint: entry.hint, parts: entry.parts}});
+  } else {
+    say("Nothing was recorded");
+  }
   // The upload runs on its own, so the next recording need not wait for it.
   captured();
+}
+
+// Stops the recording running and keeps nothing of it.
+async function dropRecording() {
+  if (app.recording === null || app.busy) return;
+  app.busy = true;
+  const recording = app.recording;
+  app.recording = null;
+  app.recordingInto = null;
+  app.saving = true;
+  document.body.dataset.recording = "saving";
+  render();
+  try {
+    await recording.cancel();
+    say("Recording discarded");
+  } catch (error) {
+    say(`Could not discard the recording: ${error.message}`, "error");
+  } finally {
+    app.saving = false;
+    app.busy = false;
+    document.body.dataset.recording = "false";
+    render();
+  }
+}
+
+// The press on Record now, while it may become a hold: {at, recording,
+// shown, done}, AT its performance.now() and RECORDING whether a
+// recording was running as it went down; its click, if it was longer than
+// a tap and went down while recording, stops nothing.
+let press = null, lastPress = null;
+
+function endHold() {
+  if (press !== null) {
+    clearTimeout(press.shown);
+    clearTimeout(press.done);
+    press = null;
+  }
+  if (app.holding !== null) {
+    app.holding = null;
+    render();
+  }
+}
+
+// A pointer went down on, or came up from, the control whose action
+// ACTION() names, AT its performance.now().
+function pressed(action, down, at) {
+  if (!down) {
+    endHold();
+    return;
+  }
+  if (app.recording === null || app.busy) {
+    lastPress = {recording: false};
+    return;
+  }
+  if (((action() >> 8) & 0xff) !== RECORD) return;
+  endHold();
+  lastPress = {recording: true};
+  const hold = app.settings.discard_hold_ms;
+  const after = (ms) => Math.max(0, at + ms - performance.now());
+  press = {
+    at,
+    shown: setTimeout(() => {
+      if (app.recording === null) return;
+      const started = performance.now() - app.recording.elapsed();
+      app.holding = {at: Math.max(0, Math.round(at + TAP - started)), for: hold - TAP};
+      render();
+    }, after(TAP)),
+    done: setTimeout(() => {
+      endHold();
+      dropRecording();
+    }, after(hold)),
+  };
 }
 
 async function toggleRecording() {
@@ -507,17 +663,158 @@ async function sendNote() {
   const created = new Date();
   // The note is queued in a task of its own, after the draft's changes so
   // far: the tap's ends sooner, and its frame shows the composer cleared.
+  const id = mintId(created), hint = app.hint;
   try {
-    await store(() => queue.sendDraft({id: mintId(created), text, hint: app.hint, created: created.toISOString(),
+    await store(() => queue.sendDraft({id, text, hint, created: created.toISOString(),
                                        parts: parts.map((part) => part.id)}));
-    say("Queued");
-    for (const part of parts) forget(part.image);
+    offerUndo("Note queued", {kind: "capture", id, content: {text, hint, parts}});
     captured();
   } catch (error) {
     field.value = text;
     app.draft.parts = parts;
     say(`Could not queue: ${error.message}`, "error");
   }
+}
+
+// Undo, Discard and Restore
+
+// Asks the service to discard or restore the note ID for this device:
+// {ok, status, error}, or null when the service cannot be reached.
+async function changeNote(id, action) {
+  let response;
+  try {
+    response = await fetch(`/items/${encodeURIComponent(id)}/${action}`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
+      body: JSON.stringify({schema: DEVICE_SCHEMA, device: app.device}), signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return null;
+  }
+  if (response.ok) return {ok: true, status: response.status, error: null};
+  const answer = await response.json().catch(() => null);
+  return {ok: false, status: response.status, error: answer?.error ?? `HTTP ${response.status}`};
+}
+
+// Puts ITEM, as the service now has it, in the recent list in its place,
+// or takes it out where the list does not show its state.
+function placeItem(item) {
+  if (app.recent === null) return;
+  const recent = app.recent.filter((held) => held.id !== item.id);
+  const shows = app.showHandled || item.state === "open";
+  const key = (held) => `${held.created} ${held.id}`;
+  const at = recent.findIndex((held) => key(held) < key(item));
+  if (shows && (at >= 0 || !app.more)) recent.splice(at >= 0 ? at : recent.length, 0, item);
+  app.recent = recent;
+  closeGone();
+  render();
+}
+
+// Gives the composer back CONTENT, {text, hint, parts}, of a note the
+// service does not keep open, after what it holds, as anything joining it
+// goes; with REMOVE, its entry leaves the queue in the same write.
+async function giveBack(content, remove) {
+  clearTimeout(typing);
+  typing = null;
+  await storing;
+  const field = $("text");
+  const text = field.value.trim() && content.text.trim() ? `${field.value.trimEnd()}\n\n${content.text}`
+               : field.value.trim() ? field.value : content.text;
+  const now = Date.now();
+  const parts = content.parts.map((part, i) => ({...part, id: crypto.randomUUID(), at: now + i}));
+  await queue.returnToDraft({remove: remove ? content.id : null, text, linked: app.draft.linked,
+                             parts: parts.map(stored)});
+  field.value = text;
+  app.draft.parts.push(...parts);
+  if (content.hint && app.settings.destinations.includes(content.hint)) app.hint = content.hint;
+}
+
+// Undoes a capture, under the upload lock so no upload sends it meanwhile:
+// answers "returned", "unreachable", or why the service would not.
+function undoCapture(undo) {
+  const content = {...undo.content, id: undo.id};
+  return exclusive(async () => {
+    const entry = await queue.get(undo.id);
+    if (entry && !entry.posted) {
+      await giveBack(content, true);
+      return "returned";
+    }
+    const answer = await changeNote(undo.id, "discard");
+    if (answer === null) return "unreachable";
+    if (answer.ok || (answer.status === 404 && entry)) {
+      await giveBack(content, Boolean(entry));
+      return "returned";
+    }
+    return answer.error;
+  });
+}
+
+async function undo() {
+  const offered = app.undo;
+  if (offered === null || offered.busy) return;
+  const parts = offered.content?.parts.length ?? 0;
+  if (app.draft.parts.length + parts > ATTACHMENTS) {
+    say(`Undo would leave the note with more than ${ATTACHMENTS} recordings and photos;` +
+        " send or remove some first", "error");
+    return;
+  }
+  offered.busy = true;
+  say("Undoing");
+  try {
+    if (offered.kind === "discard") {
+      const answer = await changeNote(offered.id, "restore");
+      if (answer === null) say("Undo needs the service, which cannot be reached. The note stays discarded", "error");
+      else if (!answer.ok) say(`Could not undo: ${answer.error}`, "error");
+      else {
+        placeItem({...offered.item, state: "open", triaged: null, discarded_by: null, targets: []});
+        say("Note restored");
+      }
+      return;
+    }
+    const outcome = await undoCapture(offered);
+    if (outcome === "returned") {
+      say("The note is back in the composer");
+      renderQueue();
+      return;
+    }
+    release(offered);
+    say(outcome === "unreachable" ? "Undo needs the service, which cannot be reached. The note stays sent"
+                                  : `Could not undo: ${outcome}`, "error");
+  } catch (error) {
+    release(offered);
+    say(`Could not undo: ${error.message}`, "error");
+  }
+}
+
+async function discardNote(row) {
+  const item = app.recent?.[row];
+  if (offerOf(item) !== "discard") return;
+  const answer = await changeNote(item.id, "discard");
+  if (answer === null) {
+    say("Discarding needs the service, which cannot be reached", "error");
+    return;
+  }
+  if (!answer.ok) {
+    say(`Could not discard: ${answer.error}`, "error");
+    return;
+  }
+  placeItem({...item, state: "discarded", discarded_by: app.device});
+  offerUndo("Note discarded", {kind: "discard", id: item.id, item});
+}
+
+async function restoreNote(row) {
+  const item = app.recent?.[row];
+  if (offerOf(item) !== "restore") return;
+  const answer = await changeNote(item.id, "restore");
+  if (answer === null) {
+    say("Restoring needs the service, which cannot be reached", "error");
+    return;
+  }
+  if (!answer.ok) {
+    say(`Could not restore: ${answer.error}`, "error");
+    return;
+  }
+  placeItem({...item, state: "open", triaged: null, discarded_by: null, targets: []});
+  say("Note restored");
 }
 
 // The queue and recent items
@@ -754,8 +1051,9 @@ function unlisten() {
   stream = null;
 }
 
-// Carries out ACTION, whose recent row counts from FIRST.
-async function act(action, first) {
+// Carries out ACTION, whose recent row counts from FIRST, its pointer held
+// down for HELD milliseconds.
+async function act(action, first, held = 0) {
   const control = (action >> 8) & 0xff, row = action & 0xff, at = action >>> 16;
   const entry = app.entries[row];
   switch (control) {
@@ -766,7 +1064,25 @@ async function act(action, first) {
       break;
     }
     case RECORD:
+      // A press held past a tap from while recording discarded the
+      // recording, or was let go to keep it.
+      if (held >= TAP && lastPress?.recording) {
+        if (app.recording !== null) say("Still recording");
+        break;
+      }
       await toggleRecording();
+      break;
+    case DROP:
+      await dropRecording();
+      break;
+    case UNDO:
+      await undo();
+      break;
+    case DISCARD_NOTE:
+      await discardNote(first + row);
+      break;
+    case RESTORE_NOTE:
+      await restoreNote(first + row);
       break;
     case SEND:
       await sendNote();
@@ -854,6 +1170,10 @@ async function start() {
   // they show once it has.
   const settings = refreshSettings();
   const recent = renderRecent();
+  const device = queue.device().then((id) => {
+    app.device = id;
+    render();
+  });
   app.host = await startHost({
     tiles: $("tiles"),
     dock: $("dock"),
@@ -861,9 +1181,9 @@ async function start() {
     content: $("content"),
     tree: $("tree"),
     fields: [$("text"), $("mic-choice")],
-  }, (action, first) => act(action, first).catch((error) => say(error.message, "error")), meterLevel,
+  }, (action, first, held) => act(action, first, held).catch((error) => say(error.message, "error")), meterLevel,
   // Said as news, not as an error an upload clears: the page goes on drawing.
-  (trouble) => say(trouble));
+  (trouble) => say(trouble), pressed);
   render();
   app.host.frame();
   bind();
@@ -872,7 +1192,7 @@ async function start() {
     .catch(() => {});
   navigator.storage?.persist?.().catch(() => {});
   if (launch.action === "type") $("text").focus();
-  await Promise.all([settings, renderMics()]);
+  await Promise.all([settings, renderMics(), device]);
   if (launch.action === "record") await toggleRecording();
   if (launch.shared) {
     const created = new Date();

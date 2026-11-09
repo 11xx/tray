@@ -41,6 +41,8 @@ enum {
     BADGE = 28,        /* a photo's remove mark, in the corner of its TOUCH-square control */
     PILL_PAD = 14,     /* a recording's pill's padding left of its icon */
     STATUS = 20,       /* the status line under the tool row */
+    UNDO_PILL = 36,    /* Undo's pill, centred on the status line in its TOUCH-tall control */
+    FUSE = 6,          /* the hold to discard's line along the record bar's foot */
 };
 
 typedef struct type_step { uint16_t size, line; } type_step;
@@ -215,8 +217,32 @@ static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle
     }
 }
 
+/* Undo, at the end of the status line: a steel-ringed pill, the line's
+ * height and more, in a control TOUCH tall that floats over the line, so
+ * offering it moves nothing on the page. */
+static void undo_control(float pill_w) {
+    uint32_t action = KIT_ACTION(KIT_DO_UNDO, 0);
+    bool pressed = scene_pressed() == action;
+    Clay_ElementId id = CLAY_ID("undo");
+    scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Undo"), id);
+    CLAY({.id = id,
+          .layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(TOUCH)},
+                     .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT,
+                       .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_CENTER,
+                                        .parent = CLAY_ATTACH_POINT_RIGHT_CENTER}}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UNDO_PILL)},
+                         .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+              .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(UNDO_PILL / 2),
+              .border = {.color = tone(KIT_STEEL), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+            CLAY_TEXT(CLAY_STRING("Undo"), words(BODY, KIT_BOLD, tone(KIT_STEEL)));
+        }
+    }
+}
+
 /* Under the note field: the tools, then Send at the far end, and under
- * them the line that says what just happened. */
+ * them the line that says what just happened, with Undo at its end while
+ * that can be undone. */
 static void send_row(void) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = TOOL_GAP,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -238,8 +264,15 @@ static void send_row(void) {
             CLAY_TEXT(CLAY_STRING("Send"), words(BODY, KIT_BOLD, tone(ready ? KIT_ON_STEEL : KIT_QUIET)));
         }
     }
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(STATUS)}, .padding = {2, 2, 0, 0}}}) {
+    bool undo = has(KIT_UNDO);
+    float pill_w = undo ? scene_width(CLAY_STRING("Undo"), BODY.size, KIT_BOLD) + 2 * 18 + 4 : 0;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(STATUS)}, .padding = {2, 2, 0, 0},
+                     .childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         one_line(text_of(S->status), line(META, KIT_REGULAR, tone(S->status_error ? KIT_TALLY : KIT_QUIET)), true);
+        if (undo) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(1)}}}) {}
+            undo_control(pill_w);
+        }
     }
 }
 
@@ -450,11 +483,49 @@ static void destinations(const packing *p, int32_t parent) {
 /* What the record bar says a recording goes into while Link is on. */
 static const Clay_String INTO = CLAY_STRING_CONST("into the note");
 
-/* The record bar while recording: the timer, the input level and Stop;
- * under the timer, while Link is on, that it records into the note. */
+/* What the record bar says of holding Record while recording: the hint
+ * beside Stop, and while a hold runs, what holding on and letting go do. */
+static const Clay_String HOLD_HINT = CLAY_STRING_CONST("Hold to discard");
+static const Clay_String HOLDING = CLAY_STRING_CONST("Keep holding to discard");
+static const Clay_String LET_GO = CLAY_STRING_CONST("Let go to keep recording");
+
+static void level_meter(double elapsed, float room);
+
+/* How far a hold to discard has run, 0 to 1. */
+static float hold_progress(double elapsed) {
+    double into = elapsed - S->hold_at;
+    if (into <= 0 || S->hold_for == 0) {
+        return 0;
+    }
+    return into >= S->hold_for ? 1 : (float)(into / S->hold_for);
+}
+
+/* The hold's fuse along the record bar's foot, INNER wide: a faint track,
+ * and over it the share of the hold run, burning towards the end, where
+ * the recording is discarded. Reduced motion shows the track alone. */
+static void hold_fuse(float inner, float progress) {
+    Clay_Color fg = tone(KIT_ON_TALLY);
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(FUSE)}},
+          .backgroundColor = faded(KIT_ON_TALLY, 0.3f), .cornerRadius = CLAY_CORNER_RADIUS(FUSE / 2.0f),
+          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {24, -14},
+                       .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM,
+                                        .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {
+        if (!has(KIT_REDUCED_MOTION) && progress > 0) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner * progress), CLAY_SIZING_GROW(0)}},
+                  .backgroundColor = fg, .cornerRadius = CLAY_CORNER_RADIUS(FUSE / 2.0f)}) {}
+        }
+    }
+}
+
+/* The record bar while recording: the timer, the input level and Stop,
+ * with the hint that holding discards; under the timer, while Link is on,
+ * that it records into the note. While Record is held to discard, what
+ * holding on and letting go do stand where the level was and Stop, over
+ * the hold's fuse. */
 static void recording_face(float inner) {
     double elapsed = now_ms() - S->started;
     uint32_t seconds = elapsed > 0 ? (uint32_t)(elapsed / 1000) : 0;
+    bool holding = has(KIT_HOLDING);
     scene_begin_string();
     clock_text(seconds);
     Clay_String timer = scene_end_string();
@@ -482,6 +553,35 @@ static void recording_face(float inner) {
             CLAY_TEXT(INTO, words(META, KIT_REGULAR, fg));
         }
     }
+    if (holding) {
+        CLAY({.id = CLAY_ID("holding"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 2,
+                                                  .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+            one_line(HOLDING, line(BODY, KIT_BOLD, fg), true);
+            one_line(LET_GO, line(META, KIT_REGULAR, fg), true);
+        }
+        hold_fuse(inner - 2 * 24, hold_progress(elapsed));
+        return;
+    }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(0)}, .childGap = 4,
+                     .childAlignment = {.x = CLAY_ALIGN_X_RIGHT}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        level_meter(elapsed, room);
+        /* Under the level, by Stop, that holding discards. */
+        CLAY({.id = CLAY_ID("hold-hint"), .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}}}) {
+            CLAY_TEXT(HOLD_HINT, CLAY_TEXT_CONFIG({.textColor = fg, .fontId = KIT_REGULAR, .fontSize = META.size,
+                                                   .lineHeight = META.line, .textAlignment = CLAY_TEXT_ALIGN_RIGHT}));
+        }
+    }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
+                     .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}}, .backgroundColor = fg,
+              .cornerRadius = CLAY_CORNER_RADIUS(3)}) {}
+        CLAY_TEXT(stop, words(HEAD, KIT_BOLD, fg));
+    }
+}
+
+/* The input level, ROOM wide, ELAPSED into the recording. */
+static void level_meter(double elapsed, float room) {
+    Clay_Color fg = tone(KIT_ON_TALLY);
     if (has(KIT_REDUCED_MOTION)) {
         /* One bar for the level now, which changes in place. */
         float level = peak_at(trace.last);
@@ -510,12 +610,6 @@ static void recording_face(float inner) {
             }
         }
     }
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
-                     .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}}, .backgroundColor = fg,
-              .cornerRadius = CLAY_CORNER_RADIUS(3)}) {}
-        CLAY_TEXT(stop, words(HEAD, KIT_BOLD, fg));
-    }
 }
 
 static void record_bar(float inner, int32_t parent) {
@@ -530,6 +624,13 @@ static void record_bar(float inner, int32_t parent) {
                        : linked  ? CLAY_STRING("Start recording into the note")
                                  : CLAY_STRING("Start recording");
     scene_node(KIT_ROLE_BUTTON, saving ? KIT_DISABLED : 0, parent, saving ? 0 : action, name, id);
+    if (recording && !has(KIT_HOLDING)) {
+        /* Holding Record's equivalent for keys and screen readers: a
+         * control of its own, named for what it does, over the hint and
+         * out of a pointer's way, so a tap there still reaches Record. */
+        scene_node(KIT_ROLE_BUTTON, KIT_UNTOUCHED, parent, KIT_ACTION(KIT_DO_DROP, 0),
+                   CLAY_STRING("Discard recording"), CLAY_ID("hold-hint"));
+    }
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BAR)}, .padding = {24, 24, 0, 0},
                      .childGap = 20, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
@@ -1064,6 +1165,25 @@ static void photo_grid(uint32_t i, uint32_t count, int32_t item, float room) {
     }
 }
 
+/* What the opened row I offers to change, at the foot of its slip: Discard
+ * for this device's open note, quiet as the queue's Discard, since Undo
+ * takes it back; Restore, in ink, for a note this device discarded. */
+static void offer(uint32_t i, int32_t item) {
+    if (S->offer != KIT_OFFER_DISCARD && S->offer != KIT_OFFER_RESTORE) {
+        return;
+    }
+    bool restore = S->offer == KIT_OFFER_RESTORE;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 0}}}) {
+        if (restore) {
+            small_button(CLAY_STRING("Restore"), CLAY_STRING("Restore this note"),
+                         KIT_ACTION(KIT_DO_RESTORE_NOTE, i), item, CLAY_ID("restore-note"), true);
+        } else {
+            small_button(CLAY_STRING("Discard"), CLAY_STRING("Discard this note"),
+                         KIT_ACTION(KIT_DO_DISCARD_NOTE, i), item, CLAY_ID("discard-note"), false);
+        }
+    }
+}
+
 /* A row opened: a slip pulled out of the list, with its date and time in
  * full and Hide over the note's whole text, then its details, wrapped. The
  * header is the control that folds it again. */
@@ -1137,6 +1257,7 @@ static void open_row(uint32_t i, int32_t list) {
                     if (note.length > 0) {
                         wrapped(note, meta, room, 4);
                     }
+                    offer(i, item);
                 }
             }
         }
@@ -1428,8 +1549,9 @@ kit_section ui_section_key(uint32_t i) {
             const kit_attachment *at = &S->attachments[a];
             key = key_word(key_word(key_word(key, at->kind), at->image), (uint32_t)at->duration);
         }
+        key = key_word(key, has(KIT_UNDO));
         key = key_word(key, pressing(KIT_DO_SEND) || pressing(KIT_DO_LINK) || pressing(KIT_DO_PHOTO) ||
-                                    pressing(KIT_DO_CAMERA) || pressing(KIT_DO_REMOVE)
+                                    pressing(KIT_DO_CAMERA) || pressing(KIT_DO_REMOVE) || pressing(KIT_DO_UNDO)
                                 ? scene_pressed()
                                 : 0);
         break;
@@ -1478,6 +1600,7 @@ kit_section ui_section_key(uint32_t i) {
                 key = key_word(key, S->photos[k]);
             }
             key = key_word(key, pressing(KIT_DO_VIEW) ? scene_pressed() & ~0xffu : 0);
+            key = key_word(key_word(key, S->offer), pressing(KIT_DO_DISCARD_NOTE) || pressing(KIT_DO_RESTORE_NOTE));
         }
         return (kit_section){key, row, S->recent_first + row + 1};
     }

@@ -23,7 +23,7 @@ case "$clang_version" in
   *) echo "build.sh: warning: $clang_version is not the recorded $TOOLCHAIN" >&2 ;;
 esac
 
-exports=(kit_state kit_layout kit_dock kit_tree kit_sections kit_field_rect kit_activate kit_press kit_level kit_wake
+exports=(kit_state kit_layout kit_dock kit_tree kit_sections kit_field_rect kit_activate kit_action kit_press kit_level kit_wake
          kit_palette kit_error)
 cflags=(--target=wasm32 -nostdlib -ffreestanding -Os -mbulk-memory -std=c11
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers

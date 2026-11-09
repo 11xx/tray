@@ -10,10 +10,11 @@
 // control while the screen changes around it, and only what differs from
 // the page is written. A list's items say their place in it and its length
 // (aria-posinset, aria-setsize), so a list whose rows are built only near
-// the viewport reads as the whole list.
+// the viewport reads as the whole list. A control for keys and screen
+// readers alone lets a pointer through to what lies under it.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
-const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16;
+const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32;
 const NODE = 48, HEADER = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
@@ -47,10 +48,12 @@ const attribute = (e, key, value) => {
   }
 };
 
-/** A mirror inside ROOT, whose controls call ACTIVATE(key) with their
- *  node's key and PRESS(key, down) as a pointer goes down on them and comes
- *  up; the mirror's indexOf(key) is that node's index in the last tree
- *  shown, or undefined once it has gone. FIELDS are the native fields, by
+/** A mirror inside ROOT, whose controls call ACTIVATE(key, held) with
+ *  their node's key, HELD the milliseconds a pointer was down for the
+ *  click or 0 for a key or a screen reader's, and PRESS(key, down, at) as
+ *  a pointer goes down on them and comes up, AT the performance.now() of
+ *  the event; the mirror's indexOf(key) is that node's index in the last
+ *  tree shown, or undefined once it has gone. FIELDS are the native fields, by
  *  kit_field: each takes its node's place and order, and is hidden, not
  *  removed, while its node is absent, so it keeps its value. */
 export function mirror(root, activate, press, fields) {
@@ -65,14 +68,33 @@ export function mirror(root, activate, press, fields) {
       shown.set(key, e);
     } else if (e === undefined) {
       e = document.createElement(TAGS[role] ?? "div");
-      e.className = flags & OVER ? "node dock" : "node";
+      e.className = `node${flags & OVER ? " dock" : ""}${flags & UNTOUCHED ? " untouched" : ""}`;
       if (role === GROUP) e.setAttribute("role", "group");
       if (role === BUTTON || role === TOGGLE) {
         e.type = "button";
-        e.addEventListener("click", () => activate(key));
-        e.addEventListener("pointerdown", () => press(key, true));
-        for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
-          e.addEventListener(end, () => press(key, false));
+        // When the pointer behind the next click went down and came up: a
+        // touch leaves the control as it comes up, before its click, and
+        // a pointer that leaves while down, or is cancelled, makes none.
+        let down = null, up = null;
+        e.addEventListener("click", () => {
+          const held = down === null ? 0 : (up ?? performance.now()) - down;
+          down = up = null;
+          activate(key, held);
+        });
+        e.addEventListener("pointerdown", () => {
+          down = performance.now();
+          up = null;
+          press(key, true, down);
+        });
+        e.addEventListener("pointerup", () => {
+          up = performance.now();
+          press(key, false, up);
+        });
+        for (const end of ["pointercancel", "pointerleave"]) {
+          e.addEventListener(end, () => {
+            if (up === null) down = null;
+            press(key, false, performance.now());
+          });
         }
       }
       shown.set(key, e);

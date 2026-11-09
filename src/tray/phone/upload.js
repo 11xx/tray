@@ -5,12 +5,17 @@
 // again. The entry leaves the queue only on a 200 or 201 whose receipt
 // carries the digest of the manifest sent. One drain runs at a time across
 // the page and the service worker, under the Web Lock "tray-upload", so a
-// note is never sent twice at once.
+// note is never sent twice at once. A manifest that went out without an
+// answer marks its entry posted: the service may hold the note.
+//
+// A note names the device that queued it, as tray-note/2; an entry that
+// names no device goes as tray-note/1, which has none, so a repeat of it
+// matches what the service holds.
 
 import {list, remove, sha256, update} from "./queue.js";
 
 const LOCK = "tray-upload";
-const NOTE_SCHEMA = "tray-note/1";
+const NOTE_SCHEMA = "tray-note/2", UNNAMED_SCHEMA = "tray-note/1";
 
 /** A JSON value as the service's canonical text: keys sorted, no
  *  whitespace, and every character outside printable ASCII escaped. Its
@@ -36,9 +41,10 @@ function named(part) {
 
 function manifest(entry) {
   return {
-    schema: NOTE_SCHEMA,
+    schema: entry.device ? NOTE_SCHEMA : UNNAMED_SCHEMA,
     created: entry.created,
     source: "phone",
+    ...(entry.device ? {device: entry.device} : {}),
     hint: entry.hint ?? null,
     text: entry.text ?? "",
     parts: entry.parts.map(named),
@@ -90,9 +96,15 @@ async function upload(parts) {
 async function send(entry) {
   const body = canonical(manifest(entry));
   const digest = `sha256:${await sha256(new Blob([body]))}`;
-  const sendManifest = () => fetch(`/items/${encodeURIComponent(entry.id)}`, {
-    method: "PUT", headers: {"Content-Type": "application/json"}, body, cache: "no-store",
-  });
+  let posted = false;
+  const sendManifest = async () => {
+    posted = true;
+    const response = await fetch(`/items/${encodeURIComponent(entry.id)}`, {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body, cache: "no-store",
+    });
+    posted = false;
+    return response;
+  };
   try {
     const failed = await upload(entry.parts);
     if (failed) return refused(entry, failed);
@@ -113,12 +125,17 @@ async function send(entry) {
       await remove(entry.id);
       return false;
     }
-    await update(entry.id, {error: "the receipt does not match what was sent"});
+    await update(entry.id, {error: "the receipt does not match what was sent", posted: true});
     return true;
   } catch {
-    await update(entry.id, {error: "the service is unreachable"});
+    await update(entry.id, {error: "the service is unreachable", ...(posted ? {posted} : {})});
     return true;
   }
+}
+
+/** Runs WORK while no drain runs, and none starts until it is done. */
+export function exclusive(work) {
+  return navigator.locks.request(LOCK, work);
 }
 
 /** Uploads every ready entry. Resolves to the number still waiting for a

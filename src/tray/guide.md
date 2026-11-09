@@ -263,6 +263,15 @@ The screen, top to bottom:
   Send makes one note of the text and every part, and is ready whenever the composer
   holds either. The line under the tools says what just happened. The composer is kept
   on the phone as it changes, so a reload or a closed app finds it as it was.
+
+  After Send, or a recording sent at once, the line offers **Undo** for `undo_seconds`,
+  until the next thing it says. Undo takes the note back: one still waiting on the phone
+  leaves the queue and never reaches the service, and one the service has is discarded
+  there (see This device). Its text and parts come back to the composer, after anything
+  it holds, as anything joining it does, so redoing a note is fixing it and sending it
+  again. Undo needs the service once the service may have the note; when it cannot be
+  reached, Undo says so and the note stays as it is. An upload on its way is let finish
+  first, so a note is never both back in the composer and open on the service.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
 - **Recent**: the 20 newest open notes, each on two lines: its first line or what stands in
@@ -272,6 +281,11 @@ The screen, top to bottom:
   it in place to its whole text, each recording's transcript and its photos, with its date
   and time, destination, state, targets and triage note; tapping its date folds it again,
   and one note is open at a time. A photo opens over the whole screen, and Back closes it.
+  An open note this phone sent offers **Discard**, which discards it on the service at once,
+  without asking: the status line then offers Undo, which restores it. A note this phone
+  discarded offers **Restore**, under Handled, while its recordings and photos are held.
+  Notes from Emacs, a terminal or another phone, and notes triaged by `tray triage`, offer
+  neither. Both need the service, and say so when it cannot be reached; neither is queued.
   **Show older items** follows the list while older notes remain, 20 at a time, as far back
   as they go. **Handled**, beside the heading, is a toggle that adds the filed, done and
   discarded notes to the list; the phone remembers it from one launch to the next. With it
@@ -284,6 +298,12 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
 - **For**: one button per `destinations` entry, none picked at first. The picked one is the
   hint of whatever is recorded or typed next; tapping it again clears it.
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
+  While recording, it says that holding discards: held past a tap, it shows the hold
+  filling along its foot and says what holding on and letting go do; held for
+  `discard_hold_ms`, it stops and keeps nothing of the recording, neither sent nor joined
+  to the composer. Let go sooner, it goes on recording. With reduced motion the hold
+  shows without its filling. Keys and screen readers have **Discard recording** for it,
+  beside Record while recording.
 
 While the keyboard is up for the text box, the dock steps aside to leave typing the room, and
 comes back when the keyboard goes. The text box, and the caret in it, stay in view above the
@@ -330,8 +350,8 @@ whenever the app comes back to the front. A transcript that lands, an item triag
 shell or a note edited in Emacs shows without a reload. In the background the app closes the
 stream, so its heartbeat does not keep the phone's radio awake, and at rest it runs nothing.
 
-**Queue.** Every note is stored on the phone first, with its ID, hint, time, text and
-parts, each part's bytes, type, length or size and SHA-256, and a recording is written as it
+**Queue.** Every note is stored on the phone first, with its ID, hint, time, this
+device's ID, text and parts, each part's bytes, type, length or size and SHA-256, and a recording is written as it
 is recorded, so a closed app keeps what it had recorded. Uploading a note asks the service,
 part by part, whether it holds the blob, puts each it lacks, then puts the note's manifest;
 a manifest answered 422 puts the blobs it names and goes again. A failed part is put again

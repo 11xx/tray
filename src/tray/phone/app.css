@@ -142,6 +142,12 @@ body[data-keyboard] #tree .dock {
   z-index: 4;
 }
 
+/* A control for keys and screen readers alone, over a control a pointer
+   takes, lets the pointer through to it. */
+#tree .node.untouched {
+  pointer-events: none;
+}
+
 #tree .node:focus-visible, #tree .node:has(:focus-visible) {
   z-index: 3;
 }

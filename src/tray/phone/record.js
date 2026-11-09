@@ -241,6 +241,28 @@ export class Recording {
    *  part, or null when nothing was recorded. */
   async stop() {
     const duration = Math.round(this.elapsed() / 1000);
+    await this.#end();
+    try {
+      await this.#writes;
+      return await finish(this.id, duration);
+    } finally {
+      await this.#release();
+    }
+  }
+
+  /** Stops recording and keeps nothing of it: its chunks, and its queue
+   *  entry or draft part, are deleted. */
+  async cancel() {
+    await this.#end();
+    try {
+      await this.#writes;
+      await remove(this.id);
+    } finally {
+      await this.#release();
+    }
+  }
+
+  async #end() {
     // A recorder whose input went away has stopped on its own.
     if (this.#recorder.state !== "inactive") {
       const stopped = new Promise((resolve) => {
@@ -254,12 +276,6 @@ export class Recording {
     this.#source?.disconnect();
     await this.#audio?.suspend().catch(() => {});
     await this.#screen.release();
-    try {
-      await this.#writes;
-      return await finish(this.id, duration);
-    } finally {
-      await this.#release();
-    }
   }
 
   async #release() {

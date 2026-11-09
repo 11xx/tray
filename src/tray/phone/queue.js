@@ -1,14 +1,16 @@
-// The upload queue and the composer's draft in IndexedDB, shared by the
-// page and the service worker.
+// The upload queue, the composer's draft and this device's ID in
+// IndexedDB, shared by the page and the service worker.
 //
 // An entry is one note waiting for its receipt:
-//   {id, text, hint, created, parts, state, error}
+//   {id, text, hint, created, device, parts, state, error, posted}
 // each part {kind: "audio" | "image", type, blob, sha256, size, duration,
 // width, height}, with state one of
 //   recording  a recording's chunks are still arriving in the chunks store;
 //   ready      waiting to upload (error holds the last failed attempt);
 //   conflict   the service holds a different note under this ID;
 //   refused    the service refused it (error holds why).
+// device is this device's ID when the entry was queued, and posted is true
+// once its manifest went out without an answer, so the service may hold it.
 // A recording's chunks are written as they arrive, so a page that dies
 // mid-recording leaves what it recorded; finish() assembles them into its
 // part's Blob.
@@ -18,12 +20,18 @@
 // recording made into the draft is one of its parts, state "recording"
 // until finished, so a killed app loses neither what was typed nor what
 // was recorded or picked.
+//
+// The device's ID is minted once, 128 random bits in hex, and kept in the
+// draft's store under "device". Every entry carries it, so a note names
+// the device that queued it whichever page or worker uploads it; clearing
+// the site's data clears it with the queue.
 
 const DB = "tray";
 const ENTRIES = "entries";
 const CHUNKS = "chunks";
 const DRAFT = "draft";
 const NOTE = "note";
+const DEVICE = "device";
 export const VOICE_TYPE = "audio/webm;codecs=opus";
 // Every change to the queue is announced here, so each open page and the
 // service worker see the others' changes.
@@ -72,6 +80,21 @@ const PARTS = IDBKeyRange.bound("part:", "part;", false, true);
 
 function changed() {
   channel.postMessage({type: "queue"});
+}
+
+// This device's ID from the draft's store DRAFT, minted there the first
+// time, inside the caller's transaction.
+async function deviceIn(draft) {
+  const held = await done(draft.get(DEVICE));
+  if (held) return held.id;
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  draft.put({key: DEVICE, id});
+  return id;
+}
+
+/** This device's ID, minted the first time it is asked for. */
+export function device() {
+  return transact([DRAFT], "readwrite", deviceIn);
 }
 
 /** The lowercase hex SHA-256 of a Blob. */
@@ -124,8 +147,8 @@ export async function update(id, changes) {
 
 /** Queues the note {id, text, hint, created, parts}, ready to upload. */
 export async function addNote({id, text = "", hint = null, created, parts = []}) {
-  await transact([ENTRIES], "readwrite", (entries) => {
-    entries.add({id, text, hint, created, parts, state: "ready", error: null});
+  await transact([ENTRIES, DRAFT], "readwrite", async (entries, draft) => {
+    entries.add({id, text, hint, created, device: await deviceIn(draft), parts, state: "ready", error: null});
   });
   changed();
 }
@@ -145,8 +168,9 @@ export async function beginVoice({id, hint, created, into = null}) {
     });
     return;
   }
-  await transact([ENTRIES], "readwrite", (entries) => {
-    entries.add({id, text: "", hint, created, parts: [], state: "recording", error: null});
+  await transact([ENTRIES, DRAFT], "readwrite", async (entries, draft) => {
+    entries.add({id, text: "", hint, created, device: await deviceIn(draft), parts: [], state: "recording",
+                 error: null});
   });
   changed();
 }
@@ -253,9 +277,26 @@ export async function sendDraft({id, text, hint, created, parts: ids}) {
     const parts = ids.map((partId) => held.get(partId)).filter((part) => part?.state === "ready")
       .map(({kind, type, blob, sha256: sha, size, duration, width, height}) =>
         ({kind, type, blob, sha256: sha, size, duration, width, height}));
-    entries.add({id, text, hint, created, parts, state: "ready", error: null});
+    entries.add({id, text, hint, created, device: await deviceIn(draft), parts, state: "ready", error: null});
     for (const part of held.values()) if (part.state !== "recording") draft.delete(part.key);
     draft.put({key: NOTE, text: "", linked: false});
+  });
+  changed();
+}
+
+/** Brings a note back to the draft: the draft's text becomes TEXT, with
+ *  LINKED, and PARTS, {id, kind, type, blob, sha256, size, duration,
+ *  width, height, at}, join it; with REMOVE, the entry of that ID leaves
+ *  the queue, in the same transaction, so the note is in the queue or in
+ *  the draft, never neither. */
+export async function returnToDraft({remove: id = null, text, linked, parts}) {
+  await transact([ENTRIES, CHUNKS, DRAFT], "readwrite", (entries, chunks, draft) => {
+    if (id !== null) {
+      entries.delete(id);
+      chunks.delete(chunkRange(id));
+    }
+    draft.put({key: NOTE, text, linked});
+    for (const part of parts) draft.put({...part, key: partKey(part.id), state: "ready"});
   });
   changed();
 }

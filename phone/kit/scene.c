@@ -1042,6 +1042,10 @@ KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
     return action;
 }
 
+KIT_EXPORT(kit_action) uint32_t kit_action(uint32_t node) {
+    return node < scene.tree.header.count ? scene.actions[node] : 0;
+}
+
 /* KIT_SHOWN_CONTENT or KIT_SHOWN_DOCK for the part ACTION's control is
  * in, or 0 for none. */
 static uint32_t shown_in(uint32_t action) {
