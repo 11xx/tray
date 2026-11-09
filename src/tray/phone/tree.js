@@ -100,11 +100,31 @@ export function mirror(root, activate, press, fields) {
     indexOf = new Map();
     for (let index = 0; index < count; index++) {
       const at = index * (NODE / 4);
-      const role = words[at], flags = words[at + 1], parent = ints[at + 2], hash = words[at + 10];
-      const [key, e] = element(role, flags, words[at + 3]);
+      const [key, e] = element(words[at], words[at + 1], words[at + 3]);
       seen.add(key);
       indexOf.set(key, index);
       elements[index] = e;
+    }
+    // The elements gone go first, so those that stay keep their siblings
+    // and are not moved: moving an element would take focus from it.
+    for (const [key, e] of shown) {
+      if (!seen.has(key)) {
+        if (fields.includes(e)) e.hidden = true;
+        else e.remove();
+        shown.delete(key);
+        given.delete(e);
+      }
+    }
+    // The sibling before E, past the hidden fields, which keep their place.
+    const before = (e) => {
+      let sibling = e.previousElementSibling;
+      while (sibling !== null && sibling.hidden && fields.includes(sibling)) sibling = sibling.previousElementSibling;
+      return sibling;
+    };
+    for (let index = 0; index < count; index++) {
+      const at = index * (NODE / 4);
+      const role = words[at], flags = words[at + 1], parent = ints[at + 2], hash = words[at + 10];
+      const e = elements[index];
       const outer = parent >= 0 ? parent * (NODE / 4) : -1;
       const left = floats[at + 4] - (outer >= 0 ? floats[outer + 4] : 0);
       const top = floats[at + 5] - (outer >= 0 ? floats[outer + 5] : 0);
@@ -140,16 +160,8 @@ export function mirror(root, activate, press, fields) {
       const home = parent >= 0 ? elements[parent] : root;
       const previous = placed.get(home) ?? null;
       placed.set(home, e);
-      if (e.parentElement !== home || e.previousElementSibling !== previous) {
+      if (e.parentElement !== home || before(e) !== previous) {
         home.insertBefore(e, previous ? previous.nextSibling : home.firstElementChild);
-      }
-    }
-    for (const [key, e] of shown) {
-      if (!seen.has(key)) {
-        if (fields.includes(e)) e.hidden = true;
-        else e.remove();
-        shown.delete(key);
-        given.delete(e);
       }
     }
   };
