@@ -514,7 +514,7 @@ def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
         assert painted_over(p, target).startswith("BUTTON"), painted_over(p, target)
 
 
-SIDEWAYS = 360  # a phone's viewport height held sideways
+SIDEWAYS = 320  # a phone's viewport height held sideways, under its browser bars
 # The dock's controls whose middles a native field lies under: each as
 # [its name, x, y, the element hit-tested there, whether it is that control].
 UNDER_THE_DOCK = """(() => {

@@ -246,8 +246,6 @@ links shared from other apps through the share sheet become items.
 
 The screen, top to bottom:
 
-- **What is waiting**: "Nothing waiting", or how many captures wait to upload or need a
-  decision.
 - **The composer**: the note being written. Above the text box are the parts it holds:
   each recording as a pill with its length, and the photos in a grid, each with a control
   that takes it out. Under the text box are three tools and **Send**:
@@ -277,6 +275,8 @@ The screen, top to bottom:
   first, so a note is never both back in the composer and open on the service.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
+  Its heading counts the captures that need a decision, or else those waiting. It shows
+  under the composer, so its coming and going moves nothing above it.
 - **Recent**: the 20 newest open notes, each on two lines: its first line or what stands in
   for it, such as "(transcribing)" or "(2 photos)", then its time, what it holds (its
   recordings' lengths and its photos' count, "text", or the source for others),
@@ -301,7 +301,8 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
 - **For**: one button per `destinations` entry, none picked at first. The picked one is the
   hint of whatever is recorded or typed next; tapping it again clears it.
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
-  While recording, it says that holding discards: held past a tap, it shows the hold
+  It says "into the note" while Link is on; the destination picked shows on its chip, not
+  on Record. While recording, holding Record discards: held past a tap, it shows the hold
   filling along its foot and says what holding on and letting go do; held for
   `discard_hold_ms`, it stops and keeps nothing of the recording, neither sent nor joined
   to the composer. Let go sooner, it goes on recording. With reduced motion the hold

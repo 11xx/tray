@@ -589,7 +589,7 @@ def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
     for n in range(12):
         store_note(p.store, f"note number {n}", source="phone")
     p.open()
-    p.browser.wait_for(f"{mirrored_text()}.filter(Boolean).length > 12")
+    p.browser.wait_for(f"{mirrored_text()}.filter(Boolean).length >= 12")
     p.press("Settings")
     for scroll in (0, 400, 99999):
         p.browser.evaluate(f"document.getElementById('scroller').scrollTo(0, {scroll})")

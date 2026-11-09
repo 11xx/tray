@@ -142,7 +142,8 @@ def test_the_note_field_is_the_gap_the_canvas_leaves(node):
     commands = [c for c in frame["content"]["commands"] if drawn(c)]
     assert not [c for c in commands if overlaps(c, x, y, w, h)]
     column = [c for c in commands if c["x"] < x + w and c["x"] + c["w"] > x]
-    above = max(c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y)
+    # The content's top edge stands for what is above when nothing is drawn there.
+    above = max((c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y), default=0)
     below = min(c["y"] for c in column if c["y"] >= y + h)
     assert y - above <= 24 and below - (y + h) <= 24
 
@@ -734,3 +735,84 @@ def test_a_photo_is_an_image_command_whose_hash_follows_its_handle(node):
         for r in (first, second)
     ]
     assert icon_hashes[0] == icon_hashes[1]
+
+
+def texts_in(commands, box=None):
+    return [
+        c["text"]
+        for c in commands
+        if c["kind"] == 3 and (box is None or inside(c, box))
+    ]
+
+
+@pytest.mark.parametrize("flags", [4, 4 | 2], ids=["motion", "reduced-motion"])
+def test_recording_shows_no_hold_hint_and_keeps_discard_recording(node, flags):
+    """While recording, the record bar draws no hint that holding discards,
+    and Discard recording stays a named button for keys and screen readers
+    alone, at least TOUCH square and inside Record, where a pointer passes
+    through it to Record. Rejects the hint drawn under the level, and a
+    Discard recording node lost with it or sized below a control's least."""
+    [frame] = run(
+        node,
+        [
+            {"state": state(flags=flags, started=1000.0)},
+            {"clock": 4000},
+            {"layout": WIDTH},
+        ],
+    )
+    assert not [t for t in texts_in(frame["dock"]["commands"]) if "discard" in t]
+    record = node_named(frame, "Stop recording")
+    discard = node_named(frame, "Discard recording")
+    assert discard["role"] == 2 and discard["flags"] & 32  # untouched
+    assert inside(discard, record)
+    assert discard["w"] >= 48 and discard["h"] >= 48, discard
+
+
+def test_the_waiting_heading_shows_only_while_something_waits(node):
+    """With nothing waiting the content says nothing about the queue and
+    the note field keeps its place when captures come to wait; the waiting
+    section's heading then counts them, the ones needing a decision first.
+    Rejects a "Nothing waiting" line in the default state, and a line whose
+    coming pushes the composer down."""
+    ready = {"what": "buy oat milk", "when": "12:01", "state": "ready"}
+    refused = {"what": "x", "when": "12:03", "state": "refused", "error": "too large"}
+    idle, one, trouble = run(
+        node,
+        [
+            {"state": state()},
+            {"layout": WIDTH},
+            {"state": state(queue=[ready])},
+            {"layout": WIDTH},
+            {"state": state(queue=[ready, refused])},
+            {"layout": WIDTH},
+        ],
+    )
+    said = texts_in(idle["content"]["commands"]) + [n["name"] for n in idle["tree"]]
+    assert not [t for t in said if "waiting" in t.lower()], said
+    assert one["fields"][0] == idle["fields"][0] == trouble["fields"][0]
+    assert "1 waiting to upload" in texts_in(one["content"]["commands"])
+    assert node_named(one, "1 waiting to upload")["role"] == 4  # heading
+    assert "1 to retry or discard" in texts_in(trouble["content"]["commands"])
+
+
+def test_record_leaves_the_destination_to_its_chip(node):
+    """With a destination picked, Record's button says Record, and "into
+    the note" while Link is on, but not the destination, which its picked
+    chip shows; Record's name leaves it out too. Rejects a label that
+    repeats the chip."""
+    plain, linked = run(
+        node,
+        [
+            {"state": state(picked=0)},
+            {"layout": WIDTH},
+            {"state": state(picked=0, modes=1)},
+            {"layout": WIDTH},
+        ],
+    )
+    record = node_named(plain, "Start recording")
+    texts = texts_in(plain["dock"]["commands"], record)
+    assert texts == ["Record"], texts
+    record = node_named(linked, "Start recording into the note")
+    texts = texts_in(linked["dock"]["commands"], record)
+    assert texts == ["Record", "into the note"], texts
+    assert node_named(linked, "arc")["flags"] & 1  # the chip shows it picked

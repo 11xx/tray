@@ -1,8 +1,8 @@
 /* The phone app's one screen.
  *
- * The content, top to bottom: what is waiting, the composer, the captures
- * waiting to upload, the recent items and the settings. The composer is
- * the parts the note holds, recordings then photos, over the note field,
+ * The content, top to bottom: the composer, the captures waiting to
+ * upload, the recent items and the settings. The composer is the parts
+ * the note holds, recordings then photos, over the note field,
  * with the tool row under the field: Link, Photo and Camera, three equal
  * icon buttons, and Send at the far end, so the field, its tools and Send
  * stay together in the room the keyboard leaves. The dock, the
@@ -171,37 +171,6 @@ static uint32_t item_of(uint32_t i) { return S->recent[i].item != 0 ? S->recent[
 
 /* Capture ----------------------------------------------------------------- */
 
-static void summary(void) {
-    uint32_t waiting = 0, problems = 0;
-    for (uint32_t i = 0; i < S->queue_count && i < KIT_QUEUE; i++) {
-        uint32_t st = S->queue[i].state;
-        problems += st == KIT_QUEUE_CONFLICT || st == KIT_QUEUE_REFUSED;
-        waiting += st == KIT_QUEUE_READY;
-    }
-    scene_begin_string();
-    uint32_t mark = KIT_STEEL;
-    if (problems > 0) {
-        scene_append_uint(problems);
-        scene_append_text(CLAY_STRING(" to retry or discard"));
-        mark = KIT_AMBER;
-    } else if (waiting > 0) {
-        scene_append_uint(waiting);
-        scene_append_text(CLAY_STRING(" waiting to upload"));
-        mark = KIT_CANARY;
-    } else {
-        scene_append_text(CLAY_STRING("Nothing waiting"));
-    }
-    Clay_String said = scene_end_string();
-    Clay_ElementId id = CLAY_ID("summary");
-    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(40)}, .childGap = 10,
-                               .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(10), CLAY_SIZING_FIXED(10)}}, .backgroundColor = tone(mark),
-              .cornerRadius = CLAY_CORNER_RADIUS(5)}) {}
-        one_line(said, line(BODY, problems ? KIT_BOLD : KIT_REGULAR, tone(problems ? KIT_AMBER : KIT_QUIET)), true);
-    }
-}
-
 /* One of the tool row's icon buttons, TOOL by TOUCH; a toggle drawn as a
  * picked destination is while it is ON. */
 static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle, bool on, Clay_ElementId id) {
@@ -241,8 +210,9 @@ static void undo_control(float pill_w) {
 }
 
 /* Under the note field: the tools, then Send at the far end, and under
- * them the line that says what just happened, with Undo at its end while
- * that can be undone. */
+ * them the status line, its room kept while it is blank, so what it says
+ * moves nothing: an error, work under way, or what Undo would take back,
+ * with Undo at its end. */
 static void send_row(void) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = TOOL_GAP,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -483,9 +453,8 @@ static void destinations(const packing *p, int32_t parent) {
 /* What the record bar says a recording goes into while Link is on. */
 static const Clay_String INTO = CLAY_STRING_CONST("into the note");
 
-/* What the record bar says of holding Record while recording: the hint
- * beside Stop, and while a hold runs, what holding on and letting go do. */
-static const Clay_String HOLD_HINT = CLAY_STRING_CONST("Hold to discard");
+/* What the record bar says while Record is held to discard: what holding
+ * on and letting go do. */
 static const Clay_String HOLDING = CLAY_STRING_CONST("Keep holding to discard");
 static const Clay_String LET_GO = CLAY_STRING_CONST("Let go to keep recording");
 
@@ -517,9 +486,8 @@ static void hold_fuse(float inner, float progress) {
     }
 }
 
-/* The record bar while recording: the timer, the input level and Stop,
- * with the hint that holding discards; under the timer, while Link is on,
- * that it records into the note. While Record is held to discard, what
+/* The record bar while recording: the timer, the input level and Stop;
+ * under the timer, while Link is on, that it records into the note. While Record is held to discard, what
  * holding on and letting go do stand where the level was and Stop, over
  * the hold's fuse. */
 static void recording_face(float inner) {
@@ -562,14 +530,10 @@ static void recording_face(float inner) {
         hold_fuse(inner - 2 * 24, hold_progress(elapsed));
         return;
     }
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(0)}, .childGap = 4,
-                     .childAlignment = {.x = CLAY_ALIGN_X_RIGHT}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+    /* The level, in a box at least TOUCH tall for Discard recording's node. */
+    CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(TOUCH)},
+                                            .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         level_meter(elapsed, room);
-        /* Under the level, by Stop, that holding discards. */
-        CLAY({.id = CLAY_ID("hold-hint"), .layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIT(0)}}}) {
-            CLAY_TEXT(HOLD_HINT, CLAY_TEXT_CONFIG({.textColor = fg, .fontId = KIT_REGULAR, .fontSize = META.size,
-                                                   .lineHeight = META.line, .textAlignment = CLAY_TEXT_ALIGN_RIGHT}));
-        }
     }
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
                      .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
@@ -626,10 +590,10 @@ static void record_bar(float inner, int32_t parent) {
     scene_node(KIT_ROLE_BUTTON, saving ? KIT_DISABLED : 0, parent, saving ? 0 : action, name, id);
     if (recording && !has(KIT_HOLDING)) {
         /* Holding Record's equivalent for keys and screen readers: a
-         * control of its own, named for what it does, over the hint and
+         * control of its own, named for what it does, over the level and
          * out of a pointer's way, so a tap there still reaches Record. */
         scene_node(KIT_ROLE_BUTTON, KIT_UNTOUCHED, parent, KIT_ACTION(KIT_DO_DROP, 0),
-                   CLAY_STRING("Discard recording"), CLAY_ID("hold-hint"));
+                   CLAY_STRING("Discard recording"), CLAY_ID("level"));
     }
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BAR)}, .padding = {24, 24, 0, 0},
@@ -644,33 +608,21 @@ static void record_bar(float inner, int32_t parent) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                              .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
                 CLAY_TEXT(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), words(LABEL, KIT_BOLD, fg));
-                bool picked = S->picked >= 0 && (uint32_t)S->picked < S->destination_count;
-                if (!saving && (picked || linked)) {
-                    scene_begin_string();
-                    if (linked) {
-                        scene_append_text(INTO);
-                    }
-                    if (linked && picked) {
-                        scene_append_text(CLAY_STRING(", "));
-                    }
-                    if (picked) {
-                        scene_append_text(CLAY_STRING("for "));
-                        scene_append_text(text_of(S->destinations[S->picked]));
-                    }
-                    one_line(scene_end_string(), line(BODY, KIT_REGULAR, fg), true);
+                /* The destination is the picked chip's to show. */
+                if (!saving && linked) {
+                    one_line(INTO, line(BODY, KIT_REGULAR, fg), true);
                 }
             }
         }
     }
 }
 
-/* The top of the content: what is waiting, then the composer: its parts,
- * the note field, the tool row and Send. */
+/* The top of the content, the composer: its parts, the note field, the
+ * tool row and Send. */
 static void capture(void) {
     CLAY({.id = CLAY_ID("capture"),
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, 8, 0},
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, PAD, 0},
                      .childGap = 14, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        summary();
         attachments(width_now - 2 * PAD);
         Clay_ElementId note = CLAY_ID("note");
         scene_field(KIT_FIELD_NOTE, -1, CLAY_STRING("Note"), note);
@@ -825,14 +777,34 @@ static void queue_slip(uint32_t i, int32_t list) {
     }
 }
 
+/* The captures not yet received, under the composer, so their coming and
+ * going moves nothing above them, headed by how many need a decision or
+ * else how many wait. */
 static void waiting(void) {
     uint32_t count = S->queue_count < KIT_QUEUE ? S->queue_count : KIT_QUEUE;
     if (count == 0) {
         return;
     }
+    uint32_t ready = 0, problems = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t st = S->queue[i].state;
+        problems += st == KIT_QUEUE_CONFLICT || st == KIT_QUEUE_REFUSED;
+        ready += st == KIT_QUEUE_READY;
+    }
+    scene_begin_string();
+    if (problems > 0) {
+        scene_append_uint(problems);
+        scene_append_text(CLAY_STRING(" to retry or discard"));
+    } else if (ready > 0) {
+        scene_append_uint(ready);
+        scene_append_text(CLAY_STRING(" waiting to upload"));
+    } else {
+        scene_append_text(CLAY_STRING("Waiting to upload"));
+    }
+    Clay_String said = scene_end_string();
     CLAY({.id = CLAY_ID("waiting"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
                                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        heading(CLAY_STRING("Waiting to upload"), CLAY_ID("waiting-title"));
+        heading(said, CLAY_ID("waiting-title"));
         Clay_ElementId id = CLAY_ID("queue");
         int32_t list = scene_node(KIT_ROLE_LIST, 0, -1, 0, CLAY_STRING("Waiting to upload"), id);
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
@@ -1537,10 +1509,6 @@ kit_section ui_section_key(uint32_t i) {
     uint64_t key = key_word(14695981039346656037ULL, kind);
     switch (kind) {
     case CAPTURE:
-        key = key_word(key, S->queue_count);
-        for (uint32_t q = 0; q < S->queue_count && q < KIT_QUEUE; q++) {
-            key = key_word(key, S->queue[q].state);
-        }
         key = key_text(key, S->status);
         key = key_word(key, S->status_error);
         key = key_word(key, has(KIT_HAS_NOTE));
