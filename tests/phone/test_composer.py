@@ -9,6 +9,7 @@ import struct
 import time
 
 from conftest import control
+from test_frames import RESET, frames, open_phone
 
 ONLINE = "window.dispatchEvent(new Event('online'))"
 LINK = "Link recordings to this note"
@@ -528,3 +529,32 @@ def test_switch_while_the_camera_starts_takes_the_other_camera(phone):
     assert p.browser.evaluate("window.__asked") == ["environment", "user"]
     time.sleep(0.5)
     assert p.browser.evaluate(LIVE_VIDEO) == 1
+
+
+def test_the_status_line_says_only_what_the_screen_does_not_show(phone, tmp_path):
+    """News the screen already shows, Link turned on and a photo added, is
+    announced through the live region but not drawn on the status line;
+    the Undo offer after Send is both, with Undo drawn beside it. Rejects a
+    line that repeats what the composer shows, and a live region that loses
+    what the line leaves out."""
+    p = open_phone(phone)
+    status = "document.getElementById('status').textContent"
+    drawn = "window.__probe.texts.map((t) => t.text)"
+    p.browser.evaluate(RESET)
+    p.press(LINK)
+    p.browser.wait_for(f"{status} === 'Recordings now join this note'", what="Link")
+    p.choose("#photo-input", photos(p, tmp_path, 1))
+    p.browser.wait_for(f"{status} === 'Photo added'", what="the photo")
+    frames(p, 4)
+    time.sleep(0.3)
+    texts = p.browser.evaluate(drawn)
+    assert "Recordings now join this note" not in texts
+    assert "Photo added" not in texts
+
+    type_note(p, "said and shown")
+    p.press("Send")
+    p.browser.wait_for(f"{status} === 'Note queued'", what="the Undo offer")
+    p.browser.wait_for(
+        f"{drawn}.includes('Note queued') && {drawn}.includes('Undo')",
+        what="the Undo offer drawn",
+    )

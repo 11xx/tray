@@ -261,8 +261,11 @@ The screen, top to bottom:
     app takes the photo, and the app says so.
 
   Send makes one note of the text and every part, and is ready whenever the composer
-  holds either. The line under the tools says what just happened. The composer is kept
-  on the phone as it changes, so a reload or a closed app finds it as it was.
+  holds either. The status line under the tools says only what the screen does not show
+  otherwise: an error, work under way such as "Undoing", or what Undo would take back. It
+  keeps its room while blank, so nothing moves when it speaks. A screen reader also hears
+  the routine news the line leaves out, such as "Photo added". The composer is kept on the
+  phone as it changes, so a reload or a closed app finds it as it was.
 
   After Send, or a recording sent at once, the line offers **Undo** for `undo_seconds`,
   until the next thing it says. Undo takes the note back: one still waiting on the phone

@@ -302,11 +302,14 @@ function render() {
   app.host?.update(view());
 }
 
-// Says TEXT on the status line, in place of anything said before, an Undo
-// offered with it included.
+// Says TEXT in place of anything said before, an Undo offered with it
+// included: to a screen reader always, and on the status line when TONE is
+// "error" or "shown", for what the screen does not show otherwise, such as
+// work under way. News the screen already shows, as a photo added, is
+// left to the screen reader.
 function say(text, tone = "") {
   endUndo();
-  app.status = {text, error: tone === "error"};
+  app.status = {text: tone ? text : "", error: tone === "error"};
   $("status").textContent = text;
   render();
 }
@@ -328,7 +331,7 @@ function endUndo() {
 
 // Says TEXT with Undo beside it, which undoes UNDO for the Undo window.
 function offerUndo(text, undo) {
-  say(text);
+  say(text, "shown");
   app.undo = undo;
   undo.timer = setTimeout(() => {
     if (app.undo !== undo) return;
@@ -446,14 +449,15 @@ async function stopRecording() {
   }
   if (into === "draft") {
     if (entry) app.draft.parts.push(entry);
-    say(entry ? `Recorded ${clock(entry.duration)} into the note` : "Nothing was recorded");
+    if (entry) say(`Recorded ${clock(entry.duration)} into the note`);
+    else say("Nothing was recorded", "shown");
     return;
   }
   if (entry) {
     offerUndo(`Recorded ${clock(entry.parts[0].duration)}`,
               {kind: "capture", id: entry.id, content: {text: "", hint: entry.hint, parts: entry.parts}});
   } else {
-    say("Nothing was recorded");
+    say("Nothing was recorded", "shown");
   }
   // The upload runs on its own, so the next recording need not wait for it.
   captured();
@@ -629,7 +633,7 @@ function removePart(index) {
 function takePhoto() {
   openCamera({
     photo: (file) => addPhotos([file]),
-    said: (text) => say(text),
+    said: (text) => say(text, "shown"),
     closed: () => render(),
   });
 }
@@ -766,7 +770,7 @@ async function undo() {
     return;
   }
   offered.busy = true;
-  say("Undoing");
+  say("Undoing", "shown");
   try {
     if (offered.kind === "discard") {
       const answer = await changeNote(offered.id, "restore");
@@ -1191,7 +1195,7 @@ async function start() {
     fields: [$("text"), $("mic-choice")],
   }, (action, first, held) => act(action, first, held).catch((error) => say(error.message, "error")), meterLevel,
   // Said as news, not as an error an upload clears: the page goes on drawing.
-  (trouble) => say(trouble), pressed);
+  (trouble) => say(trouble, "shown"), pressed);
   render();
   app.host.frame();
   bind();
