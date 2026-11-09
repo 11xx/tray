@@ -12,8 +12,9 @@
 // make the browser lay it out before the frame does.
 // Only tiles within AHEAD of the viewport are drawn: those in view at once,
 // the rest as they come near, one a request, the nearest first, so a fast
-// fling does not draw several at once. Those further than KEEP give up
-// their bitmaps, so the tiles hold at most
+// fling does not draw several at once. Those further than KEEP are hidden,
+// and the tiles that come near take their canvases, bitmap and all, which
+// costs less than giving a bitmap up; so the tiles hold at most
 // ceil((viewport height + 2 KEEP) / TILE) + 1 tiles' worth of pixels
 // however long the content is. A tile is drawn again only when the
 // commands it shows change.
@@ -138,7 +139,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // which holds because the state is written only right before a layout.
   let laid = {width: 0, density: 0, header: {count: 0, height: 0, background: 0, generation: 0, at: 0},
               keys: [], blank: ""};
-  const live = new Map(); // tile index -> {canvas, key}
+  const live = new Map(); // tile index -> {canvas, renderer, key}
+  const spare = []; // tiles gone far, hidden, for the next tile to come near
   let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows, or is to
   // The request being assembled, and the one the worker is drawing:
   // {id, content, tiles, dock, shown: what to change in the page with its
@@ -306,9 +308,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const count = Math.ceil(laid.header.height / TILE);
     for (const [i, tile] of live) {
       if (i >= count || (i + 1) * TILE < top - KEEP || i * TILE > bottom + KEEP) {
-        tile.renderer.transferFromImageBitmap(null);
-        tile.canvas.width = tile.canvas.height = 0;
-        tile.canvas.remove();
+        tile.canvas.style.visibility = "hidden";
+        spare.push(tile);
         live.delete(i);
       }
     }
@@ -336,10 +337,15 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     }
     let tile = live.get(i);
     if (tile === undefined) {
-      const canvas = document.createElement("canvas");
-      canvas.style.cssText = `top:${i * TILE}px;height:${TILE}px`;
-      tiles.append(canvas);
-      tile = {canvas, renderer: canvas.getContext("bitmaprenderer"), key: ""};
+      tile = spare.pop();
+      if (tile === undefined) {
+        const canvas = document.createElement("canvas");
+        canvas.style.height = `${TILE}px`;
+        tiles.append(canvas);
+        tile = {canvas, renderer: canvas.getContext("bitmaprenderer"), key: ""};
+      }
+      tile.canvas.style.top = `${i * TILE}px`;
+      tile.canvas.style.visibility = "";
       live.set(i, tile);
     }
     if (tile.canvas.width !== bitmap.width || tile.canvas.height !== bitmap.height) {

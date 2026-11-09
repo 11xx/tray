@@ -82,7 +82,7 @@ SEEN = "({calls: window.__probe.calls, drawn: window.__probe.drawn})"
 LAYOUT = ("kit_layout", "kit_frame")  # the module's layout, by either name
 SCROLLER = "document.getElementById('scroller')"
 LIVE_TILES = """[...document.querySelectorAll('#tiles canvas')]
-  .filter((c) => c.width > 0).map((c) => c.style.top)"""
+  .filter((c) => c.width > 0 && c.style.visibility !== 'hidden').map((c) => c.style.top)"""
 
 
 def frames(phone, count=2):
@@ -343,7 +343,8 @@ def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
     """Scrolled from top to bottom of a page many viewports long, at a
     device pixel ratio of 3.5, the tiles' backing stores never hold more
     than ceil((viewport height + 2 KEEP) / TILE) + 1 tiles' worth of pixels,
-    and the far tiles give theirs up. Rejects keeping every tile drawn."""
+    the near tiles taking the far tiles' canvases. Rejects keeping every
+    tile drawn."""
     p = open_phone(phone, items=20, long=True, queue=12)
     tile, keep = p.browser.evaluate("import('/host.js').then((h) => [h.TILE, h.KEEP])")
     viewport = p.browser.evaluate(f"{SCROLLER}.clientHeight")
