@@ -31,8 +31,9 @@ procedure agents follow.
 by its digest before the note that holds it, and transcribes recordings with `ai-transcribe`.
 It also serves the phone app, an installable web app that records voice notes, takes typed or
 shared text, queues every capture on the phone until the service has it, and shows the open
-notes as they change, each one readable whole, with the handled ones a toggle away. `tailscale serve` publishes it on
-the tailnet, where only the logins in `allowed_logins` get in. Install it as user units, with a daily purge, and publish it:
+notes as they change, each one readable whole, with the handled ones a toggle away.
+`tailscale serve` publishes it on the tailnet, where only the logins in `allowed_logins` get
+in. Install it as user units, with a daily purge, and publish it:
 
 ```sh
 tray unit --write ~/.config/systemd/user

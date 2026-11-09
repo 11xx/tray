@@ -330,7 +330,7 @@ shape does:
 
 - `tray-item/2`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`.
 - `tray-list/2`: `tray list --json`, each item as `tray-item/2` without `text`.
-- `tray-recent/3`: `GET /items`; version 3 added `states`.
+- `tray-recent/3`: `GET /items`, naming the `states` it kept.
 - `tray-note/1`: the manifest `PUT /items/<ID>` takes.
 - `tray-receipt/2`: the receipt of a note, from `PUT /items/<ID>`; `tray add --json` adds
   `created`.
