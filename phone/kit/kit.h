@@ -56,8 +56,9 @@ KIT_IMPORT(now_ms) double now_ms(void);
  * kit_layout(width) -> kit_frame_header *
  *   Lays the screen out for a viewport WIDTH wide and answers the content's
  *   commands, for its whole height. The tree and the field rects follow
- *   it. Only the state, the width and kit_activate's and kit_press's
- *   effects change a layout, so the host lays out again only after them.
+ *   it. Only the state, the width and kit_activate's, kit_press's and
+ *   kit_field_content's effects change a layout, so the host lays out
+ *   again only after them.
  *   The content is a column of sections (ui_sections), each laid out on
  *   its own and kept while its key stays the same, so a layout lays out
  *   again only the sections whose look changed, and moves the rest. When
@@ -85,7 +86,17 @@ KIT_IMPORT(now_ms) double now_ms(void);
  * kit_field_rect(field) -> float[4]
  *   x, y, width and height of a native field in the last layout, in content
  *   coordinates; all zero while the field is not shown. The content's
- *   commands draw nothing inside it.
+ *   commands draw inside it only what encloses it whole, as the fill and
+ *   the frame of a box it lies in.
+ *
+ * kit_field_content(field, height) -> changed
+ *   The height the native field FIELD's content takes at the field's
+ *   width, its padding included: for a textarea, its scrollHeight while
+ *   its own height is none. A field that follows its content
+ *   (scene_fit) takes it at the next layout; answers 1 when that changes
+ *   the field's height in it, so the host lays out again, else 0. Content
+ *   that changes within the field's least height, or past its most, which
+ *   the field then scrolls, changes nothing.
  *
  * kit_activate(node) -> action
  *   Activates tree node NODE, as a click, a key or a screen reader does,
@@ -124,6 +135,7 @@ const struct kit_frame_header *kit_dock(void);
 const struct kit_tree_header *kit_tree(void);
 const struct kit_sections_header *kit_sections(void);
 const float *kit_field_rect(uint32_t field);
+uint32_t kit_field_content(uint32_t field, float height);
 uint32_t kit_activate(uint32_t node);
 uint32_t kit_action(uint32_t node);
 uint32_t kit_press(uint32_t node, uint32_t down);
@@ -533,6 +545,14 @@ uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length);
  * tree node, so it takes its place in the reading and focus order, and
  * kit_field_rect's answer. */
 void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id);
+/* The height of the content's native field FIELD that follows its content:
+ * the height kit_field_content last reported, LEAST until it reports one,
+ * held between LEAST and MOST, for the field's element to take. The
+ * section that asks is laid out again whenever that height changes, with
+ * nothing in its key for it, so a field grows and shrinks a line at a
+ * time with what it holds and moves the sections under it, and content
+ * past MOST scrolls inside the field. */
+float scene_fit(uint32_t field, float least, float most);
 /* The dock's nodes come here in the content's reading order. */
 void scene_dock(void);
 /* The action of the control a pressed pointer is on, or 0. */

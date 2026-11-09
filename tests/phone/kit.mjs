@@ -8,12 +8,14 @@
 //   {"level": X}                kit_level(X)
 //   {"activate": NAME}          kit_activate on the first node named NAME
 //   {"press": [NAME, DOWN]}     kit_press on the first node named NAME
+//   {"content": [FIELD, H]}     kit_field_content(FIELD, H), recording it
 //   {"layout": W}               kit_layout(W), then kit_dock(), recording both
 //   {"dock": true}              kit_dock() alone, recording it
 // and the answer, on stdout, is a record per press, layout and dock step:
 // {content: {commands, height}, dock: {commands, height}, tree, fields,
-// wake, error, measured, shown}. content is null for a dock step; shown is
-// kit_press's answer for a press step; measured counts the measure_text
+// wake, error, measured, shown}. content is null for a dock step, and with
+// dock for a press or content step; shown is kit_press's answer for a press
+// step, kit_field_content's for a content step; measured counts the measure_text
 // calls since the last record. Text measures as 0.55 of its size per
 // character and a line as 1.2 times its size, so layout is the same on
 // every machine.
@@ -74,6 +76,10 @@ for (const step of program.steps) {
   if ("press" in step) {
     const [name, down] = step.press;
     record(null, null, kit.kit_press(named(name), down ? 1 : 0));
+  }
+  if ("content" in step) {
+    const [field, height] = step.content;
+    record(null, null, kit.kit_field_content(field, height));
   }
   if ("layout" in step) {
     const content = part(kit.kit_layout(step.layout));

@@ -61,8 +61,15 @@
 // main thread a frame. A page drawing on its own keeps the images handed
 // over since; those it handed the lost worker draw as empty tiles.
 //
+// A textarea follows its content where the module asks it to (scene_fit):
+// the host measures the content's height whenever the text or the field's
+// width has changed since it last did, and lays out again only when the
+// module answers that the field's height changes, so a keystroke that
+// keeps the text's line count lays nothing out.
+//
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
-// width or the theme changes, or a control is pressed or activated.
+// width or the theme changes, a control is pressed or activated, or a
+// field's content changes its height.
 
 import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, RECENT, STATE_SIZE, writeState} from "./state.js";
@@ -203,6 +210,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let pressed = false;
   let tallest = {width: 0, height: 0};
   let keyboard = false;
+  const measured = fields.map(() => null); // each textarea's value and width when last measured
 
   // The viewport's width and height and the scroll position, as last
   // reported.
@@ -470,6 +478,34 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     mirrorTree(memory, at);
   }
 
+  // Tells the module each shown textarea's content height, where its text
+  // or its width changed since it was last measured. Content that overflows
+  // the field is its scrollHeight. Content that fits is too, read with the
+  // field's own height set to none, as a field's height holds its
+  // scrollHeight up, and put back before anything paints; text that only
+  // grew at its end and still fits needs no reading, as it cannot have
+  // changed the field's height, and no text is 0, which the module holds
+  // at the field's least. Answers whether a field's height changes.
+  function fitFields() {
+    let changed = false;
+    fields.forEach((field, i) => {
+      if (field.localName !== "textarea" || field.hidden) return;
+      const was = measured[i], value = field.value, wide = field.style.width;
+      if (was !== null && was.value === value && was.wide === wide) return;
+      measured[i] = {value, wide};
+      let content = value === "" ? 0 : field.scrollHeight;
+      if (content > 0 && content <= field.clientHeight) {
+        if (was !== null && was.wide === wide && value.startsWith(was.value)) return;
+        const height = field.style.height;
+        field.style.height = "0";
+        content = field.scrollHeight;
+        field.style.height = height;
+      }
+      if (kit.kit_field_content(i, content)) changed = true;
+    });
+    return changed;
+  }
+
   // Asks for the dock to be drawn: laid out again, or as the layout this
   // frame left it.
   function drawDock(laidOut) {
@@ -549,6 +585,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       dockRenderer.transferFromImageBitmap(data.dock);
     }
     request.shown.forEach((show) => show());
+    // A field shown, or given another width, is measured at its place.
+    if (fitFields()) wanted |= CONTENT;
     for (const run of held.splice(0)) run();
     if (data.error !== null) drawHere(`drawing failed (${data.error})`);
     if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
@@ -568,6 +606,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (inFlight !== null) return;
     let parts = wanted;
     wanted = 0;
+    if (fitFields()) parts |= CONTENT;
     if (viewed) {
       viewed = false;
       taken = given;
@@ -643,6 +682,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   note.addEventListener("focus", checkKeyboard);
+  for (const field of fields) field.addEventListener("input", () => request(0));
   for (const query of [dark, still]) {
     query.addEventListener("change", () => {
       viewed = true;

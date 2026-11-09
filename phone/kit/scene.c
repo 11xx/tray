@@ -79,6 +79,11 @@ static part dock = {.header = &dock_frame.header, .commands = dock_frame.command
                     .nodes = dock_nodes, .ids = dock_ids, .actions = dock_actions,
                     .max_nodes = DOCK_NODES};
 
+/* A field that follows its content (scene_fit): the height it was given,
+ * and the least and the most it may take; height 0 for a field that does
+ * not. */
+typedef struct fit { float least, most, height; } fit;
+
 /* The content as laid out: its sections (lay_content below). */
 typedef struct section {
     uint64_t key;
@@ -91,6 +96,7 @@ typedef struct section {
     bool in_span; /* scene_in_span */
     bool field[KIT_FIELDS];
     float fields[KIT_FIELDS][4]; /* in the section */
+    fit fits[KIT_FIELDS];
 } section;
 
 typedef struct store {
@@ -143,6 +149,8 @@ static struct {
     Clay_ElementId field_ids[KIT_FIELDS];
     bool field_shown[KIT_FIELDS];
     float fields[KIT_FIELDS][4];
+    float content[KIT_FIELDS]; /* kit_field_content's heights */
+    fit fits[KIT_FIELDS];      /* the section being declared's */
     uint32_t pressed;
     float room;            /* the width of the layout being declared */
     line_text lines[MAX_LINES]; /* the layout's scene_line texts */
@@ -434,6 +442,31 @@ void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementI
         int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
         content.nodes[node].key = field;
     }
+}
+
+static float held(float height, float least, float most) {
+    return height < least ? least : height > most ? most : height;
+}
+
+float scene_fit(uint32_t field, float least, float most) {
+    if (field >= KIT_FIELDS || scene.at != &content) {
+        return least;
+    }
+    float height = held(scene.content[field], least, most);
+    scene.fits[field] = (fit){least, most, height};
+    return height;
+}
+
+/* Whether a section laid out before would give a field that follows its
+ * content another height now. */
+static bool refits(const section *s) {
+    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
+        const fit *x = &s->fits[f];
+        if (x->height > 0 && held(scene.content[f], x->least, x->most) != x->height) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void scene_dock(void) { scene.docks_here = true; }
@@ -751,6 +784,7 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
         scene.field_shown[f] = false;
     }
     __builtin_memset(scene.spans, 0, sizeof scene.spans);
+    __builtin_memset(scene.fits, 0, sizeof scene.fits);
     begin(&content, to->width);
     ui_section(i);
     end(CLAY_ID("section"));
@@ -767,6 +801,7 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
         d->fields[f][1] = b.y;
         d->fields[f][2] = b.width;
         d->fields[f][3] = b.height;
+        d->fits[f] = scene.fits[f];
     }
     for (uint32_t n = 0; n < content.header->count; n++) {
         if (to->header.count == MAX_COMMANDS) {
@@ -939,7 +974,7 @@ static void lay_content(float width) {
         found[i] = -1;
         for (uint32_t j = 0; width == last->width && j < last->count; j++) {
             uint32_t at = (i + j) % last->count;
-            if (!taken[at] && last->sections[at].key == k) {
+            if (!taken[at] && last->sections[at].key == k && !refits(&last->sections[at])) {
                 found[i] = (int32_t)at;
                 taken[at] = true;
                 break;
@@ -1029,6 +1064,20 @@ KIT_EXPORT(kit_sections) const kit_sections_header *kit_sections(void) {
 KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
     static const float none[4];
     return field < KIT_FIELDS ? scene.fields[field] : none;
+}
+
+KIT_EXPORT(kit_field_content) uint32_t kit_field_content(uint32_t field, float height) {
+    if (field >= KIT_FIELDS) {
+        return 0;
+    }
+    scene.content[field] = height;
+    const store *shown = &stores[shown_store];
+    for (uint32_t i = 0; i < shown->count; i++) {
+        if (refits(&shown->sections[i])) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
