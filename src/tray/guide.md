@@ -99,6 +99,7 @@ kept.
 - `tray unit [--executable PATH] [--write DIR]`: print the systemd user units, or write
   them into DIR (see Service).
 - `tray config --json`: print the effective configuration.
+- `tray --version`: print tray's version (see Versions).
 
 Errors print `tray: <message>` and exit 1.
 
@@ -448,6 +449,37 @@ shape does:
 - `tray-events/1` and `tray-phone-settings/3`: `GET /events` and `GET /settings`, with
   `version`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
+
+## Versions
+
+A release is named by its date, CalVer `YYYY.M.D` without zero padding, such as
+`2026.11.9`; a second release the same day adds `.N`, as `2026.11.9.1`. A release is an
+annotated `v<version>` tag. Any other build names the release it leads to and the commit it
+was built from, as PEP 440 `<next>a0.dev<N>+g<commit>`: `<next>` is the HEAD commit's UTC
+date, or the latest release plus `.1` when that date is not later; `N` counts the commits
+since the latest release, or since the first commit; `.dirty` follows when the tree has
+changes. Only annotated `v*` tags reachable from HEAD are releases, and a shallow clone has
+no version until it is deepened. Schema versions, such as `tray-item/3`, are counted apart
+and do not follow releases.
+
+The version is derived from Git at build time and frozen into each wheel and sdist, which
+report it without Git. Every surface shows it:
+
+- `tray --version`.
+- The phone app, at the foot of Settings, from `GET /settings`.
+- `emacs/tray.el`'s `Version:` header, the latest release, and `tray-version` in Emacs.
+- `CHANGELOG.md`'s top heading, at a release.
+
+`CHANGELOG.md` holds dated progress, newest first: one `## YYYY.M.D` heading per day with
+changes, and bullets in plain prose for people using tray. A change that people notice adds
+its bullet under the day's heading, adding the heading if the day has none, in the same
+change.
+
+To release:
+
+1. Set `emacs/tray.el`'s `Version:` header to the release.
+2. Check that `CHANGELOG.md`'s top heading is the day's.
+3. Commit, then tag: `git tag -s v<version> -m "tray <version>"`.
 
 ## For agents: Triage
 

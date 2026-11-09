@@ -14,6 +14,9 @@ files each where it belongs, and writes back where it went.
 uv tool install .
 ```
 
+`tray --version` names the release, a date such as `2026.11.9`, or between releases the commit
+it was built from. [CHANGELOG.md](CHANGELOG.md) says what changed, day by day.
+
 ## Use
 
 ```sh

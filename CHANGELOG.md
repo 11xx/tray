@@ -1,0 +1,58 @@
+# Changelog
+
+Dated progress, newest first. Each day's bullets summarize changes for people using tray.
+
+## 2026.11.9
+
+- Tray names its version everywhere: `tray --version`, a quiet line at the foot of the phone
+  app's Settings, and `M-x tray-version` in Emacs, which shows `tray.el`'s version beside the
+  program's. A release is its date, such as 2026.11.9; a build between releases names the
+  release it leads to and the commit it came from. This changelog records what changed, day by
+  day.
+- The phone app composes a note of text, recordings and photos. Link, Photo and Camera sit
+  beside Send: with Link on, a recording joins the note being written instead of being sent at
+  once; Photo adds pictures from the phone's gallery, and Camera opens a viewfinder in the app,
+  which Back closes. Photos are made at most 2560 pixels on their longer side and lose their
+  location, unless Settings keeps originals. A draft, with its recordings and photos, survives
+  a reload or a closed app, and an opened note shows its photos full screen on a tap.
+- The phone app can take back what it sent. After Send, the status line offers Undo for a few
+  seconds and returns the note to the composer. An opened note this phone sent offers Discard,
+  and under Handled a note it discarded offers Restore. Holding Record for a moment and a half
+  drops the recording being made. A phone can discard or restore only the notes it sent; the
+  Undo window and the hold are the `undo_seconds` and `discard_hold_ms` settings. A note that
+  cannot be queued stays in the composer and says so.
+- The phone's recent list shows the open notes. **Handled**, beside the heading, adds the
+  filed, done and discarded ones, and the phone remembers the choice. A note triaged anywhere
+  leaves the open list at once, and an empty list points to Handled.
+- The phone's recent list has no length limit, and **Show older items** goes as far back as
+  there are notes. The screen is drawn off the page's main thread, so taps answer sooner and
+  flings stay smooth; if that drawing fails, the page draws by itself.
+- With the keyboard open, a tap on any control acts on it, and the record bar stays hidden
+  until the keyboard has gone. The status line under Send shows only errors, Undo and work in
+  progress, while a screen reader still hears every message.
+- The microphone choices in Settings are named for what they are: the phone's own, or an
+  attached Bluetooth, wired or USB headset, each with a line saying where it records from.
+- During triage, a word a transcript probably misheard is read as meant; the agent asks about
+  one only when it changes where a note goes or what it asks for.
+
+## 2026.11.8
+
+- Tray takes notes: `tray add` from a terminal, with a hint of where the note belongs and
+  files attached, and `tray list`, `tray show`, `tray path`, `tray triage` and `tray purge` to
+  read, file and clean up. A note is the person's text with recordings and photos as parts,
+  each recording's transcript kept beside it, in Markdown or Org files.
+- `tray serve` takes notes from the phone, transcribes recordings in the background and retries
+  those that fail, and `tray unit` writes the systemd user units for the service and a daily
+  purge of old media.
+- The phone app records voice notes and sends typed or shared text. Notes wait on the phone
+  until the service has them. Record and the destination buttons sit in a dock at the bottom of
+  the screen, within reach of a thumb, and Settings picks the microphone.
+- The phone's recent list follows the store live: a note added or triaged from the phone,
+  Emacs or a terminal shows at once, a row opens to the whole note, and older notes load on
+  request. Scrolling is native and smooth, the app opens straight from its cache, and pulling
+  down no longer reloads it.
+- Emacs captures notes with `tray-capture`, with recordings and photos attached, and lists them
+  with `tray-list`, which refreshes itself when the notes change. A note opens to a read view
+  of its text, transcripts and photos, and its arc target opens from the list or the view.
+- Triage files each note with its arc address as the target, and `tray triage --amend`
+  corrects a note already triaged. `scripts/migrate_store.py` converts an older store in place.
