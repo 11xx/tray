@@ -452,3 +452,79 @@ def test_the_composer_and_the_viewfinder_controls_have_roles_and_names(phone, tm
         {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9},
     )
     assert p.browser.evaluate("document.activeElement.id") == "camera-close"
+
+
+PREVIEW_LONGEST = 1920  # the viewfinder's picture, at most, on its longer side
+
+
+def test_the_viewfinder_asks_for_a_picture_near_the_screen_s_size(phone):
+    """The viewfinder's track is at most 1920 pixels on its longer side and
+    is the camera's own picture, not one cropped and scaled to a size the
+    page forced. Rejects asking for the camera's largest picture, which a
+    phone answers with a scaled stream it may not show at all."""
+    p = phone()
+    p.inject(STREAMS)
+    p.open()
+    p.press("Take a photo")
+    p.browser.wait_for(f"{LIVE_VIDEO} === 1", what="the camera")
+    settings = p.browser.evaluate(
+        "window.__streams.at(-1).getVideoTracks()[0].getSettings()"
+    )
+    print("preview settings:", settings)
+    assert max(settings["width"], settings["height"]) <= PREVIEW_LONGEST, settings
+    assert settings.get("resizeMode", "none") == "none", settings
+
+
+def test_back_closes_the_viewfinder_and_releases_the_camera(phone):
+    """Back closes the viewfinder and stops its camera track, and Close
+    takes the viewfinder's step out of the history as Back does, leaving
+    the page where it was. Rejects a viewfinder Back walks past, which
+    sends the installed app away with the camera to start again on its
+    return."""
+    p = phone()
+    p.inject(STREAMS)
+    p.open()
+    steps = p.browser.evaluate("history.length")
+    p.press("Take a photo")
+    p.browser.wait_for(f"{LIVE_VIDEO} === 1", what="the camera")
+    p.browser.evaluate("history.back()")
+    p.browser.wait_for(
+        "document.getElementById('camera').hidden", what="the viewfinder closed"
+    )
+    assert p.browser.evaluate(LIVE_VIDEO) == 0
+    p.press("Take a photo")
+    p.browser.wait_for(f"{LIVE_VIDEO} === 1", what="the camera again")
+    p.click("#camera-close")
+    p.browser.wait_for("document.getElementById('camera').hidden")
+    assert p.browser.evaluate(LIVE_VIDEO) == 0
+    p.browser.wait_for("history.state === null", what="the step taken out")
+    assert p.browser.evaluate("history.length") == steps + 1
+
+
+def test_switch_while_the_camera_starts_takes_the_other_camera(phone):
+    """Switch pressed before the camera has started opens the other camera
+    once it has. Rejects a Switch that the start in flight swallows."""
+    p = phone()
+    p.inject(
+        STREAMS
+        + """
+        window.__asked = [];
+        const ask = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = async (constraints) => {
+          window.__asked.push(constraints.video.facingMode.ideal);
+          await new Promise((done) => setTimeout(done, 300));
+          return ask(constraints);
+        };
+        """
+    )
+    p.open()
+    p.press("Take a photo")
+    p.browser.wait_for("window.__asked.length === 1", what="the camera asked for")
+    p.browser.evaluate(
+        "(() => { const b = document.getElementById('camera-switch');"
+        " b.hidden = false; b.click(); })()"
+    )
+    p.browser.wait_for(f"{LIVE_VIDEO} === 1 && window.__asked.length === 2")
+    assert p.browser.evaluate("window.__asked") == ["environment", "user"]
+    time.sleep(0.5)
+    assert p.browser.evaluate(LIVE_VIDEO) == 1
