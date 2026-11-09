@@ -14,6 +14,9 @@ own. Each action runs REPEAT times:
   closed and opened, a queue entry added, retried and discarded, a note
   sent, a live update (an item written to the store), and a recording
   started and stopped;
+- the composer's: Link turned on and off, a phone camera's photo (4032 by
+  3024) joining from the picker and one removed, the viewfinder opened,
+  its shutter and its closing, and a note of text and two photos sent;
 - the recording's ticks: every task while a recording runs;
 - Show older items, on a page of its own whose first page is full.
 
@@ -29,6 +32,7 @@ same service.
 """
 
 import argparse
+import base64
 import json
 import shutil
 import statistics
@@ -51,6 +55,9 @@ BUDGET_MS = 8.3
 # How long after it is set up an action starts, and how long it may take.
 LEAD = 0.3
 SETTLE = 1.2
+# How long a photo's joining may take: the photo worker decodes and encodes
+# it off the main thread, slower under the throttle.
+PHOTO_SETTLE = 4
 RECORDING_SECONDS = 2
 CATEGORIES = "toplevel,devtools.timeline,blink.user_timing"
 TASKS = ("ThreadControllerImpl::RunTask", "RunTask")
@@ -188,8 +195,9 @@ def evaluate_later(browser, source):
     browser.evaluate(later(source))
 
 
-def actions(phone, run):
-    """The actions, as (name, set up, act) for repetition RUN."""
+def actions(phone, run, photo):
+    """The actions, as (name, set up, act[, settle]) for repetition RUN,
+    PHOTO the path of a photo to choose."""
     browser = phone.browser
     note = OPENED
     entry = f"retried for the measurement {run}"
@@ -236,6 +244,39 @@ def actions(phone, run):
     def nothing():
         pass
 
+    def choose():
+        time.sleep(LEAD)
+        browser.evaluate("performance.mark('act')")
+        phone.choose("#photo-input", [photo])
+
+    def photos(count):
+        def add():
+            for n in range(count):
+                phone.choose("#photo-input", [photo])
+                browser.wait_for(
+                    f"!!{button(f'Remove photo {n + 1}')}", what="a photo", timeout=60
+                )
+            time.sleep(0.3)
+
+        return add
+
+    def viewfinder():
+        browser.evaluate(click("Take a photo"))
+        browser.wait_for(
+            "document.getElementById('viewfinder').readyState >= 2", what="the camera"
+        )
+        time.sleep(0.5)
+
+    def element(selector):
+        return lambda: browser.evaluate(
+            later(f"document.querySelector('{selector}').click()")
+        )
+
+    def remove_all():
+        while browser.evaluate(f"!!{button('Remove photo')}"):
+            browser.evaluate(f"{button('Remove photo')}.click()")
+            time.sleep(0.3)
+
     return [
         ("open Settings", nothing, press("Settings")),
         ("close Settings", nothing, press("Settings")),
@@ -250,7 +291,37 @@ def actions(phone, run):
         ("a live update", nothing, live),
         ("start recording", nothing, press("Start recording")),
         ("stop recording", lambda: time.sleep(1), press("Stop recording")),
+        ("turn Link on", nothing, press("Link recordings to this note")),
+        ("turn Link off", nothing, press("Link recordings to this note")),
+        ("a photo joins", nothing, choose, PHOTO_SETTLE),
+        ("remove a photo", nothing, press("Remove photo 1")),
+        ("open the viewfinder", nothing, press("Take a photo"), 2),
+        ("the shutter", viewfinder, element("#shutter"), PHOTO_SETTLE),
+        ("close the viewfinder", nothing, element("#camera-close")),
+        (
+            "send a note with parts",
+            lambda: (remove_all(), typed(), photos(2)()),
+            press("Send"),
+        ),
     ]
+
+
+def camera_photo(phone):
+    """A JPEG the size of a phone camera's, 4032 by 3024, drawn by the
+    browser with enough detail to encode as a photo does."""
+    data = phone.browser.evaluate(
+        """(async () => {
+             const c = new OffscreenCanvas(4032, 3024), x = c.getContext('2d');
+             for (let i = 0; i < 4000; i++) {
+               x.fillStyle = `hsl(${(i * 37) % 360} 50% ${30 + (i * 13) % 50}%)`;
+               x.fillRect((i * 811) % 4032, (i * 499) % 3024, 40 + i % 200, 30 + i % 150);
+             }
+             const bytes = new Uint8Array(await (await c.convertToBlob({type: 'image/jpeg', quality: 0.92})).arrayBuffer());
+             let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s);
+           })()""",
+        timeout=120,
+    )
+    return base64.b64decode(data)
 
 
 def ticks(phone, measure):
@@ -327,10 +398,12 @@ def main():
                 b.call("Profiler.enable")
                 b.call("Profiler.setSamplingInterval", {"interval": 100})
             emulate(phone, args.rate)
+            photo = Path(scratch) / "photo.jpg"
+            photo.write_bytes(camera_photo(phone))
             for run in range(args.repeat):
-                for name, setup, act in actions(phone, run):
+                for name, setup, act, *settle in actions(phone, run, photo):
                     setup()
-                    results.setdefault(name, []).append(measure(phone, act))
+                    results.setdefault(name, []).append(measure(phone, act, *settle))
                 results.setdefault("recording ticks", []).append(ticks(phone, measure))
         finally:
             phone.close()
