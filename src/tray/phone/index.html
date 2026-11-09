@@ -3,9 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#f0f3ef" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#13201b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f0f3ef">
+<script>
+// The appearance before the first paint, as state.js's appearance resolves
+// it from the Theme and Dark style kept on the phone, so a dark page never
+// shows light first. The host keeps the attribute and the theme colour
+// current from then on.
+(() => {
+  const theme = localStorage.getItem("tray.theme");
+  const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+  const look = !dark ? "light" : localStorage.getItem("tray.dark-style") === "black" ? "black" : "dark";
+  document.documentElement.dataset.appearance = look;
+  document.querySelector('meta[name="theme-color"]').content = {light: "#f0f3ef", dark: "#13201b", black: "#000000"}[look];
+})();
+</script>
 <title>Tray</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png">

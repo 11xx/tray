@@ -22,14 +22,6 @@ DESTINATIONS = ["arc", "karst"]
 STROKE = 3  # a trace bar's width in ui/tray.c
 
 
-@pytest.fixture(scope="module")
-def node():
-    found = shutil.which("node")
-    if found is None:
-        pytest.skip("node is not installed")
-    return found
-
-
 def run(node, steps):
     """The records kit.mjs makes of STEPS."""
     done = subprocess.run(
@@ -224,8 +216,8 @@ def test_every_control_has_a_named_node(node):
     and a name, and nothing else carries an action: each destination, the
     record bar, Send, the composer's tools and each part's remove, Retry
     and Discard of each refused or conflicting entry, Handled, an opened
-    row's photos, Settings and its switch. Rejects a control drawn on the
-    canvas alone."""
+    row's photos, Settings, its switch and each choice of Theme and Dark
+    style, a radio. Rejects a control drawn on the canvas alone."""
     queue = [
         {"what": "buy oat milk", "when": "12:01", "state": "ready"},
         {
@@ -259,7 +251,9 @@ def test_every_control_has_a_named_node(node):
             {"layout": WIDTH},
         ],
     )
-    controls = {(n["role"], n["name"]) for n in frame["tree"] if n["role"] in (2, 3)}
+    controls = {
+        (n["role"], n["name"]) for n in frame["tree"] if n["role"] in (2, 3, 10)
+    }
     assert controls == {
         (3, "arc"),
         (3, "karst"),
@@ -281,10 +275,15 @@ def test_every_control_has_a_named_node(node):
         (2, "Photo 2 of 2"),
         (2, "Settings"),
         (3, "Keep original photos"),
+        (10, "System"),
+        (10, "Light"),
+        (10, "Dark"),
+        (10, "Standard"),
+        (10, "Black"),
     }
     for n in frame["tree"]:
         assert n["name"].strip() and n["w"] >= 1 and n["h"] >= 1, n
-        if n["role"] in (2, 3):
+        if n["role"] in (2, 3, 10):
             assert n["h"] >= 48 and n["w"] >= 48, n
     settings = node_named(frame, "Settings")
     assert settings["flags"] & 2  # expanded
@@ -623,34 +622,72 @@ def test_the_module_fits_its_budget_and_imports_only_the_contract():
     assert exports == contract | {"memory"}
 
 
-def palette(name):
-    """The module's colours in the theme NAME (LIGHT or DARK in ui/tray.c),
-    as {role: "#rrggbb"}."""
-    source = (ROOT / "phone" / "ui" / "tray.c").read_text()
-    body = source.split(f"static const uint32_t {name}[KIT_COLORS] = {{", 1)[1]
-    body = body.split("};", 1)[0]
+APPEARANCES = {"light": 0, "dark": 1, "black": 1 | 8192}  # their kit_flags
+
+
+def palettes(node):
+    """The module's colours in each appearance, as {appearance: {role:
+    "#rrggbb"}}, by kit_color's order."""
+    roles = [
+        "paper",
+        "slip",
+        "ink",
+        "quiet",
+        "steel",
+        "on-steel",
+        "tally",
+        "on-tally",
+        "amber",
+        "canary",
+        "rule",
+        "focus",
+        "selection",
+    ]
+    records = run(
+        node,
+        [
+            step
+            for flags in APPEARANCES.values()
+            for step in ({"state": state(flags=flags)}, {"layout": WIDTH})
+        ],
+    )
     return {
-        role: f"#{value[:6]}"
-        for role, value in re.findall(r"\[KIT_(\w+)\] = 0x([0-9a-f]{8})", body)
+        name: {role: f"#{c >> 8:06x}" for role, c in zip(roles, r["palette"])}
+        for name, r in zip(APPEARANCES, records)
     }
 
 
-def test_the_page_chrome_takes_the_module_palette():
-    """The theme-color meta tags, the manifest's theme and background
-    colours and the icons' ground are the module's paper and steel, light
-    and dark. Rejects browser chrome left in an old palette."""
-    light, dark = palette("LIGHT"), palette("DARK")
+def test_the_page_chrome_takes_the_module_palette(node):
+    """The theme colour index.html sets before the first paint, its
+    starting value, the stand-in colours app.css gives each appearance, the
+    manifest's theme and background colours and the icons' ground are the
+    module's own: paper for each appearance, the light paper where a colour
+    cannot follow the setting, and the light steel. Rejects browser chrome
+    left in an old palette, or one an appearance's skin row disagrees
+    with."""
+    skin = palettes(node)
     page = (PHONE / "index.html").read_text()
-    for scheme, colours in (("light", light), ("dark", dark)):
-        meta = (
-            f'<meta name="theme-color" content="{colours["PAPER"]}" '
-            f'media="(prefers-color-scheme: {scheme})">'
+    assert f'<meta name="theme-color" content="{skin["light"]["paper"]}">' in page
+    papers = ", ".join(f'{name}: "{skin[name]["paper"]}"' for name in APPEARANCES)
+    assert f"{{{papers}}}" in page
+    css = (PHONE / "app.css").read_text()
+    blocks = {
+        "light": css.split(":root {", 1)[1],
+        "dark": css.split(':root[data-appearance="black"] {', 1)[1],
+        "black": css.split(':root[data-appearance="black"] {', 2)[2],
+    }
+    for name, block in blocks.items():
+        declared = dict(
+            re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block.split("}", 1)[0])
         )
-        assert meta in page
+        assert declared, name
+        for role, value in declared.items():
+            assert skin[name][role] == value, (name, role)
     manifest = json.loads((PHONE / "manifest.webmanifest").read_text())
-    assert manifest["theme_color"] == manifest["background_color"] == light["PAPER"]
+    light = skin["light"]
+    assert manifest["theme_color"] == manifest["background_color"] == light["paper"]
     icons = (ROOT / "scripts" / "phone_icons.py").read_text()
-    red, green, blue = (int(light["STEEL"][i : i + 2], 16) for i in (1, 3, 5))
+    red, green, blue = (int(light["steel"][i : i + 2], 16) for i in (1, 3, 5))
     assert f"STEEL = (0x{red:02X}, 0x{green:02X}, 0x{blue:02X})" in icons
 
 

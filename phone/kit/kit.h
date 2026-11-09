@@ -120,8 +120,9 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   frame, or -1 when nothing changes until the state does.
  *
  * kit_palette() -> uint32_t[KIT_COLORS]
- *   The current theme's colours as 0xRRGGBBAA, for the native fields, the
- *   mirror's focus ring and its selection.
+ *   The current appearance's colours as 0xRRGGBBAA, for the page around the
+ *   canvases: the native fields, the mirror's focus ring and its selection,
+ *   and the browser's theme colour.
  *
  * kit_error() -> code
  *   KIT_OK, or the first layout error since the module started. */
@@ -207,10 +208,12 @@ enum kit_role {
     KIT_ROLE_ITEM = 6,    /* a list item; its name is its text */
     KIT_ROLE_TEXT = 7,    /* static text */
     KIT_ROLE_FIELD = 8,   /* a native field the host owns; key is its kit_field */
+    KIT_ROLE_RADIOS = 9,  /* a labelled group of radios, of which one is checked */
+    KIT_ROLE_RADIO = 10,  /* one choice of its group, checked with KIT_PRESSED */
 };
 
 enum kit_node_flags {
-    KIT_PRESSED = 1,      /* a toggle that is on */
+    KIT_PRESSED = 1,      /* a toggle that is on, or a radio that is checked */
     KIT_EXPANDED = 2,     /* a disclosure button that is open */
     KIT_COLLAPSED = 4,    /* a disclosure button that is closed */
     KIT_DISABLED = 8,
@@ -285,6 +288,8 @@ enum kit_control {
     KIT_DO_DISCARD_NOTE = 17, /* row: discard the expanded row's note */
     KIT_DO_RESTORE_NOTE = 18, /* row: reopen the expanded row's discarded note */
     KIT_DO_DROP = 19,       /* stop the recording running and keep nothing of it */
+    KIT_DO_THEME = 20,      /* row: the Theme chosen, 0 System, 1 Light, 2 Dark */
+    KIT_DO_DARK_STYLE = 21, /* row: the Dark style chosen, 0 Standard, 1 Black */
 };
 
 /* Colours, by kit_palette's index. */
@@ -324,7 +329,8 @@ enum { KIT_ATTACHMENTS = 16, KIT_RECORDINGS = 8, KIT_PHOTOS = 16 };
 typedef struct kit_text { uint32_t at, length; } kit_text; /* bytes pool[at .. at + length) */
 
 enum kit_flags {
-    KIT_DARK = 1,            /* the dark theme */
+    KIT_DARK = 1,            /* the dark appearance */
+    KIT_BLACK = 8192,        /* with KIT_DARK, the black appearance: dark on a black page */
     KIT_REDUCED_MOTION = 2,  /* prefers-reduced-motion */
     KIT_RECORDING = 4,       /* a recording is running since started */
     KIT_SAVING = 8,          /* a recording is being stopped and stored */
@@ -344,11 +350,14 @@ enum kit_flags {
  * still held. */
 enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2 };
 
-/* The composer's and the expanded row's modes, in tray_state's modes. */
+/* The composer's modes and the settings' choices, in tray_state's modes. */
 enum kit_modes {
     KIT_LINKED = 1,          /* Link is on: a recording joins the composer */
     KIT_ORIGINALS = 2,       /* photos are kept as taken, not encoded on the phone */
     KIT_INTO = 4,            /* the recording running or being stored joins the composer */
+    KIT_THEME_LIGHT = 8,     /* the Theme chosen is Light */
+    KIT_THEME_DARK = 16,     /* the Theme chosen is Dark; with neither, System */
+    KIT_STYLE_BLACK = 32,    /* the Dark style chosen is Black, else Standard */
 };
 
 /* The kind of microphone chosen in the settings, in tray_state's microphone. */
@@ -503,7 +512,7 @@ enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
  * bottom, each the viewport's width and as tall as it is. ui_sections
  * answers how many there are for STATE, which the next calls describe.
  * A section's key is the same for any two states that show it alike, the
- * width and the theme aside, which the kit adds: a section whose key is
+ * width and the appearance aside, which the kit adds: a section whose key is
  * one of the last layout's is moved there instead of laid out again. Its
  * row is the recent row its actions name in their low byte, or KIT_NO_ROW;
  * a section moved to another row has its actions renamed to match. Each
@@ -525,7 +534,8 @@ void ui_dock(const tray_state *state, float width);
 double ui_wake(const tray_state *state);
 /* The screen's own effect of an activation. */
 void ui_activated(uint32_t action);
-/* The screen's palette for the theme state asks for. */
+/* The screen's palette for the appearance STATE's flags name (KIT_DARK,
+ * KIT_BLACK). */
 const uint32_t *ui_palette(const tray_state *state);
 
 /* A tree node for the element ID, placed once layout has run; answers its

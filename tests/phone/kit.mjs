@@ -13,10 +13,11 @@
 //   {"dock": true}              kit_dock() alone, recording it
 // and the answer, on stdout, is a record per press, layout and dock step:
 // {content: {commands, height}, dock: {commands, height}, tree, fields,
-// wake, error, measured, shown}. content is null for a dock step, and with
+// wake, error, measured, shown, palette}. content is null for a dock step, and with
 // dock for a press or content step; shown is kit_press's answer for a press
 // step, kit_field_content's for a content step; measured counts the measure_text
-// calls since the last record. Text measures as 0.55 of its size per
+// calls since the last record; palette is kit_palette's colours, by
+// kit_color, as 0xRRGGBBAA. Text measures as 0.55 of its size per
 // character and a line as 1.2 times its size, so layout is the same on
 // every machine.
 
@@ -30,6 +31,7 @@ const { readFrame, readHeader } = await import(join(phone, "draw.js"));
 const { readTree } = await import(join(phone, "tree.js"));
 
 const [wasm] = process.argv.slice(2);
+const COLORS = 13; // kit.h's KIT_COLORS
 const program = JSON.parse(readFileSync(0, "utf8"));
 const decoder = new TextDecoder();
 let memory = null;
@@ -62,6 +64,7 @@ const record = (content, dock, shown = 0) => {
     tree: readTree(memory, kit.kit_tree()),
     fields: [0, 1].map((field) => [...new Float32Array(memory.buffer, kit.kit_field_rect(field), 4)]),
     wake: kit.kit_wake(),
+    palette: [...new Uint32Array(memory.buffer, kit.kit_palette(), COLORS)],
     error: kit.kit_error(),
     measured,
     shown,

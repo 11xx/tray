@@ -67,12 +67,17 @@
 // module answers that the field's height changes, so a keystroke that
 // keeps the text's line count lays nothing out.
 //
+// The appearance, light, dark or black (state.js's appearance), follows the
+// view's theme and dark style and, while the theme is System, the phone's
+// own: a change to the choice, or to the phone's while it is followed,
+// lays out again in the new palette.
+//
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
-// width or the theme changes, a control is pressed or activated, or a
+// width or the appearance changes, a control is pressed or activated, or a
 // field's content changes its height.
 
 import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
-import {FLAGS, RECENT, STATE_SIZE, writeState} from "./state.js";
+import {FLAGS, RECENT, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
 const FAMILY = "Tray";
@@ -170,6 +175,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let mirrored = null; // the hash of the tree the mirror shows
   let docked = null; // where the module lays the dock out (kit_dock)
   let colors = "";
+  let look = document.documentElement.dataset.appearance ?? "light"; // the appearance last written
+  const themeColor = document.querySelector('meta[name="theme-color"]');
   let wanted = 0;
   let raf = null;
   let timer = null;
@@ -306,7 +313,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   // Writes the state, and says whether it differs from what was written last.
   const write = () => {
     const shown = windowView();
-    const flags = (view.flags ?? 0) | shown.flags | (dark.matches ? FLAGS.dark : 0) |
+    look = appearance(view.theme, view.darkStyle, dark.matches);
+    const flags = (view.flags ?? 0) | shown.flags | appearanceFlags(look) |
                   (still.matches ? FLAGS.reducedMotion : 0);
     const size = writeState(memory, kit.kit_state(), {...view, ...shown, flags});
     const now = new Uint32Array(memory.buffer, kit.kit_state(), Math.ceil(size / 4));
@@ -350,16 +358,22 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     else whenShown(() => pressed && press(key, false));
   }, fields);
 
+  // The page takes the palette of the layout it shows: the custom
+  // properties the mirror, the fields and the camera are drawn with, the
+  // root's data-appearance, which sets their color-scheme, and the browser's
+  // theme colour, the palette's paper.
   const paint = () => {
     const palette = new Uint32Array(memory.buffer, kit.kit_palette(), COLORS.length);
     const key = palette.join(",");
     if (key === colors) return;
     colors = key;
+    const root = document.documentElement;
     COLORS.forEach((name, i) => {
       const c = palette[i];
-      document.documentElement.style.setProperty(
-        `--${name}`, `rgb(${c >>> 24} ${(c >>> 16) & 255} ${(c >>> 8) & 255} / ${(c & 255) / 255})`);
+      root.style.setProperty(`--${name}`, `rgb(${c >>> 24} ${(c >>> 16) & 255} ${(c >>> 8) & 255} / ${(c & 255) / 255})`);
     });
+    root.dataset.appearance = look;
+    themeColor.content = `#${(palette[0] >>> 8).toString(16).padStart(6, "0")}`;
   };
 
   // The request this frame or event adds to.
@@ -695,7 +709,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   }
 
   return {
-    /** Shows VIEW, the state.js description of the screen. */
+    /** Shows VIEW, the state.js description of the screen, with theme and
+     *  darkStyle, the Theme and Dark style chosen (state.js's appearance). */
     update(next) {
       view = next;
       viewed = true;

@@ -3,7 +3,8 @@
 // which tells it what a person activated: a destination, Record, Send,
 // Link, Photo, Camera, a part's remove, a queue entry's Retry or Discard,
 // a recent row or one of its photos, Discard or Restore on an opened row,
-// Undo, Handled, Show older items, or a setting.
+// Undo, Handled, Show older items, or a setting: Photos, Theme or Dark
+// style. The settings are kept on the phone.
 //
 // The composer is the note being written: the note field's text and the
 // parts it holds, photos and, while Link is on, recordings. It is kept in
@@ -54,11 +55,16 @@ import {drain, exclusive} from "./upload.js";
 const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
 const ORIGINALS_KEY = "tray.originals";
+// The Theme and Dark style chosen, read by index.html too, before the page's
+// first paint.
+const THEME_KEY = "tray.theme";
+const DARK_STYLE_KEY = "tray.dark-style";
+const THEMES = ["system", "light", "dark"], DARK_STYLES = ["standard", "black"];
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500, version: ""};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
-      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19;
+      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21;
 const DEVICE_SCHEMA = "tray-device/1";
 // How long a press lasts before it is a hold, not a tap: Android's own
 // long-press timeout.
@@ -105,6 +111,9 @@ const app = {
   // photo's thumbnail's handle.
   draft: {linked: false, parts: []},
   originals: localStorage.getItem(ORIGINALS_KEY) === "true",
+  // The Theme and Dark style chosen (state.js's appearance).
+  theme: localStorage.getItem(THEME_KEY) ?? "system",
+  darkStyle: localStorage.getItem(DARK_STYLE_KEY) ?? "standard",
   // The microphones the settings offer, and the kind of the one chosen.
   mics: [PHONE_CHOICE],
   microphone: MICROPHONES.phone,
@@ -230,7 +239,11 @@ function view() {
   return {
     flags,
     modes: (app.draft.linked ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
-           (app.recordingInto === "draft" ? MODES.into : 0),
+           (app.recordingInto === "draft" ? MODES.into : 0) |
+           (app.theme === "light" ? MODES.themeLight : app.theme === "dark" ? MODES.themeDark : 0) |
+           (app.darkStyle === "black" ? MODES.styleBlack : 0),
+    theme: app.theme,
+    darkStyle: app.darkStyle,
     microphone: app.microphone,
     attachments: app.draft.parts.map((part) => ({kind: part.kind, image: part.image ?? 0,
                                                  duration: part.duration})),
@@ -1122,6 +1135,16 @@ async function act(action, first, held = 0) {
     case ORIGINALS:
       app.originals = !app.originals;
       localStorage.setItem(ORIGINALS_KEY, String(app.originals));
+      render();
+      break;
+    case THEME:
+      app.theme = THEMES[row];
+      localStorage.setItem(THEME_KEY, app.theme);
+      render();
+      break;
+    case DARK_STYLE:
+      app.darkStyle = DARK_STYLES[row];
+      localStorage.setItem(DARK_STYLE_KEY, app.darkStyle);
       render();
       break;
     case RETRY:

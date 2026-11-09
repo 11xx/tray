@@ -17,8 +17,22 @@ export const FLAGS = {
   showHandled: 1024,
   undo: 2048,
   holding: 4096,
+  black: 8192,
 };
-export const MODES = {linked: 1, originals: 2, into: 4};
+export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
+
+/** The appearance, "light", "dark" or "black", for THEME ("system", "light"
+ *  or "dark", anything else taken for "system"), STYLE ("standard" or
+ *  "black") and whether the phone is dark: dark when the theme is, or it
+ *  follows a dark phone, and then black when the style is. index.html
+ *  resolves it the same way before the page's first paint. */
+export function appearance(theme, style, phoneDark) {
+  const dark = theme === "dark" || (theme !== "light" && phoneDark);
+  return !dark ? "light" : style === "black" ? "black" : "dark";
+}
+
+/** FLAGS for the appearance LOOK. */
+export const appearanceFlags = (look) => (look === "light" ? 0 : FLAGS.dark | (look === "black" ? FLAGS.black : 0));
 // The kind of microphone chosen in the settings, by record.js's kind.
 export const MICROPHONES = {phone: 0, bluetooth: 1, wired: 2, usb: 3, other: 4};
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};

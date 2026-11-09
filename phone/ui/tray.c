@@ -11,59 +11,12 @@
  * the bottom of the viewport where a thumb rests, over the content as it
  * scrolls. */
 
-#include "kit.h"
+#include "skin.h"
 
 enum {
-    PAD = 20,          /* the page's side margin */
-    TOUCH = 48,        /* the least height of anything that takes a tap */
-    BAR = 112,         /* the record bar's height */
-    NOTE = 168,        /* the note box's height while its text fits */
-    FRAME = 2,         /* the note box's frame */
-    BOX_RADIUS = 16,
-    DOCK_TOP = 14,     /* the dock's padding above the destinations */
-    DOCK_GAP = 12,     /* between the destinations and the record bar */
-    DOCK_BOTTOM = 18,
-    BAR_RADIUS = 24,
     BUCKET_MS = 80,    /* the trace keeps the loudest level of each bucket */
     HISTORY = 256,     /* buckets kept */
-    PITCH = 6,         /* a trace bar and the gap after it */
-    STROKE = 3,        /* a trace bar's width */
-    TRACE = 64,        /* the trace's height */
-    SLIP_LEFT = 12,    /* a slip's padding left of its rail */
-    RAIL = 5,          /* a slip's colour rail */
-    RAIL_GAP = 14,     /* between the rail and the slip's content */
-    SLIP_RIGHT = 16,
-    INSET = 8,         /* an opened row's content inside its slip */
     LONG_WORD = 16,    /* bytes a word needs before it can outgrow a line */
-    TOOL = 56,         /* a tool's width; it is TOUCH tall */
-    TOOL_GAP = 8,
-    TOOL_PILL = 44,    /* a tool's pill, which shows it on or pressed, 36 tall */
-    SEND_GAP = 20,     /* the least room between Undo and Send, besides the row's gap */
-    ICON = 24,         /* a control's icon */
-    SMALL_ICON = 16,   /* an icon in a line of meta text */
-    TILE = 80,         /* the least side of a photo's tile in the composer */
-    TILE_GAP = 10,
-    BADGE = 28,        /* a photo's remove mark, in the corner of its TOUCH-square control */
-    PILL_PAD = 14,     /* a recording's pill's padding left of its icon */
-    UNDO_PILL = 36,    /* Undo's pill, centred on the status line in its TOUCH-tall control */
-    FUSE = 6,          /* the hold to discard's line along the record bar's foot */
-};
-
-typedef struct type_step { uint16_t size, line; } type_step;
-/* The type scale: meta, body, heading, the record label and the timer. */
-static const type_step META = {14, 20}, BODY = {17, 24}, HEAD = {21, 28}, LABEL = {28, 34}, TIMER = {40, 46};
-
-static const uint32_t LIGHT[KIT_COLORS] = {
-    [KIT_PAPER] = 0xf0f3efff, [KIT_SLIP] = 0xffffffff,  [KIT_INK] = 0x15241dff,    [KIT_QUIET] = 0x51625aff,
-    [KIT_STEEL] = 0x1d6a51ff, [KIT_ON_STEEL] = 0xffffffff, [KIT_TALLY] = 0xc3301fff, [KIT_ON_TALLY] = 0xffffffff,
-    [KIT_AMBER] = 0x8a5300ff, [KIT_CANARY] = 0xe9c62eff, [KIT_RULE] = 0xcdd7d1ff,   [KIT_FOCUS] = 0x15241dff,
-    [KIT_SELECTION] = 0x1d6a5138,
-};
-static const uint32_t DARK[KIT_COLORS] = {
-    [KIT_PAPER] = 0x13201bff, [KIT_SLIP] = 0x1c2c25ff,  [KIT_INK] = 0xe4eee8ff,    [KIT_QUIET] = 0xa1b5abff,
-    [KIT_STEEL] = 0x7ccba8ff, [KIT_ON_STEEL] = 0x0e1f18ff, [KIT_TALLY] = 0xff7a68ff, [KIT_ON_TALLY] = 0x2a0b06ff,
-    [KIT_AMBER] = 0xedb85aff, [KIT_CANARY] = 0xe2c447ff, [KIT_RULE] = 0x31443bff,   [KIT_FOCUS] = 0xf2d34aff,
-    [KIT_SELECTION] = 0x7ccba82e,
 };
 
 static const tray_state *S;
@@ -177,7 +130,7 @@ static uint32_t item_of(uint32_t i) { return S->recent[i].item != 0 ? S->recent[
 
 /* Capture ----------------------------------------------------------------- */
 
-/* One of the note box's tools: an icon button TOOL by TOUCH, unframed on
+/* One of the note box's tools: an icon button BASE.tool by BASE.touch, unframed on
  * the box's fill. A steel pill behind the icon shows it on, as a picked
  * destination is, and a pill of the ink's tint shows it pressed. */
 static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle, bool on, int32_t box,
@@ -186,18 +139,18 @@ static void tool(uint32_t control, uint32_t which, Clay_String name, bool toggle
     bool pressed = scene_pressed() == action;
     scene_node(toggle ? KIT_ROLE_TOGGLE : KIT_ROLE_BUTTON, on ? KIT_PRESSED : 0, box, action, name, id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIXED(TOOL), CLAY_SIZING_FIXED(TOUCH)},
+          .layout = {.sizing = {CLAY_SIZING_FIXED(BASE.tool), CLAY_SIZING_FIXED(BASE.touch)},
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(TOOL_PILL), CLAY_SIZING_FIXED(UNDO_PILL)},
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.tool_pill), CLAY_SIZING_FIXED(BASE.undo_pill)},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = on || pressed ? pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed) : (Clay_Color){0},
-              .cornerRadius = CLAY_CORNER_RADIUS(UNDO_PILL / 2)}) {
-            icon(which, ICON, on ? KIT_ON_STEEL : KIT_INK);
+              .cornerRadius = CLAY_CORNER_RADIUS(BASE.undo_pill / 2)}) {
+            icon(which, BASE.icon, on ? KIT_ON_STEEL : KIT_INK);
         }
     }
 }
 
-/* Undo, after the status line: a steel-ringed pill in a control TOUCH tall,
+/* Undo, after the status line: a steel-ringed pill in a control BASE.touch tall,
  * the row's height, so offering it moves nothing on the page. */
 static void undo_control(float pill_w) {
     uint32_t action = KIT_ACTION(KIT_DO_UNDO, 0);
@@ -205,22 +158,22 @@ static void undo_control(float pill_w) {
     Clay_ElementId id = CLAY_ID("undo");
     scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Undo"), id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(TOUCH)},
+          .layout = {.sizing = {CLAY_SIZING_FIXED(pill_w), CLAY_SIZING_FIXED(BASE.touch)},
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(UNDO_PILL)},
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.undo_pill)},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-              .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(UNDO_PILL / 2),
-              .border = {.color = tone(KIT_STEEL), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-            CLAY_TEXT(CLAY_STRING("Undo"), words(BODY, KIT_BOLD, tone(KIT_STEEL)));
+              .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.undo_pill / 2),
+              .border = {.color = tone(KIT_STEEL), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
+            CLAY_TEXT(CLAY_STRING("Undo"), words(BASE.body, KIT_BOLD, tone(KIT_STEEL)));
         }
     }
 }
 
-/* Under the note box, one row TOUCH tall: the status line, which says
+/* Under the note box, one row BASE.touch tall: the status line, which says
  * only what the screen does not show, an error, work under way, or what
  * Undo would take back, with Undo after it; and Send at the far end. The
  * line is cut to the room Send leaves, so what it says moves nothing, and
- * Undo keeps SEND_GAP and more from Send. Send comes before Undo in the
+ * Undo keeps BASE.send_gap and more from Send. Send comes before Undo in the
  * reading order, right after the note's tools. */
 static void send_row(void) {
     uint32_t action = KIT_ACTION(KIT_DO_SEND, 0);
@@ -228,24 +181,24 @@ static void send_row(void) {
     Clay_ElementId id = CLAY_ID("send");
     scene_node(KIT_ROLE_BUTTON, 0, -1, action, CLAY_STRING("Send"), id);
     bool undo = has(KIT_UNDO);
-    float pill_w = undo ? scene_width(CLAY_STRING("Undo"), BODY.size, KIT_BOLD) + 2 * 18 + 4 : 0;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = 12,
+    float pill_w = undo ? scene_width(CLAY_STRING("Undo"), BASE.body.size, KIT_BOLD) + 2 * 18 + 4 : 0;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .childGap = 12,
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .padding = {2, SEND_GAP, 0, 0},
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {2, BASE.send_gap, 0, 0},
                          .childGap = 12, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            one_line(text_of(S->status), line(META, KIT_REGULAR, tone(S->status_error ? KIT_TALLY : KIT_QUIET)),
+            one_line(text_of(S->status), line(BASE.meta, KIT_REGULAR, tone(S->status_error ? KIT_TALLY : KIT_QUIET)),
                      false);
             if (undo) {
                 undo_control(pill_w);
             }
         }
         CLAY({.id = id,
-              .layout = {.sizing = {CLAY_SIZING_FIT(96), CLAY_SIZING_FIXED(TOUCH)}, .padding = {28, 28, 0, 0},
+              .layout = {.sizing = {CLAY_SIZING_FIT(96), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {28, 28, 0, 0},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = ready ? pressed_tone(KIT_STEEL, pressed) : pressed_tone(KIT_PAPER, pressed),
-              .cornerRadius = CLAY_CORNER_RADIUS(14),
-              .border = {.color = ready ? tone(KIT_STEEL) : tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-            CLAY_TEXT(CLAY_STRING("Send"), words(BODY, KIT_BOLD, tone(ready ? KIT_ON_STEEL : KIT_QUIET)));
+              .cornerRadius = CLAY_CORNER_RADIUS(BASE.control_radius),
+              .border = {.color = ready ? tone(KIT_STEEL) : tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
+            CLAY_TEXT(CLAY_STRING("Send"), words(BASE.body, KIT_BOLD, tone(ready ? KIT_ON_STEEL : KIT_QUIET)));
         }
     }
 }
@@ -256,11 +209,11 @@ static uint32_t attachment_count(void) {
     return S->attachment_count < KIT_ATTACHMENTS ? S->attachment_count : KIT_ATTACHMENTS;
 }
 
-/* The control that takes part I out of the composer, TOUCH square, its
+/* The control that takes part I out of the composer, BASE.touch square, its
  * mark drawn by MARK. */
 static Clay_ElementDeclaration remover(uint32_t i, Clay_String name, Clay_ElementId id) {
     scene_node(KIT_ROLE_BUTTON, 0, -1, KIT_ACTION(KIT_DO_REMOVE, i), name, id);
-    return (Clay_ElementDeclaration){.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(TOUCH), CLAY_SIZING_FIXED(TOUCH)},
+    return (Clay_ElementDeclaration){.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(BASE.touch), CLAY_SIZING_FIXED(BASE.touch)},
                                                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}}};
 }
 
@@ -279,12 +232,12 @@ static void recording_pill(uint32_t i, uint32_t n) {
     scene_append_text(length);
     Clay_String name = scene_end_string();
     bool pressed = scene_pressed() == KIT_ACTION(KIT_DO_REMOVE, i);
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(TOUCH)}, .padding = {PILL_PAD, 0, 0, 0},
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIT(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {BASE.pill_pad, 0, 0, 0},
                      .childGap = 8, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(TOUCH / 2),
-          .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2),
+          .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
         icon(KIT_ICON_WAVE, 20, KIT_STEEL);
-        CLAY_TEXT(length, words(BODY, KIT_BOLD, tone(KIT_INK)));
+        CLAY_TEXT(length, words(BASE.body, KIT_BOLD, tone(KIT_INK)));
         CLAY(remover(i, name, CLAY_IDI("remove", i))) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(32), CLAY_SIZING_FIXED(32)},
                              .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
@@ -313,10 +266,10 @@ static void photo_tile(uint32_t i, uint32_t n, float side) {
             .attachTo = CLAY_ATTACH_TO_PARENT,
             .attachPoints = {.element = CLAY_ATTACH_POINT_RIGHT_TOP, .parent = CLAY_ATTACH_POINT_RIGHT_TOP}};
         CLAY(control) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BADGE), CLAY_SIZING_FIXED(BADGE)},
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.badge), CLAY_SIZING_FIXED(BASE.badge)},
                              .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-                  .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BADGE / 2),
-                  .border = {.color = tone(KIT_INK), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+                  .backgroundColor = pressed_tone(KIT_SLIP, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.badge / 2),
+                  .border = {.color = tone(KIT_INK), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
                 icon(KIT_ICON_REMOVE, 16, KIT_INK);
             }
         }
@@ -331,7 +284,7 @@ static void attachments(float room) {
         return;
     }
     CLAY({.id = CLAY_ID("attachments"),
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = TILE_GAP,
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = BASE.tile_gap,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         /* The recordings, packed into rows. */
         uint32_t n = 0, at = 0;
@@ -348,7 +301,7 @@ static void attachments(float room) {
                     if (S->attachments[at].kind != KIT_PART_AUDIO) {
                         continue;
                     }
-                    float w = PILL_PAD + 20 + 8 + 4 * BODY.size * 0.62f + 8 + TOUCH;
+                    float w = BASE.pill_pad + 20 + 8 + 4 * BASE.body.size * 0.62f + 8 + BASE.touch;
                     if (x > 0 && x + w > room) {
                         break;
                     }
@@ -358,9 +311,9 @@ static void attachments(float room) {
             }
         }
         /* The photos, in a grid. */
-        uint32_t across = (uint32_t)((room + TILE_GAP) / (TILE + TILE_GAP));
+        uint32_t across = (uint32_t)((room + BASE.tile_gap) / (BASE.tile + BASE.tile_gap));
         across = across < 3 ? 3 : across;
-        float side = (room - (across - 1) * TILE_GAP) / across;
+        float side = (room - (across - 1) * BASE.tile_gap) / across;
         n = 0;
         at = 0;
         while (at < count) {
@@ -370,7 +323,7 @@ static void attachments(float room) {
             if (at == count) {
                 break;
             }
-            CLAY({.layout = {.childGap = TILE_GAP}}) {
+            CLAY({.layout = {.childGap = BASE.tile_gap}}) {
                 for (uint32_t in_row = 0; at < count && in_row < across; at++) {
                     if (S->attachments[at].kind == KIT_PART_IMAGE) {
                         photo_tile(at, ++n, side);
@@ -382,21 +335,26 @@ static void attachments(float room) {
     }
 }
 
-static void chip(uint32_t i, int32_t group) {
-    Clay_String name = text_of(S->destinations[i]);
-    bool picked = S->picked == (int32_t)i;
-    uint32_t action = KIT_ACTION(KIT_DO_DESTINATION, i);
+/* A pill TOUCH tall that is a choice: framed in rule, or filled with steel
+ * while ON. Its node has ROLE, a toggle or a radio, in GROUP. WIDTH is its
+ * name's with padding, or GROW(0) for an even share of its row. */
+static void pill(Clay_String name, bool on, uint32_t role, uint32_t action, int32_t group, Clay_ElementId id,
+                 Clay_SizingAxis width) {
     bool pressed = scene_pressed() == action;
-    Clay_ElementId id = CLAY_IDI("destination", i);
-    scene_node(KIT_ROLE_TOGGLE, picked ? KIT_PRESSED : 0, group, action, name, id);
+    scene_node(role, on ? KIT_PRESSED : 0, group, action, name, id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIT(TOUCH), CLAY_SIZING_FIXED(TOUCH)}, .padding = {20, 20, 0, 0},
+          .layout = {.sizing = {width, CLAY_SIZING_FIXED(BASE.touch)}, .padding = {BASE.chip_pad, BASE.chip_pad, 0, 0},
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed_tone(picked ? KIT_STEEL : KIT_SLIP, pressed),
-          .cornerRadius = CLAY_CORNER_RADIUS(TOUCH / 2),
-          .border = {.color = tone(picked ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-        CLAY_TEXT(name, words(BODY, picked ? KIT_BOLD : KIT_REGULAR, tone(picked ? KIT_ON_STEEL : KIT_INK)));
+          .backgroundColor = pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed),
+          .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2),
+          .border = {.color = tone(on ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
+        CLAY_TEXT(name, words(BASE.body, on ? KIT_BOLD : KIT_REGULAR, tone(on ? KIT_ON_STEEL : KIT_INK)));
     }
+}
+
+static void chip(uint32_t i, int32_t group) {
+    pill(text_of(S->destinations[i]), S->picked == (int32_t)i, KIT_ROLE_TOGGLE, KIT_ACTION(KIT_DO_DESTINATION, i), group,
+         CLAY_IDI("destination", i), CLAY_SIZING_FIT(BASE.touch));
 }
 
 /* The destinations packed into rows of ROOM: where each row starts, and
@@ -407,7 +365,6 @@ typedef struct packing {
 } packing;
 
 static const Clay_String FOR = CLAY_STRING_CONST("For");
-enum { CHIP_PAD = 20, CHIP_GAP = 8, FOR_GAP = 12 };
 
 static uint32_t destination_count(void) {
     return S->destination_count < KIT_DESTINATIONS ? S->destination_count : KIT_DESTINATIONS;
@@ -416,16 +373,16 @@ static uint32_t destination_count(void) {
 static packing pack(float room) {
     packing p = {.rows = 0};
     uint32_t count = destination_count();
-    float x = scene_width(FOR, BODY.size, KIT_REGULAR) + FOR_GAP;
+    float x = scene_width(FOR, BASE.body.size, KIT_REGULAR) + BASE.for_gap;
     p.breaks[p.rows++] = 0;
     for (uint32_t i = 0; i < count; i++) {
         uint16_t font = S->picked == (int32_t)i ? KIT_BOLD : KIT_REGULAR;
-        float w = scene_width(text_of(S->destinations[i]), BODY.size, font) + 2 * CHIP_PAD + 4;
+        float w = scene_width(text_of(S->destinations[i]), BASE.body.size, font) + 2 * BASE.chip_pad + 4;
         if (x + w > room && i > p.breaks[p.rows - 1]) {
             p.breaks[p.rows++] = i;
             x = 0;
         }
-        x += w + CHIP_GAP;
+        x += w + BASE.chip_gap;
     }
     p.breaks[p.rows] = count;
     return p;
@@ -437,13 +394,13 @@ static void destinations(const packing *p, int32_t parent) {
     }
     Clay_ElementId id = CLAY_ID("destinations");
     int32_t group = scene_node(KIT_ROLE_GROUP, 0, parent, 0, CLAY_STRING("Destination"), id);
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = CHIP_GAP,
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = BASE.chip_gap,
                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         for (uint32_t r = 0; r < p->rows; r++) {
-            CLAY({.layout = {.childGap = CHIP_GAP, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY({.layout = {.childGap = BASE.chip_gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
                 if (r == 0) {
-                    CLAY({.layout = {.padding = {0, FOR_GAP - CHIP_GAP, 0, 0}}}) {
-                        CLAY_TEXT(FOR, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+                    CLAY({.layout = {.padding = {0, BASE.for_gap - BASE.chip_gap, 0, 0}}}) {
+                        CLAY_TEXT(FOR, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
                     }
                 }
                 for (uint32_t i = p->breaks[r]; i < p->breaks[r + 1]; i++) {
@@ -478,14 +435,14 @@ static float hold_progress(double elapsed) {
  * the recording is discarded. Reduced motion shows the track alone. */
 static void hold_fuse(float inner, float progress) {
     Clay_Color fg = tone(KIT_ON_TALLY);
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(FUSE)}},
-          .backgroundColor = faded(KIT_ON_TALLY, 0.3f), .cornerRadius = CLAY_CORNER_RADIUS(FUSE / 2.0f),
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(BASE.fuse)}},
+          .backgroundColor = faded(KIT_ON_TALLY, 0.3f), .cornerRadius = CLAY_CORNER_RADIUS(BASE.fuse / 2.0f),
           .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {24, -14},
                        .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM,
                                         .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {
         if (!has(KIT_REDUCED_MOTION) && progress > 0) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner * progress), CLAY_SIZING_GROW(0)}},
-                  .backgroundColor = fg, .cornerRadius = CLAY_CORNER_RADIUS(FUSE / 2.0f)}) {}
+                  .backgroundColor = fg, .cornerRadius = CLAY_CORNER_RADIUS(BASE.fuse / 2.0f)}) {}
         }
     }
 }
@@ -503,39 +460,39 @@ static void recording_face(float inner) {
     Clay_String timer = scene_end_string();
     Clay_String stop = CLAY_STRING("Stop");
     Clay_Color fg = tone(KIT_ON_TALLY);
-    float timer_w = scene_width(seconds >= 600 ? CLAY_STRING("00:00") : CLAY_STRING("0:00"), TIMER.size, KIT_BOLD);
-    float stop_w = 16 + 10 + scene_width(stop, HEAD.size, KIT_BOLD);
+    float timer_w = scene_width(seconds >= 600 ? CLAY_STRING("00:00") : CLAY_STRING("0:00"), BASE.timer.size, KIT_BOLD);
+    float stop_w = 16 + 10 + scene_width(stop, BASE.head.size, KIT_BOLD);
     float room = inner - 2 * 24 - timer_w - stop_w - 2 * 20;
-    if (room < PITCH) {
-        room = PITCH;
+    if (room < BASE.pitch) {
+        room = BASE.pitch;
     }
     bool linked = mode(KIT_INTO);
-    float into_w = linked ? scene_width(INTO, META.size, KIT_REGULAR) : 0;
+    float into_w = linked ? scene_width(INTO, BASE.meta.size, KIT_REGULAR) : 0;
     if (into_w > timer_w) {
         room -= into_w - timer_w;
         timer_w = into_w;
     }
-    if (room < PITCH) {
-        room = PITCH;
+    if (room < BASE.pitch) {
+        room = BASE.pitch;
     }
     CLAY({.id = CLAY_ID("timer"), .layout = {.sizing = {CLAY_SIZING_FIXED(timer_w), CLAY_SIZING_FIT(0)},
                                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        CLAY_TEXT(timer, words(TIMER, KIT_BOLD, fg));
+        CLAY_TEXT(timer, words(BASE.timer, KIT_BOLD, fg));
         if (linked) {
-            CLAY_TEXT(INTO, words(META, KIT_REGULAR, fg));
+            CLAY_TEXT(INTO, words(BASE.meta, KIT_REGULAR, fg));
         }
     }
     if (holding) {
         CLAY({.id = CLAY_ID("holding"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 2,
                                                   .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-            one_line(HOLDING, line(BODY, KIT_BOLD, fg), true);
-            one_line(LET_GO, line(META, KIT_REGULAR, fg), true);
+            one_line(HOLDING, line(BASE.body, KIT_BOLD, fg), true);
+            one_line(LET_GO, line(BASE.meta, KIT_REGULAR, fg), true);
         }
         hold_fuse(inner - 2 * 24, hold_progress(elapsed));
         return;
     }
-    /* The level, in a box at least TOUCH tall for Discard recording's node. */
-    CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(TOUCH)},
+    /* The level, in a box at least BASE.touch tall for Discard recording's node. */
+    CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(BASE.touch)},
                                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
         level_meter(elapsed, room);
     }
@@ -543,7 +500,7 @@ static void recording_face(float inner) {
                      .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}}, .backgroundColor = fg,
               .cornerRadius = CLAY_CORNER_RADIUS(3)}) {}
-        CLAY_TEXT(stop, words(HEAD, KIT_BOLD, fg));
+        CLAY_TEXT(stop, words(BASE.head, KIT_BOLD, fg));
     }
 }
 
@@ -561,20 +518,20 @@ static void level_meter(double elapsed, float room) {
     } else {
         /* The trace: a bar per bucket, the newest at the right, sliding
          * left as time passes. */
-        uint32_t bars = (uint32_t)(room / PITCH);
+        uint32_t bars = (uint32_t)(room / BASE.pitch);
         int64_t now = bucket_at(elapsed);
         double into = elapsed - (double)now * BUCKET_MS;
-        float slide = (float)(into / BUCKET_MS) * PITCH;
+        float slide = (float)(into / BUCKET_MS) * BASE.pitch;
         CLAY({.id = CLAY_ID("meter"),
-              .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIXED(TRACE)}, .childGap = PITCH - STROKE,
+              .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIXED(BASE.trace)}, .childGap = BASE.pitch - BASE.stroke,
                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-              .clip = {.horizontal = true, .childOffset = {PITCH - slide, 0}}}) {
+              .clip = {.horizontal = true, .childOffset = {BASE.pitch - slide, 0}}}) {
             for (uint32_t i = 0; i <= bars; i++) {
                 int64_t b = now - (int64_t)(bars - i);
-                float h = b < 0 ? 0 : 4 + peak_at(b) * (TRACE - 4);
-                CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(STROKE), CLAY_SIZING_FIXED(h)}},
+                float h = b < 0 ? 0 : 4 + peak_at(b) * (BASE.trace - 4);
+                CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.stroke), CLAY_SIZING_FIXED(h)}},
                       .backgroundColor = b < 0 ? faded(KIT_ON_TALLY, 0) : fg,
-                      .cornerRadius = CLAY_CORNER_RADIUS(STROKE / 2.0f)}) {}
+                      .cornerRadius = CLAY_CORNER_RADIUS(BASE.stroke / 2.0f)}) {}
             }
         }
     }
@@ -600,9 +557,9 @@ static void record_bar(float inner, int32_t parent) {
                    CLAY_STRING("Discard recording"), CLAY_ID("level"));
     }
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BAR)}, .padding = {24, 24, 0, 0},
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.bar)}, .padding = {24, 24, 0, 0},
                      .childGap = 20, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed_tone(back, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BAR_RADIUS)}) {
+          .backgroundColor = pressed_tone(back, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.bar_radius)}) {
         if (recording) {
             recording_face(inner);
         } else {
@@ -611,10 +568,10 @@ static void record_bar(float inner, int32_t parent) {
                   .cornerRadius = CLAY_CORNER_RADIUS(12)}) {}
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                              .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                CLAY_TEXT(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), words(LABEL, KIT_BOLD, fg));
+                CLAY_TEXT(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), words(BASE.label, KIT_BOLD, fg));
                 /* The destination is the picked chip's to show. */
                 if (!saving && linked) {
-                    one_line(INTO, line(BODY, KIT_REGULAR, fg), true);
+                    one_line(INTO, line(BASE.body, KIT_REGULAR, fg), true);
                 }
             }
         }
@@ -623,23 +580,23 @@ static void record_bar(float inner, int32_t parent) {
 
 /* The note box, one control: its fill, its frame and, in the mirror, its
  * focus ring hold the note field and, along its foot, the tools. The field
- * has the box less the tools' row. It follows its text: from NOTE, the box
+ * has the box less the tools' row. It follows its text: from BASE.note, the box
  * grows with each line the field needs, by the tools' row at most, where
  * the field has the room it would have filling the box, and the text
  * scrolls past it. */
 static void note_box(void) {
     Clay_ElementId box = CLAY_ID("note-box"), note = CLAY_ID("note");
     int32_t group = scene_node(KIT_ROLE_GROUP, 0, -1, 0, CLAY_STRING("Note"), box);
-    float least = NOTE - 2 * FRAME - TOUCH;
-    float field = scene_fit(KIT_FIELD_NOTE, least, least + TOUCH);
+    float least = BASE.note - 2 * BASE.frame - BASE.touch;
+    float field = scene_fit(KIT_FIELD_NOTE, least, least + BASE.touch);
     scene_field(KIT_FIELD_NOTE, group, CLAY_STRING("Note"), note);
     CLAY({.id = box,
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(FRAME),
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = CLAY_PADDING_ALL(BASE.frame),
                      .layoutDirection = CLAY_TOP_TO_BOTTOM},
-          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BOX_RADIUS),
-          .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(FRAME)}}) {
+          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BASE.box_radius),
+          .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.frame)}}) {
         CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(field)}}}) {}
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .childGap = TOOL_GAP}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .childGap = BASE.tool_gap}}) {
             tool(KIT_DO_LINK, KIT_ICON_LINK, CLAY_STRING("Link recordings to this note"), true, mode(KIT_LINKED),
                  group, CLAY_ID("tool-link"));
             tool(KIT_DO_PHOTO, KIT_ICON_PHOTO, CLAY_STRING("Add photos"), false, false, group, CLAY_ID("tool-photo"));
@@ -653,9 +610,9 @@ static void note_box(void) {
  * status line and Send. */
 static void capture(void) {
     CLAY({.id = CLAY_ID("capture"),
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {PAD, PAD, PAD, 0},
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {BASE.pad, BASE.pad, BASE.pad, 0},
                      .childGap = 14, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        attachments(width_now - 2 * PAD);
+        attachments(width_now - 2 * BASE.pad);
         note_box();
         send_row();
     }
@@ -664,8 +621,8 @@ static void capture(void) {
 /* The dock: the destinations and the record bar, held at the bottom of the
  * viewport, within reach of a thumb, whatever the scroll. */
 static float dock_height(const packing *p) {
-    float chips = destination_count() == 0 ? 0 : p->rows * TOUCH + (p->rows - 1) * CHIP_GAP + DOCK_GAP;
-    return DOCK_TOP + chips + BAR + DOCK_BOTTOM;
+    float chips = destination_count() == 0 ? 0 : p->rows * BASE.touch + (p->rows - 1) * BASE.chip_gap + BASE.dock_gap;
+    return BASE.dock_top + chips + BASE.bar + BASE.dock_bottom;
 }
 
 static void dock(float width, const packing *p) {
@@ -673,14 +630,14 @@ static void dock(float width, const packing *p) {
     int32_t group = scene_node(KIT_ROLE_GROUP, KIT_OVER, -1, 0, CLAY_STRING("Capture"), id);
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(dock_height(p))},
-                     .padding = {PAD, PAD, DOCK_TOP, DOCK_BOTTOM}, .childGap = DOCK_GAP,
+                     .padding = {BASE.pad, BASE.pad, BASE.dock_top, BASE.dock_bottom}, .childGap = BASE.dock_gap,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM},
           .backgroundColor = tone(KIT_PAPER)}) {
         /* Its edge, over the padding above the destinations. */
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIXED(1)}},
               .backgroundColor = tone(KIT_RULE), .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {}
         destinations(p, group);
-        record_bar(width - 2 * PAD, group);
+        record_bar(width - 2 * BASE.pad, group);
     }
 }
 
@@ -689,7 +646,7 @@ static void dock(float width, const packing *p) {
 static void heading(Clay_String title, Clay_ElementId id) {
     scene_node(KIT_ROLE_HEADING, 0, -1, 0, title, id);
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-        CLAY_TEXT(title, words(HEAD, KIT_BOLD, tone(KIT_INK)));
+        CLAY_TEXT(title, words(BASE.head, KIT_BOLD, tone(KIT_INK)));
     }
 }
 
@@ -738,11 +695,11 @@ static void small_button(Clay_String label, Clay_String name, uint32_t action, i
     bool pressed = scene_pressed() == action;
     scene_node(KIT_ROLE_BUTTON, 0, parent, action, name, id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIT(88), CLAY_SIZING_FIXED(TOUCH)}, .padding = {20, 20, 0, 0},
+          .layout = {.sizing = {CLAY_SIZING_FIT(88), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {20, 20, 0, 0},
                      .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed_tone(KIT_PAPER, pressed), .cornerRadius = CLAY_CORNER_RADIUS(14),
-          .border = {.color = tone(strong ? KIT_INK : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-        CLAY_TEXT(label, words(BODY, KIT_BOLD, tone(strong ? KIT_INK : KIT_QUIET)));
+          .backgroundColor = pressed_tone(KIT_PAPER, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.control_radius),
+          .border = {.color = tone(strong ? KIT_INK : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
+        CLAY_TEXT(label, words(BASE.body, KIT_BOLD, tone(strong ? KIT_INK : KIT_QUIET)));
     }
 }
 
@@ -770,24 +727,24 @@ static void queue_slip(uint32_t i, int32_t list) {
     int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, said, id);
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {12, 16, 14, 14}, .childGap = 14},
-          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(16)}) {
+          .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BASE.box_radius)}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(5), CLAY_SIZING_GROW(0)}},
               .backgroundColor = tone(problem ? KIT_AMBER : KIT_CANARY), .cornerRadius = CLAY_CORNER_RADIUS(2.5f)}) {}
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4,
                          .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-            one_line(what, line(BODY, KIT_REGULAR, tone(KIT_INK)), true);
+            one_line(what, line(BASE.body, KIT_REGULAR, tone(KIT_INK)), true);
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 14}}) {
-                one_line(when, line(META, KIT_REGULAR, tone(KIT_QUIET)), false);
+                one_line(when, line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)), false);
                 if (hint.length > 0) {
                     scene_begin_string();
                     scene_append_text(CLAY_STRING("for "));
                     scene_append_text(hint);
-                    one_line(scene_end_string(), line(META, KIT_REGULAR, tone(KIT_QUIET)), false);
+                    one_line(scene_end_string(), line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)), false);
                 }
-                one_line(st, line(META, KIT_BOLD, tone(problem ? KIT_AMBER : KIT_QUIET)), false);
+                one_line(st, line(BASE.meta, KIT_BOLD, tone(problem ? KIT_AMBER : KIT_QUIET)), false);
             }
             if (error.length > 0) {
-                CLAY_TEXT(error, words(META, KIT_REGULAR, tone(problem ? KIT_AMBER : KIT_QUIET)));
+                CLAY_TEXT(error, words(BASE.meta, KIT_REGULAR, tone(problem ? KIT_AMBER : KIT_QUIET)));
             }
             if (problem) {
                 CLAY({.layout = {.padding = {0, 0, 8, 0}, .childGap = 10}}) {
@@ -929,7 +886,7 @@ static Clay_String targets_said(const kit_recent_row *r);
  * destination, with DETAILS the targets and the note, cut to what room is
  * left, and the state with its mark at the right. */
 static void meta_line(const kit_recent_row *r, Clay_String when, bool details) {
-    Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
+    Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
     Clay_String source = text_of(r->source), duration = text_of(r->duration), hint = text_of(r->hint);
     Clay_String st = text_of(r->state);
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 14,
@@ -951,12 +908,12 @@ static void meta_line(const kit_recent_row *r, Clay_String when, bool details) {
             if (source.length > 0) {
                 one_line(source, meta, false);
             }
-            Clay_TextElementConfig *held = CLAY_TEXT_CONFIG({.textColor = tone(KIT_QUIET), .fontSize = META.size,
-                                                             .lineHeight = META.line,
+            Clay_TextElementConfig *held = CLAY_TEXT_CONFIG({.textColor = tone(KIT_QUIET), .fontSize = BASE.meta.size,
+                                                             .lineHeight = BASE.meta.line,
                                                              .wrapMode = CLAY_TEXT_WRAP_NONE});
             if (r->recordings > 0) {
                 CLAY({.layout = {.childGap = 4, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                    icon(KIT_ICON_WAVE, SMALL_ICON, KIT_QUIET);
+                    icon(KIT_ICON_WAVE, BASE.small_icon, KIT_QUIET);
                     scene_begin_string();
                     if (duration.length > 0) {
                         scene_append_text(duration);
@@ -968,7 +925,7 @@ static void meta_line(const kit_recent_row *r, Clay_String when, bool details) {
             }
             if (r->photos > 0) {
                 CLAY({.layout = {.childGap = 4, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-                    icon(KIT_ICON_PHOTO, SMALL_ICON, KIT_QUIET);
+                    icon(KIT_ICON_PHOTO, BASE.small_icon, KIT_QUIET);
                     scene_begin_string();
                     scene_append_uint(r->photos);
                     CLAY_TEXT(scene_end_string(), held);
@@ -996,7 +953,7 @@ static void meta_line(const kit_recent_row *r, Clay_String when, bool details) {
                          .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
                   .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
-            CLAY_TEXT(st, words(META, KIT_BOLD, tone(KIT_INK)));
+            CLAY_TEXT(st, words(BASE.meta, KIT_BOLD, tone(KIT_INK)));
         }
     }
 }
@@ -1024,8 +981,8 @@ static void folded_row(uint32_t i, int32_t list) {
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 14, 14},
                                .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM},
           .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
-          .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
-        one_line(first, line(BODY, KIT_REGULAR, tone(placeholder ? KIT_QUIET : KIT_INK)), true);
+          .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
+        one_line(first, line(BASE.body, KIT_REGULAR, tone(placeholder ? KIT_QUIET : KIT_INK)), true);
         meta_line(r, when, true);
     }
 }
@@ -1129,14 +1086,14 @@ static void transcript(uint32_t k, int32_t item, float room) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 6, .padding = {0, 0, 4, 0},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         CLAY({.id = head_id, .layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            icon(KIT_ICON_WAVE, SMALL_ICON, KIT_STEEL);
-            CLAY_TEXT(head, words(META, KIT_BOLD, tone(KIT_QUIET)));
+            icon(KIT_ICON_WAVE, BASE.small_icon, KIT_STEEL);
+            CLAY_TEXT(head, words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
         }
         CLAY({.id = text_id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
             if (stand_in.length > 0) {
-                CLAY_TEXT(stand_in, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+                CLAY_TEXT(stand_in, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
             } else {
-                wrapped(text, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12, item, text);
+                wrapped(text, line(BASE.body, KIT_REGULAR, tone(KIT_INK)), room, 12, item, text);
             }
         }
     }
@@ -1206,8 +1163,8 @@ static void open_row(uint32_t i, int32_t list) {
     bool placeholder;
     Clay_String first = first_of(r, &placeholder), stamp = text_of(S->stamp), body = text_of(S->body);
     Clay_String note = text_of(r->note), st = text_of(r->state);
-    Clay_TextElementConfig meta = line(META, KIT_REGULAR, tone(KIT_QUIET));
-    float room = width_now - 2 * PAD - SLIP_LEFT - RAIL - RAIL_GAP - SLIP_RIGHT - 2 * INSET;
+    Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
+    float room = width_now - 2 * BASE.pad - BASE.slip_left - BASE.rail - BASE.rail_gap - BASE.slip_right - 2 * BASE.inset;
     Clay_ElementId id = CLAY_IDI("recent-item", item_of(i)), head = CLAY_IDI("recent-head", item_of(i));
     Clay_ElementId text = CLAY_IDI("recent-body", item_of(i));
     int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, stamp.length ? stamp : text_of(r->when)), id);
@@ -1226,27 +1183,27 @@ static void open_row(uint32_t i, int32_t list) {
     }
     texts_wrapped = 0;
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10}}}) {
-        CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {SLIP_LEFT, SLIP_RIGHT, 6, 16},
-                                   .childGap = RAIL_GAP},
-              .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(16)}) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(RAIL), CLAY_SIZING_GROW(0)}},
-                  .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(RAIL / 2.0f)}) {}
+        CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {BASE.slip_left, BASE.slip_right, 6, 16},
+                                   .childGap = BASE.rail_gap},
+              .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BASE.box_radius)}) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.rail), CLAY_SIZING_GROW(0)}},
+                  .backgroundColor = tone(state_mark(st)), .cornerRadius = CLAY_CORNER_RADIUS(BASE.rail / 2.0f)}) {}
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
                              .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH + 4)}, .childGap = 12,
-                                             .padding = {INSET, INSET, 0, 0}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch + 4)}, .childGap = 12,
+                                             .padding = {BASE.inset, BASE.inset, 0, 0}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
                       .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_SLIP, 0),
-                      .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
-                    one_line(stamp.length ? stamp : text_of(r->when), line(BODY, KIT_BOLD, tone(KIT_INK)), true);
-                    CLAY_TEXT(CLAY_STRING("Hide"), words(BODY, KIT_REGULAR, tone(KIT_STEEL)));
+                      .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
+                    one_line(stamp.length ? stamp : text_of(r->when), line(BASE.body, KIT_BOLD, tone(KIT_INK)), true);
+                    CLAY_TEXT(CLAY_STRING("Hide"), words(BASE.body, KIT_REGULAR, tone(KIT_STEEL)));
                 }
                 CLAY({.id = text, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
-                                             .padding = {INSET, INSET, 0, 0}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                                             .padding = {BASE.inset, BASE.inset, 0, 0}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
                     if (stand_in.length > 0) {
-                        CLAY_TEXT(stand_in, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+                        CLAY_TEXT(stand_in, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
                     } else {
                         if (body.length > 0) {
-                            wrapped(body, line(BODY, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
+                            wrapped(body, line(BASE.body, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
                         }
                         for (uint32_t k = 0; k < recordings; k++) {
                             transcript(k, item, room);
@@ -1257,10 +1214,10 @@ static void open_row(uint32_t i, int32_t list) {
                     }
                     if (S->body_state == KIT_BODY_CUT) {
                         CLAY_TEXT(CLAY_STRING("(the rest is too long to show here)"),
-                                  words(META, KIT_REGULAR, tone(KIT_QUIET)));
+                                  words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
                     }
                 }
-                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {INSET, INSET, 10, 10},
+                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {BASE.inset, BASE.inset, 10, 10},
                                  .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
                     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
                           .backgroundColor = tone(KIT_RULE)}) {}
@@ -1292,11 +1249,11 @@ static void older(void) {
     scene_node(KIT_ROLE_BUTTON, loading ? KIT_DISABLED : 0, -1, action, label, id);
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 12, 0}}}) {
         CLAY({.id = id,
-              .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)},
+              .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)},
                          .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
-              .backgroundColor = pressed_tone(KIT_PAPER, pressed), .cornerRadius = CLAY_CORNER_RADIUS(14),
-              .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
-            CLAY_TEXT(label, words(BODY, KIT_BOLD, tone(KIT_QUIET)));
+              .backgroundColor = pressed_tone(KIT_PAPER, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.control_radius),
+              .border = {.color = tone(KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
+            CLAY_TEXT(label, words(BASE.body, KIT_BOLD, tone(KIT_QUIET)));
         }
     }
 }
@@ -1320,14 +1277,14 @@ static void handled_toggle(void) {
     Clay_ElementId id = CLAY_ID("handled");
     scene_node(KIT_ROLE_TOGGLE, on ? KIT_PRESSED : 0, -1, action, CLAY_STRING("Show handled notes"), id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_FIT(TOUCH), CLAY_SIZING_FIXED(TOUCH)}, .padding = {16, 20, 0, 0},
+          .layout = {.sizing = {CLAY_SIZING_FIT(BASE.touch), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {16, 20, 0, 0},
                      .childGap = 8, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
           .backgroundColor = pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed),
-          .cornerRadius = CLAY_CORNER_RADIUS(TOUCH / 2),
-          .border = {.color = tone(on ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+          .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2),
+          .border = {.color = tone(on ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(BASE.edge)}}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
               .backgroundColor = tone(on ? KIT_ON_STEEL : KIT_STEEL), .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
-        CLAY_TEXT(CLAY_STRING("Handled"), words(BODY, on ? KIT_BOLD : KIT_REGULAR, tone(on ? KIT_ON_STEEL : KIT_INK)));
+        CLAY_TEXT(CLAY_STRING("Handled"), words(BASE.body, on ? KIT_BOLD : KIT_REGULAR, tone(on ? KIT_ON_STEEL : KIT_INK)));
     }
 }
 
@@ -1352,9 +1309,9 @@ static void recent_empty(void) {
     scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10},
                                .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        CLAY_TEXT(empty, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+        CLAY_TEXT(empty, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
         if (open_only) {
-            CLAY_TEXT(hint, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+            CLAY_TEXT(hint, words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
         }
     }
 }
@@ -1402,7 +1359,7 @@ static void list_room(float height) {
 static void quiet_line(Clay_String said, Clay_ElementId id) {
     scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
-        CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+        CLAY_TEXT(said, words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
     }
 }
 
@@ -1412,16 +1369,16 @@ static void originals(void) {
     bool on = mode(KIT_ORIGINALS);
     uint32_t action = KIT_ACTION(KIT_DO_ORIGINALS, 0);
     bool pressed = scene_pressed() == action;
-    CLAY_TEXT(CLAY_STRING("Photos"), words(META, KIT_BOLD, tone(KIT_QUIET)));
+    CLAY_TEXT(CLAY_STRING("Photos"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
     Clay_ElementId id = CLAY_ID("originals");
     scene_node(KIT_ROLE_TOGGLE, on ? KIT_PRESSED : 0, -1, action, CLAY_STRING("Keep original photos"), id);
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}, .padding = {0, 4, 0, 0},
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {0, 4, 0, 0},
                      .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
           .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
-          .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+          .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-            CLAY_TEXT(CLAY_STRING("Keep original photos"), words(BODY, KIT_REGULAR, tone(KIT_INK)));
+            CLAY_TEXT(CLAY_STRING("Keep original photos"), words(BASE.body, KIT_REGULAR, tone(KIT_INK)));
         }
         /* The switch: a track, steel while on, its knob at the end it is at. */
         CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(28)}, .padding = {4, 4, 4, 4},
@@ -1435,6 +1392,40 @@ static void originals(void) {
                           : CLAY_STRING("Photos are made at most 2560 pixels on their longer side, "
                                         "and their location is removed.");
     quiet_line(said, CLAY_ID("originals-said"));
+}
+
+/* A segmented control: the label NAME over a radio group of that name,
+ * its COUNT options LABELS sharing a row evenly as pills, the PICKED one
+ * filled. Option I's action is CONTROL's with row I. */
+static void segmented(Clay_String name, const Clay_String *labels, uint32_t count, uint32_t picked,
+                      uint32_t control, Clay_String key) {
+    CLAY_TEXT(name, words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
+    Clay_ElementId id = CLAY_SID(key);
+    int32_t group = scene_node(KIT_ROLE_RADIOS, 0, -1, 0, name, id);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = BASE.chip_gap}}) {
+        for (uint32_t i = 0; i < count; i++) {
+            pill(labels[i], i == picked, KIT_ROLE_RADIO, KIT_ACTION(control, i), group, CLAY_SIDI(key, i + 1),
+                 CLAY_SIZING_GROW(0));
+        }
+    }
+}
+
+static const Clay_String THEMES[] = {CLAY_STRING_CONST("System"), CLAY_STRING_CONST("Light"),
+                                     CLAY_STRING_CONST("Dark")};
+static const Clay_String DARK_STYLES[] = {CLAY_STRING_CONST("Standard"), CLAY_STRING_CONST("Black")};
+
+/* Theme, and while it may be dark, Dark style with when it applies. */
+static void appearance(void) {
+    uint32_t theme = mode(KIT_THEME_LIGHT) ? 1 : mode(KIT_THEME_DARK) ? 2 : 0;
+    segmented(CLAY_STRING("Theme"), THEMES, 3, theme, KIT_DO_THEME, CLAY_STRING("theme"));
+    if (theme == 1) {
+        return;
+    }
+    segmented(CLAY_STRING("Dark style"), DARK_STYLES, 2, mode(KIT_STYLE_BLACK), KIT_DO_DARK_STYLE,
+              CLAY_STRING("dark-style"));
+    quiet_line(theme == 0 ? CLAY_STRING("Used when the phone is dark. Black is for OLED screens.")
+                          : CLAY_STRING("Black is for OLED screens."),
+               CLAY_ID("dark-style-said"));
 }
 
 /* Where the chosen microphone's sound comes from. */
@@ -1462,17 +1453,17 @@ static void settings(void) {
               .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(56)}, .padding = {0, 4, 0, 0},
                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
-              .cornerRadius = CLAY_CORNER_RADIUS(12)}) {
+              .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-                CLAY_TEXT(CLAY_STRING("Settings"), words(HEAD, KIT_BOLD, tone(KIT_INK)));
+                CLAY_TEXT(CLAY_STRING("Settings"), words(BASE.head, KIT_BOLD, tone(KIT_INK)));
             }
-            CLAY_TEXT(settings_open ? CLAY_STRING("Hide") : CLAY_STRING("Show"), words(BODY, KIT_REGULAR, tone(KIT_STEEL)));
+            CLAY_TEXT(settings_open ? CLAY_STRING("Hide") : CLAY_STRING("Show"), words(BASE.body, KIT_REGULAR, tone(KIT_STEEL)));
         }
         if (settings_open) {
-            CLAY_TEXT(CLAY_STRING("Microphone"), words(META, KIT_BOLD, tone(KIT_QUIET)));
+            CLAY_TEXT(CLAY_STRING("Microphone"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
             Clay_ElementId mic = CLAY_ID("microphone");
             scene_field(KIT_FIELD_MICROPHONE, -1, CLAY_STRING("Microphone"), mic);
-            CLAY({.id = mic, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(TOUCH)}}}) {}
+            CLAY({.id = mic, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}}}) {}
             microphone_said();
             scene_begin_string();
             scene_append_text(CLAY_STRING("Bitrate "));
@@ -1482,10 +1473,11 @@ static void settings(void) {
             Clay_ElementId rate = CLAY_ID("bitrate");
             scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, rate);
             CLAY({.id = rate, .layout = {.padding = {0, 0, 6, 0}, .childGap = 10}}) {
-                CLAY_TEXT(CLAY_STRING("Bitrate"), words(META, KIT_BOLD, tone(KIT_QUIET)));
-                CLAY_TEXT(scene_string(said.chars + 8, (uint32_t)said.length - 8), words(META, KIT_REGULAR, tone(KIT_INK)));
+                CLAY_TEXT(CLAY_STRING("Bitrate"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
+                CLAY_TEXT(scene_string(said.chars + 8, (uint32_t)said.length - 8), words(BASE.meta, KIT_REGULAR, tone(KIT_INK)));
             }
             originals();
+            appearance();
             if (S->version.length) {
                 quiet_line(text_of(S->version), CLAY_ID("version"));
             }
@@ -1495,7 +1487,7 @@ static void settings(void) {
 
 /* The contract's screen side ------------------------------------------------ */
 
-const uint32_t *ui_palette(const tray_state *state) { return state->flags & KIT_DARK ? DARK : LIGHT; }
+const uint32_t *ui_palette(const tray_state *state) { return skin_row(state->flags); }
 
 /* The content's sections: the capture, what waits to upload, the recent
  * list's heading, the room for the rows before the window, each row of the
@@ -1514,7 +1506,7 @@ uint32_t ui_sections(const tray_state *state, float width) {
     S = state;
     P = ui_palette(state);
     width_now = width;
-    packing p = pack(width - 2 * PAD);
+    packing p = pack(width - 2 * BASE.pad);
     sections.below = dock_height(&p) + 24;
     uint32_t n = 0;
     sections.kind[n++] = CAPTURE;
@@ -1626,6 +1618,8 @@ kit_section ui_section_key(uint32_t i) {
         key = key_text(key_word(key_word(key_word(key, settings_open), S->bitrate), S->microphone), S->version);
         key = key_word(key, pressing(KIT_DO_SETTINGS));
         key = key_word(key_word(key, mode(KIT_ORIGINALS)), pressing(KIT_DO_ORIGINALS));
+        key = key_word(key, S->modes & (KIT_THEME_LIGHT | KIT_THEME_DARK | KIT_STYLE_BLACK));
+        key = key_word(key, pressing(KIT_DO_THEME) || pressing(KIT_DO_DARK_STYLE) ? scene_pressed() : 0);
         key = scene_key(key, &sections.below, sizeof sections.below);
         break;
     }
@@ -1637,7 +1631,7 @@ void ui_section(uint32_t i) {
     /* Above each part of the page, and between the recent list's parts. */
     uint16_t top = kind == WAITING ? 28 : kind == RECENT ? (S->queue_count > 0 ? 32 : 28)
                    : kind == SETTINGS ? 32 : kind == OLDER ? 4 : 0;
-    uint16_t side = kind == CAPTURE ? 0 : PAD;
+    uint16_t side = kind == CAPTURE ? 0 : BASE.pad;
     uint16_t bottom = kind == SETTINGS ? (uint16_t)sections.below : kind == RECENT && recent_count() > 0 ? 4 : 0;
     CLAY({.id = CLAY_ID("section"), .layout = {.sizing = {CLAY_SIZING_FIXED(width_now), CLAY_SIZING_FIT(0)},
                                                .padding = {side, side, top, bottom},
@@ -1677,7 +1671,7 @@ void ui_section(uint32_t i) {
 void ui_dock(const tray_state *state, float width) {
     S = state;
     P = ui_palette(state);
-    packing p = pack(width - 2 * PAD);
+    packing p = pack(width - 2 * BASE.pad);
     dock(width, &p);
 }
 

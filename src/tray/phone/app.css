@@ -1,10 +1,13 @@
 /* The page around the canvases: the scroller, the content's tiles, the
-   dock's layer, the accessibility mirror and the native fields. The module
-   draws everything else; its palette arrives as the custom properties
-   host.js sets, and these values stand in until the first frame. */
+   dock's layer, the accessibility mirror, the native fields and the
+   camera. The module draws everything else; its palette arrives as the
+   custom properties host.js sets, and these values, the module's own,
+   stand in until the first frame. The root's data-appearance, light, dark
+   or black, which index.html sets before the first paint and host.js keeps
+   current, picks them and the color-scheme. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --paper: #f0f3ef;
   --slip: #ffffff;
   --ink: #15241d;
@@ -15,16 +18,19 @@
   background: var(--paper);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #13201b;
-    --slip: #1c2c25;
-    --ink: #e4eee8;
-    --quiet: #a1b5ab;
-    --rule: #31443b;
-    --focus: #f2d34a;
-    --selection: rgb(124 203 168 / 0.18);
-  }
+:root[data-appearance="dark"], :root[data-appearance="black"] {
+  color-scheme: dark;
+  --paper: #13201b;
+  --slip: #1c2c25;
+  --ink: #e4eee8;
+  --quiet: #a1b5ab;
+  --rule: #31443b;
+  --focus: #f2d34a;
+  --selection: rgb(124 203 168 / 0.18);
+}
+
+:root[data-appearance="black"] {
+  --paper: #000000;
 }
 
 html, body {
@@ -263,15 +269,21 @@ body[data-keyboard] #tree .dock {
   visibility: hidden;
 }
 
-/* The camera's viewfinder and a photo shown whole lie over everything, in
-   the dark theme's colours whatever the phone's, as a picture is judged
-   best against dark surroundings. */
+/* The camera's viewfinder and a photo shown whole lie over everything.
+   The viewfinder is in the appearance's colours, on its paper, so in black
+   it is a camera's black. A photo shown whole is on a dark ground whatever
+   the appearance, as a picture is judged best against dark surroundings. */
 #camera, #viewer {
   position: fixed;
   inset: 0;
   z-index: 20;
   background: #0e1813;
   color: #e4eee8;
+}
+
+#camera {
+  background: var(--paper);
+  color: var(--ink);
 }
 
 #camera[hidden], #viewer[hidden] {
@@ -324,6 +336,10 @@ body[data-keyboard] #tree .dock {
   cursor: pointer;
 }
 
+#camera-close, #camera-switch {
+  background: var(--slip);
+}
+
 #camera-close svg, #camera-switch svg, #viewer-close svg {
   display: block;
   width: 24px;
@@ -340,20 +356,28 @@ body[data-keyboard] #tree .dock {
   height: 80px;
   margin: 0;
   padding: 0;
-  border: 4px solid #e4eee8;
+  border: 4px solid var(--ink);
   border-radius: 40px;
-  background: #e4eee8;
-  box-shadow: inset 0 0 0 4px #0e1813;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 4px var(--paper);
   cursor: pointer;
 }
 
-#shutter:active, #camera-close:active, #camera-switch:active, #viewer-close:active {
+#viewer-close:active {
   background: #a1b5ab;
+}
+
+#shutter:active, #camera-close:active, #camera-switch:active {
+  background: var(--quiet);
 }
 
 #camera button:focus-visible, #viewer button:focus-visible {
   outline: 3px solid #f2d34a;
   outline-offset: 3px;
+}
+
+#camera button:focus-visible {
+  outline-color: var(--focus);
 }
 
 #viewer-image {

@@ -4,8 +4,9 @@
 // own text, and invisible. The dock's node is fixed to the bottom of the
 // viewport, over the content's nodes and under the dock's canvas, with the
 // dock's controls inside it. app.css stacks the layers. Controls
-// are <button>s, so focus, Enter, Space and a screen reader's activation
-// are the browser's own, and each click activates its node. Each node
+// are <button>s, a radio one with the radio role in its radiogroup, so
+// focus, Enter, Space and a screen reader's activation are the browser's
+// own, and each click activates its node. Each node
 // keeps its element from layout to layout by its key, so focus stays on a
 // control while the screen changes around it, and only what differs from
 // the page is written. A list's items say their place in it and its length
@@ -25,13 +26,14 @@
 // breaks its own. While a node holds a selection it rises over the
 // canvases, as a focused node does, so the selection shows.
 
-const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
+const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8, RADIOS = 9,
+      RADIO = 10;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32, SELECTABLE = 64;
 const NODE = 48, HEADER = 8;
 const DRAWN_TEXT = 3, COMMAND = 12; // a text command's kind (kit.h), and a command's words
 const LINES_AT_ONCE = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
-              [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
+              [LIST]: "ul", [ITEM]: "li", [TEXT]: "p", [RADIOS]: "div", [RADIO]: "button"};
 
 /** The tree header at ADDRESS in MEMORY as nodes: {role, flags, parent,
  *  key, x, y, w, h, name, position}. */
@@ -112,7 +114,9 @@ export function mirror(root, activate, press, fields) {
       e = document.createElement(TAGS[role] ?? "div");
       e.className = `node${flags & OVER ? " dock" : ""}${flags & UNTOUCHED ? " untouched" : ""}`;
       if (role === GROUP) e.setAttribute("role", "group");
-      if (role === BUTTON || role === TOGGLE) {
+      if (role === RADIOS) e.setAttribute("role", "radiogroup");
+      if (role === RADIO) e.setAttribute("role", "radio");
+      if (role === BUTTON || role === TOGGLE || role === RADIO) {
         e.type = "button";
         // When the pointer behind the next click went down and came up: a
         // touch leaves the control as it comes up, before its click, and
@@ -254,7 +258,7 @@ export function mirror(root, activate, press, fields) {
         const name = decoder.decode(new Uint8Array(memory.buffer, words[at + 8], words[at + 9]));
         if (role === FIELD) {
           e.hidden = false;
-        } else if (role === GROUP || role === LIST) {
+        } else if (role === GROUP || role === LIST || role === RADIOS) {
           attribute(e, "aria-label", name);
         } else {
           const label = e.firstChild?.nodeType === Node.TEXT_NODE ? e.firstChild : null;
@@ -262,6 +266,7 @@ export function mirror(root, activate, press, fields) {
           else if (label.data !== name) label.data = name;
         }
         attribute(e, "aria-pressed", role === TOGGLE ? String((flags & PRESSED) !== 0) : null);
+        attribute(e, "aria-checked", role === RADIO ? String((flags & PRESSED) !== 0) : null);
         attribute(e, "aria-expanded", flags & EXPANDED ? "true" : flags & COLLAPSED ? "false" : null);
         attribute(e, "aria-disabled", flags & DISABLED ? "true" : null);
         attribute(e, "aria-posinset", role === ITEM && position > 0 ? String(position) : null);

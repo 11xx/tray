@@ -66,6 +66,15 @@ def tools():
 
 
 @pytest.fixture(scope="session")
+def node():
+    """The node binary, for the module's tests under node (kit.mjs)."""
+    found = shutil.which("node")
+    if found is None:
+        pytest.skip("node is not installed")
+    return found
+
+
+@pytest.fixture(scope="session")
 def tone(tmp_path_factory):
     """Ten seconds of a 440 Hz tone, 48 kHz mono, for the fake microphone."""
     path = tmp_path_factory.mktemp("audio") / "tone.wav"
