@@ -10,10 +10,11 @@ times, with ROWS recent items paged in and a note of OPEN bytes opened. The
 browser composites on SwiftShader's software GPU, as a phone does on its
 own. Each action runs REPEAT times:
 
-- Settings opened and closed, a destination picked and unpicked, a note
-  closed and opened, a queue entry added, retried and discarded, a note
-  sent, a live update (an item written to the store), and a recording
-  started and stopped;
+- Settings opened and closed, the Dark theme picked in it and System again,
+  the phone turning dark and light again, a destination picked and
+  unpicked, a note closed and opened, a queue entry added, retried and
+  discarded, a note sent, a live update (an item written to the store), and
+  a recording started and stopped;
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
@@ -253,6 +254,20 @@ def actions(phone, run, photo):
     def nothing():
         pass
 
+    def phone_turns(dark):
+        """The phone turning dark or light, as the app following it sees."""
+
+        def act():
+            time.sleep(LEAD)
+            browser.evaluate("performance.mark('act')")
+            scheme = "dark" if dark else "light"
+            browser.call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": scheme}]},
+            )
+
+        return act
+
     def choose():
         time.sleep(LEAD)
         browser.evaluate("performance.mark('act')")
@@ -322,7 +337,11 @@ def actions(phone, run, photo):
 
     return [
         ("open Settings", nothing, press("Settings")),
+        ("pick the Dark theme", nothing, press("Dark")),
+        ("pick the System theme", nothing, press("System")),
         ("close Settings", nothing, press("Settings")),
+        ("the phone turns dark", nothing, phone_turns(True)),
+        ("the phone turns light", nothing, phone_turns(False)),
         ("pick a destination", nothing, press("arc")),
         ("unpick it", nothing, press("arc")),
         ("close the note", nothing, press(note)),
@@ -458,6 +477,20 @@ def own_actions(phone, run):
 
     def nothing():
         pass
+
+    def phone_turns(dark):
+        """The phone turning dark or light, as the app following it sees."""
+
+        def act():
+            time.sleep(LEAD)
+            browser.evaluate("performance.mark('act')")
+            scheme = "dark" if dark else "light"
+            browser.call(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-color-scheme", "value": scheme}]},
+            )
+
+        return act
 
     return [
         ("Undo a queued note", sent(True), press("Undo"), SETTLE, nothing),
