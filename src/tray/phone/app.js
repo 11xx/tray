@@ -323,6 +323,9 @@ async function sendNote() {
   }
   field.value = "";
   render();
+  // The note is queued in a task of its own: the tap's ends sooner, and its
+  // frame shows the field cleared.
+  await new Promise((next) => setTimeout(next));
   try {
     await sendText(text);
     say("Queued");
@@ -461,7 +464,9 @@ function toggle(row) {
   if (!item) return;
   app.expanded = app.expanded === item.id ? null : item.id;
   render();
-  if (app.expanded) loadBody(app.expanded);
+  // The body is asked for in a task of its own, so the tap's ends sooner.
+  const opened = app.expanded;
+  if (opened) setTimeout(() => loadBody(opened));
 }
 
 // Something changed, or may have: fetch the list and the opened row again,
