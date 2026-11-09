@@ -131,9 +131,13 @@ body[data-keyboard] #tree .dock {
 /* A selectable node's lines (tree.js) lie over the lines drawn, in their
    type, each one line that never wraps, so a selection covers the glyphs
    of the words it holds. The spaces and line breaks between them take no
-   room. Their own glyphs stay transparent, and the selection's colour lets
-   the drawn glyphs show through it. */
+   room, and the lines lie apart from the node's name, so making them lays
+   out nothing else. Their own glyphs stay transparent, and the selection's
+   colour lets the drawn glyphs show through it. */
 #tree .lines {
+  position: absolute;
+  left: 0;
+  top: 0;
   user-select: text;
   white-space: pre;
   font-size: 0;

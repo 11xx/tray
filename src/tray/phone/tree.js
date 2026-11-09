@@ -17,17 +17,19 @@
 // in its lines instead: an element for each text command the content draws
 // in its box, at that command's place, in its size, weight and line height,
 // holding that line's text alone, so the browser breaks no line of its own
-// and each word lies over the glyphs drawn for it. Screen readers hear the
-// node's name and not its lines. Between the lines lies, unseen, the text
-// that lies between them in the node's name, so a selection copies or
-// shares as the text was written, its spaces and line breaks its own.
-// While a node holds a selection it rises over the canvases, as a focused
-// node does, so the selection shows.
+// and each word lies over the glyphs drawn for it. They are made a few at
+// a time while the page is idle, well before a long press can select.
+// Screen readers hear the node's name and not its lines. Between the lines
+// lies, unseen, the text that lies between them in the node's name, so a
+// selection copies or shares as the text was written, its spaces and line
+// breaks its own. While a node holds a selection it rises over the
+// canvases, as a focused node does, so the selection shows.
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8;
 const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32, SELECTABLE = 64;
 const NODE = 48, HEADER = 8;
 const DRAWN_TEXT = 3, COMMAND = 12; // a text command's kind (kit.h), and a command's words
+const LINES_AT_ONCE = 8;
 const TAGS = {[GROUP]: "div", [BUTTON]: "button", [TOGGLE]: "button", [HEADING]: "h2",
               [LIST]: "ul", [ITEM]: "li", [TEXT]: "p"};
 
@@ -60,16 +62,15 @@ const attribute = (e, key, value) => {
   }
 };
 
-/** The lines of a selectable node whose box is X, Y, W by H: an element
- *  over each of the COUNT text commands in WORDS (FLOATS over the same
- *  memory) whose middle lies in that box, its text read by TEXT(address,
- *  length), and between each and the next what the node's name, SOURCE,
- *  holds between them, or without one a space within a paragraph and a
- *  line break between two, and a blank line after the last. */
+/** The lines of a selectable node whose box is X, Y, W by H, to be
+ *  made: one over each of the COUNT text commands in WORDS (FLOATS over
+ *  the same memory) whose middle lies in that box, its text read by
+ *  TEXT(address, length), as [what lies before it, its style, whether it is
+ *  cut, its text]. What lies before a line is what the node's name, SOURCE,
+ *  holds between it and the line before, or without one a space within a
+ *  paragraph and a line break between two. */
 function lineUp([x, y, w, h], words, floats, count, text, source) {
-  const lines = document.createElement("span");
-  lines.className = "lines";
-  lines.setAttribute("aria-hidden", "true");
+  const lines = [];
   let from = 0, below = null;
   for (let at = 0; at < count * COMMAND; at += COMMAND) {
     const cx = floats[at + 1], cy = floats[at + 2], cw = floats[at + 3], ch = floats[at + 4];
@@ -77,20 +78,15 @@ function lineUp([x, y, w, h], words, floats, count, text, source) {
     if (words[at] !== DRAWN_TEXT || mx < x || mx > x + w || my < y || my > y + h) continue;
     const said = text(words[at + 9], words[at + 10]);
     const found = source.indexOf(said, from);
-    if (below !== null) {
-      lines.append(found > from ? source.slice(from, found) : Math.abs(cy - below) < 0.5 ? " " : "\n");
-    }
+    const before = below === null ? "" : found > from ? source.slice(from, found)
+      : Math.abs(cy - below) < 0.5 ? " " : "\n";
     from = found < 0 ? from : found + said.length;
     below = cy + ch;
     const cut = words[at + 6] !== 0;
-    const line = document.createElement("span");
-    line.style.cssText = `left:${cx - x}px;top:${cy - y}px;font-size:${floats[at + 7]}px;` +
+    const style = `left:${cx - x}px;top:${cy - y}px;font-size:${floats[at + 7]}px;` +
       `font-weight:${words[at + 8]};line-height:${ch}px${cut ? `;width:${cw}px` : ""}`;
-    if (cut) line.className = "cut";
-    line.textContent = said;
-    lines.append(line);
+    lines.push([before, style, cut, said]);
   }
-  lines.append("\n\n");
   return lines;
 }
 
@@ -155,6 +151,38 @@ export function mirror(root, activate, press, fields) {
   const decoder = new TextDecoder();
   // Each selectable node's element, and its lines.
   const selectable = new Map();
+  // The lines still to be made, by element: {lines, made, to}, TO lineUp's.
+  const making = new Map();
+  let asked = 0; // counts the times make was asked for; only the last runs
+
+  // Makes at most LINES_AT_ONCE lines while the page is idle, and the next
+  // as it is idle again, so no frame lays out a long note's lines all at
+  // once: they are wanted only once a press has lasted long enough to
+  // select. With FIRST, the first wait for an idle page starts after the
+  // next frame, which shows a tree just changed and has enough to lay out.
+  const later = (first) => {
+    const ask = ++asked;
+    const run = () => ask === asked && make();
+    if (first) requestAnimationFrame(() => requestIdleCallback(run));
+    else requestIdleCallback(run);
+  };
+  const make = () => {
+    let left = LINES_AT_ONCE;
+    for (const [e, job] of making) {
+      for (; left > 0 && job.made < job.to.length; left--) {
+        const [before, style, cut, said] = job.to[job.made++];
+        const line = document.createElement("span");
+        line.style.cssText = style;
+        if (cut) line.className = "cut";
+        line.textContent = said;
+        job.lines.append(before, line);
+      }
+      if (job.made < job.to.length) break;
+      job.lines.append("\n\n");
+      making.delete(e);
+    }
+    if (making.size > 0) later(false);
+  };
 
   document.addEventListener("selectionchange", () => {
     const selection = getSelection();
@@ -197,6 +225,7 @@ export function mirror(root, activate, press, fields) {
         shown.delete(key);
         given.delete(e);
         selectable.delete(e);
+        making.delete(e);
         dropped ||= e.hasAttribute("data-selected");
       }
     }
@@ -241,6 +270,7 @@ export function mirror(root, activate, press, fields) {
         if (!(flags & SELECTABLE) && selectable.has(e)) {
           selectable.get(e).remove();
           selectable.delete(e);
+          making.delete(e);
           dropped ||= e.hasAttribute("data-selected");
         }
       }
@@ -277,8 +307,13 @@ export function mirror(root, activate, press, fields) {
       for (const [e, box, name] of lining) {
         dropped ||= e.hasAttribute("data-selected");
         selectable.get(e)?.remove();
-        selectable.set(e, e.appendChild(lineUp(box, drawn, places, content.count, text, name)));
+        const lines = document.createElement("span");
+        lines.className = "lines";
+        lines.setAttribute("aria-hidden", "true");
+        selectable.set(e, e.appendChild(lines));
+        making.set(e, {lines, made: 0, to: lineUp(box, drawn, places, content.count, text, name)});
       }
+      later(true);
     }
     // A selection in lines taken away goes with them.
     if (dropped) getSelection().removeAllRanges();
