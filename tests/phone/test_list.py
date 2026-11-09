@@ -27,6 +27,12 @@ COVERED = """(() => {
 COMMANDS = "new Uint32Array(window.__probe.memory.buffer, window.__probe.answered.kit_layout, 1)[0]"
 
 
+# The built rows' labels by their place.
+LABELS = """Object.fromEntries([...document.querySelectorAll('#tree ul[aria-label=Recent] > li')]
+  .map((li) => [li.getAttribute('aria-posinset'), li.querySelector('button').textContent]))"""
+ABOUT = "about the garden, the beans and the south fence"
+
+
 def open_list(phone, count):
     """The page on a list of COUNT notes, "note 0" the oldest, every page of
     them loaded."""
@@ -34,7 +40,7 @@ def open_list(phone, count):
     p.inject(PROBE)
     emulate(p)
     for n in range(count):
-        p.note(f"note {n}: about the garden, the beans and the south fence")
+        p.note(f"note {n}: {ABOUT}")
     p.open()
     p.browser.wait_for(f"{listed()} >= {min(count, 20)}", what="the first page")
     while p.browser.evaluate(listed()) < count:
@@ -81,17 +87,23 @@ def test_a_long_list_builds_only_the_rows_near_the_viewport(phone):
 
 def test_scrolling_to_the_end_and_paging_reaches_the_last_row(phone):
     """Scrolled to the end, with Show older items pressed until it goes,
-    the list holds every row, the oldest built last, and the button is
-    gone. Rejects a list capped short of its last row."""
+    the list holds every row: scrolled through from the top, it shows each
+    note once, in places 1 to the last, and at the end the last row is
+    built and the button is gone. Rejects a list capped short of its last
+    row."""
     p = open_list(phone, 130)
     assert p.browser.evaluate(listed()) == 130
+    viewport = p.browser.evaluate(f"{SCROLLER}.clientHeight")
+    end = p.browser.evaluate(f"{SCROLLER}.scrollHeight") - viewport
+    labels = {}
+    for top in [*range(0, end, viewport), end]:
+        scroll_to(p, top)
+        labels.update(p.browser.evaluate(LABELS))
+    assert sorted(map(int, labels)) == list(range(1, 131))
+    assert sorted(labels.values()) == sorted(f"note {n}: {ABOUT}" for n in range(130))
     scroll_to(p, 10**9)
     assert not p.browser.evaluate(f"!!{control('Show older items')}")
-    rows = p.browser.evaluate(BUILT)
-    assert rows[-1][0] == 130
-    assert p.browser.evaluate(
-        f"!!{control('note 0: about the garden, the beans and the south fence')}"
-    )
+    assert p.browser.evaluate(BUILT)[-1][0] == 130
 
 
 def test_keyboard_focus_visits_every_row_in_order(phone):
