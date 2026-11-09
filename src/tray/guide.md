@@ -197,7 +197,8 @@ every such request is refused, and `tray serve` warns on start.
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
-  `tray-phone-settings/2`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`.
+  `tray-phone-settings/3`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`,
+  and `version`, the service's version.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
@@ -440,7 +441,8 @@ shape does:
   `exit`.
 - `tray-transcribe-state/2`: a recording's retry state file.
 - `tray-config/3`: `tray config --json`, with `undo_seconds` and `discard_hold_ms`.
-- `tray-events/1` and `tray-phone-settings/2`: `GET /events` and `GET /settings`.
+- `tray-events/1` and `tray-phone-settings/3`: `GET /events` and `GET /settings`, with
+  `version`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## For agents: Triage

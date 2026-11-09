@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from notes import AUDIO, digest, png
 
+from tray._version import version
 from tray.config import defaults
 from tray.service import Server
 from tray.store import Store
@@ -438,10 +439,10 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
 
 def test_settings_give_the_phone_its_bitrate_and_destinations(service):
     """GET /settings answers the configured bitrate, destinations, Undo
-    window and hold to discard, never cached, and only to an allowed login.
-    Rejects a phone that records at a rate of its own, offers hints the
-    configuration does not name, or times Undo and the hold by constants of
-    its own."""
+    window and hold to discard, and the service's version, never cached,
+    and only to an allowed login. Rejects a phone that records at a rate of
+    its own, offers hints the configuration does not name, times Undo and
+    the hold by constants of its own, or cannot tell which tray serves it."""
     config = {
         **defaults(),
         "bitrate": 16000,
@@ -454,11 +455,12 @@ def test_settings_give_the_phone_its_bitrate_and_destinations(service):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     assert response["Content-Type"] == "application/json"
     assert json.loads(data) == {
-        "schema": "tray-phone-settings/2",
+        "schema": "tray-phone-settings/3",
         "bitrate": 16000,
         "destinations": ["arc", "été"],
         "undo_seconds": 5,
         "discard_hold_ms": 2000,
+        "version": version(),
     }
     assert request(port, "GET", "/settings", login=None)[0] == 403
     _, plain, _ = service()

@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
+from ._version import version
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
 from .item import DEVICE, STATES, id_time, iso_time, valid_id
@@ -53,7 +54,7 @@ HEARTBEAT = 15
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
 RECENT_SCHEMA = "tray-recent/4"
-SETTINGS_SCHEMA = "tray-phone-settings/2"
+SETTINGS_SCHEMA = "tray-phone-settings/3"
 DEVICE_SCHEMA = "tray-device/1"
 MAX_DEVICE_BODY = 4096
 # What POST /items/<ID>/<action> does, by its action.
@@ -521,9 +522,10 @@ class Server(ThreadingHTTPServer):
         watch_period=WATCH_PERIOD,
         heartbeat=HEARTBEAT,
     ):
-        """config supplies what the phone app reads from GET /settings.
-        The generation's watcher runs while the server serves; heartbeat is
-        the seconds between an idle event stream's comment lines."""
+        """config supplies what the phone app reads from GET /settings, with
+        the service's version. The generation's watcher runs while the
+        server serves; heartbeat is the seconds between an idle event
+        stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.store = store
         self.allowed_logins = frozenset(allowed_logins)
@@ -534,6 +536,7 @@ class Server(ThreadingHTTPServer):
             "destinations": list(config["destinations"]),
             "undo_seconds": config["undo_seconds"],
             "discard_hold_ms": config["discard_hold_ms"],
+            "version": version(),
         }
         self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker
