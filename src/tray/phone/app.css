@@ -209,8 +209,10 @@ body[data-keyboard] #tree .dock {
    focus ring. Its padding fits whole lines to the box's least and most
    heights. The tools along the box's foot, and the status line and Send
    under the box, lie right under the field: brought into view above the
-   keyboard, the field brings them with it. */
+   keyboard, the field brings them with it. Its text is selectable, though
+   the box's node, which it lies in, is not. */
 #text {
+  user-select: text;
   padding: 14px 16px 6px;
   background: none;
   border: 0;
