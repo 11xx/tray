@@ -12,7 +12,8 @@ default:
   the safe circle of radius 40%;
 - icon-monochrome-{192,512}.png: the bare mark in one colour on
   transparency, placed as on the maskable tile, for Android's themed icons;
-- favicon-{16,32}.png: the bare mark in one colour, filling the square.
+- favicon-{16,32}.png: the bare mark in steel, filling the square, which
+  reads on a light browser tab and on a dark one.
 The second writes previews for judging the mark by eye: the light and dark
 tiles at 176 px, the tile at 48 and 32 px, the 16 px drawing, the maskable
 tile with its safe circle and the monochrome mark. The output depends only
@@ -140,6 +141,7 @@ MARK_16 = Mark(
 LIGHT = (STEEL, None, WHITE, CANARY, WHITE)
 DARK = (NIGHT, HAIRLINE, LIFTED, DARK_CANARY, PALE)
 ONE_COLOUR = (None, None, INK, INK, INK)
+FAVICON = (None, None, STEEL, STEEL, STEEL)
 
 
 def box_distance(x, y, box):
@@ -295,8 +297,8 @@ def icons():
             f"icon-monochrome-{size}.png",
             png(Icon(size, MARK, 0.5, ONE_COLOUR, tile=False)),
         )
-    yield "favicon-16.png", png(Icon(16, MARK_16, 1.0, ONE_COLOUR, tile=False))
-    yield "favicon-32.png", png(Icon(32, MARK_32, 1.0, ONE_COLOUR, tile=False))
+    yield "favicon-16.png", png(Icon(16, MARK_16, 1.0, FAVICON, tile=False))
+    yield "favicon-32.png", png(Icon(32, MARK_32, 1.0, FAVICON, tile=False))
 
 
 def previews():
@@ -308,7 +310,7 @@ def previews():
     yield "tile-dark-48.png", png(Icon(48, MARK, 0.6, DARK, tile=True))
     yield "tile-dark-32.png", png(Icon(32, MARK_32, 0.6, DARK, tile=True))
     yield "mark-16-light.png", png(Icon(16, MARK_16, 1.0, LIGHT, tile=False))
-    yield "mark-16.png", png(Icon(16, MARK_16, 1.0, ONE_COLOUR, tile=False))
+    yield "mark-16.png", png(Icon(16, MARK_16, 1.0, FAVICON, tile=False))
     yield (
         "maskable-safe-circle-176.png",
         png(Icon(176, MARK, 0.5, LIGHT, tile=False, ring=True)),
