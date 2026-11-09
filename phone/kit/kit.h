@@ -233,6 +233,7 @@ enum kit_control {
     KIT_DO_SETTINGS = 6,    /* the settings were opened or closed */
     KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
     KIT_DO_OLDER = 8,       /* fetch the next older page of recent */
+    KIT_DO_HANDLED = 9,     /* show handled items in recent, or only open ones again */
 };
 
 /* Colours, by kit_palette's index. */
@@ -277,6 +278,7 @@ enum kit_flags {
     KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
     KIT_OPEN_BEFORE = 512,   /* the row just before the window is shown whole */
+    KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
 };
 
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,

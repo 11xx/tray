@@ -14,6 +14,7 @@ export const FLAGS = {
   more: 128,
   loadingOlder: 256,
   openBefore: 512,
+  showHandled: 1024,
 };
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
 const TRANSCRIPT = {pending: 1, failed: 2};

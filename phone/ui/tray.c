@@ -810,22 +810,68 @@ static bool ruled(uint32_t i) {
     return S->recent_first + i > 0 && !after_open;
 }
 
-/* The recent list's heading, what stands in for an empty list, and the
- * list its rows' sections fill. */
+/* Handled, beside the recent list's heading: a toggle that adds the
+ * handled items to the list, which otherwise holds the open ones. It
+ * carries the mark filed and done rows wear. */
+static void handled_toggle(void) {
+    bool on = has(KIT_SHOW_HANDLED);
+    uint32_t action = KIT_ACTION(KIT_DO_HANDLED, 0);
+    bool pressed = scene_pressed() == action;
+    Clay_ElementId id = CLAY_ID("handled");
+    scene_node(KIT_ROLE_TOGGLE, on ? KIT_PRESSED : 0, -1, action, CLAY_STRING("Show handled notes"), id);
+    CLAY({.id = id,
+          .layout = {.sizing = {CLAY_SIZING_FIT(TOUCH), CLAY_SIZING_FIXED(TOUCH)}, .padding = {16, 20, 0, 0},
+                     .childGap = 8, .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+          .backgroundColor = pressed_tone(on ? KIT_STEEL : KIT_SLIP, pressed),
+          .cornerRadius = CLAY_CORNER_RADIUS(TOUCH / 2),
+          .border = {.color = tone(on ? KIT_STEEL : KIT_RULE), .width = CLAY_BORDER_OUTSIDE(2)}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(8)}},
+              .backgroundColor = tone(on ? KIT_ON_STEEL : KIT_STEEL), .cornerRadius = CLAY_CORNER_RADIUS(4)}) {}
+        CLAY_TEXT(CLAY_STRING("Handled"), words(BODY, on ? KIT_BOLD : KIT_REGULAR, tone(on ? KIT_ON_STEEL : KIT_INK)));
+    }
+}
+
+/* What stands in for an empty recent list. With only open items shown, it
+ * points to Handled for the rest. */
+static void recent_empty(void) {
+    bool open_only = has(KIT_RECENT_LOADED) && !has(KIT_SHOW_HANDLED);
+    Clay_String empty = !has(KIT_RECENT_LOADED) ? (has(KIT_OFFLINE) ? CLAY_STRING("Unavailable offline")
+                                                                     : CLAY_STRING("Loading"))
+                        : open_only             ? CLAY_STRING("No open notes")
+                                                : CLAY_STRING("No items yet");
+    Clay_String hint = CLAY_STRING("Tap Handled to show notes already filed, done or discarded.");
+    Clay_String said = empty;
+    if (open_only) {
+        scene_begin_string();
+        scene_append_text(empty);
+        scene_append_text(CLAY_STRING(". "));
+        scene_append_text(hint);
+        said = scene_end_string();
+    }
+    Clay_ElementId id = CLAY_ID("recent-empty");
+    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10},
+                               .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        CLAY_TEXT(empty, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
+        if (open_only) {
+            CLAY_TEXT(hint, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+        }
+    }
+}
+
+/* The recent list's heading with Handled, what stands in for an empty
+ * list, and the list its rows' sections fill. */
 static void recent_head(void) {
     uint32_t count = recent_count();
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        heading(CLAY_STRING("Recent"), CLAY_ID("recent-title"));
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            heading(CLAY_STRING("Recent"), CLAY_ID("recent-title"));
+            handled_toggle();
+        }
         if (count == 0) {
-            Clay_String empty = has(KIT_RECENT_LOADED) ? CLAY_STRING("No items yet")
-                                : has(KIT_OFFLINE)     ? CLAY_STRING("Unavailable offline")
-                                                       : CLAY_STRING("Loading");
-            Clay_ElementId id = CLAY_ID("recent-empty");
-            scene_node(KIT_ROLE_TEXT, 0, -1, 0, empty, id);
-            CLAY({.id = id, .layout = {.padding = {0, 0, 10, 10}}}) {
-                CLAY_TEXT(empty, words(BODY, KIT_REGULAR, tone(KIT_QUIET)));
-            }
+            recent_empty();
         }
     }
     if (count > 0) {
@@ -971,6 +1017,8 @@ kit_section ui_section_key(uint32_t i) {
         break;
     case RECENT:
         key = key_word(key, recent_count() == 0 ? S->flags & (KIT_RECENT_LOADED | KIT_OFFLINE) : 1);
+        key = key_word(key, has(KIT_SHOW_HANDLED));
+        key = key_word(key, pressing(KIT_DO_HANDLED));
         key = key_word(key, S->queue_count > 0);
         key = key_word(key, S->recent_total);
         break;

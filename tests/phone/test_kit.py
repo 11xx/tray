@@ -151,7 +151,8 @@ def test_every_control_has_a_named_node(node):
     """Every control the module draws has a tree node with a button role
     and a name, and nothing else carries an action: each destination, the
     record bar, Send, Retry and Discard of each refused or conflicting
-    entry, and Settings. Rejects a control drawn on the canvas alone."""
+    entry, Handled and Settings. Rejects a control drawn on the canvas
+    alone."""
     queue = [
         {"what": "buy oat milk", "when": "12:01", "state": "ready"},
         {
@@ -182,6 +183,7 @@ def test_every_control_has_a_named_node(node):
         (2, "Discard Voice note 0:12"),
         (2, "Retry x"),
         (2, "Discard x"),
+        (3, "Show handled notes"),
         (2, "Settings"),
     }
     for n in frame["tree"]:
