@@ -270,20 +270,32 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     return true;
   };
 
-  const mirrorTree = mirror(tree, (index) => {
+  // Activations and presses wait while a request is in flight: the module
+  // holds the tree its layout made, and the mirror still the tree before
+  // it, so an index read from the mirror would name another node. They run
+  // in order once the answer shows the new tree, each finding its node by
+  // its key; one whose node has gone is dropped.
+  const held = [];
+  const whenShown = (run) => (inFlight === null ? run() : held.push(run));
+  const activate = (key) => {
+    const index = mirrorTree.indexOf(key);
+    if (index === undefined) return;
     const action = kit.kit_activate(index);
     request(CONTENT);
     if (action !== 0) onAction(action, windowed.first);
-  }, (index, down) => {
-    const press = (on) => {
-      pressed = on;
-      const shown = kit.kit_press(index, on ? 1 : 0);
-      if (shown !== 0) request(shown & CONTENT ? CONTENT : DOCK);
-    };
+  };
+  const press = (key, on) => {
+    const index = mirrorTree.indexOf(key);
+    if (on && index === undefined) return;
+    pressed = on;
+    const shown = kit.kit_press(index ?? -1, on ? 1 : 0);
+    if (shown !== 0) request(shown & CONTENT ? CONTENT : DOCK);
+  };
+  const mirrorTree = mirror(tree, (key) => whenShown(() => activate(key)), (key, down) => {
     clearTimeout(pressing);
     pressing = null;
-    if (down) pressing = setTimeout(() => press(true), PRESS_DELAY);
-    else if (pressed) press(false);
+    if (down) pressing = setTimeout(() => whenShown(() => press(key, true)), PRESS_DELAY);
+    else whenShown(() => pressed && press(key, false));
   }, fields);
 
   const paint = () => {
@@ -461,6 +473,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       dockRenderer.transferFromImageBitmap(data.dock);
     }
     request?.shown.forEach((show) => show());
+    for (const run of held.splice(0)) run();
     if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
   };
 

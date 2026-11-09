@@ -47,9 +47,10 @@ const attribute = (e, key, value) => {
   }
 };
 
-/** A mirror inside ROOT, whose controls call ACTIVATE(index) with their
- *  node's index in the last tree shown and PRESS(index, down) as a pointer
- *  goes down on them and comes up. FIELDS are the native fields, by
+/** A mirror inside ROOT, whose controls call ACTIVATE(key) with their
+ *  node's key and PRESS(key, down) as a pointer goes down on them and comes
+ *  up; the mirror's indexOf(key) is that node's index in the last tree
+ *  shown, or undefined once it has gone. FIELDS are the native fields, by
  *  kit_field: each takes its node's place and order, and is hidden, not
  *  removed, while its node is absent, so it keeps its value. */
 export function mirror(root, activate, press, fields) {
@@ -68,15 +69,10 @@ export function mirror(root, activate, press, fields) {
       if (role === GROUP) e.setAttribute("role", "group");
       if (role === BUTTON || role === TOGGLE) {
         e.type = "button";
-        const index = () => indexOf.get(key);
-        e.addEventListener("click", () => {
-          if (index() !== undefined) activate(index());
-        });
-        e.addEventListener("pointerdown", () => {
-          if (index() !== undefined) press(index(), true);
-        });
+        e.addEventListener("click", () => activate(key));
+        e.addEventListener("pointerdown", () => press(key, true));
         for (const end of ["pointerup", "pointercancel", "pointerleave"]) {
-          e.addEventListener(end, () => press(index() ?? -1, false));
+          e.addEventListener(end, () => press(key, false));
         }
       }
       shown.set(key, e);
@@ -91,7 +87,7 @@ export function mirror(root, activate, press, fields) {
   const decoder = new TextDecoder();
 
   /** Shows the tree at ADDRESS in MEMORY (kit_tree's). */
-  return function show(memory, address) {
+  function show(memory, address) {
     const count = new Uint32Array(memory.buffer, address, 1)[0];
     const words = new Uint32Array(memory.buffer, address + HEADER, count * (NODE / 4));
     const ints = new Int32Array(words.buffer, words.byteOffset, words.length);
@@ -175,5 +171,8 @@ export function mirror(root, activate, press, fields) {
         home.insertBefore(e, previous ? previous.nextSibling : home.firstElementChild);
       }
     }
-  };
+  }
+
+  show.indexOf = (key) => indexOf.get(key);
+  return show;
 }
