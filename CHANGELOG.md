@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.9
 
+- The phone app has a new icon, the waiting slip: a white slip with a yellow edge, leaning in a
+  tray, on green, where an arrow into a box used to be. It has a one-colour form for Android's
+  themed icons, and the browser tab shows a version drawn for its small size.
 - Tray names its version everywhere: `tray --version`, a quiet line at the foot of the phone
   app's Settings, and `M-x tray-version` in Emacs, which shows `tray.el`'s version beside the
   program's. A release is its date, such as 2026.11.9; a build between releases names the

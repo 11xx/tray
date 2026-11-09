@@ -68,3 +68,7 @@ phone/build.sh
 
 The typeface is Cantarell, under the SIL Open Font License (`src/tray/phone/cantarell-OFL.txt`),
 subset by `scripts/phone_font.py` from `Cantarell-VF.otf`.
+
+The app's icons and favicons are drawn by `scripts/phone_icons.py`, byte for byte the same on
+every run; `scripts/phone_icons.py --previews DIR` draws the mark at the sizes worth judging by
+eye, the dark tile among them.

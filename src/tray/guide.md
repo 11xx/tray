@@ -242,9 +242,10 @@ The units run with the systemd user manager's environment, so set `data_dir` and
 ## Phone
 
 The service serves the phone app at its tailnet address. Open it in Chrome on the phone and
-install it ("Install app"); Chrome makes it a real app. Long-pressing its icon offers
-**Record**, which starts recording at once, and **Type**, which opens the text box. Text and
-links shared from other apps through the share sheet become items.
+install it ("Install app"); Chrome makes it a real app. Its icon is a white slip with a
+yellow edge, leaning in a tray, on green. Long-pressing the icon offers **Record**, which
+starts recording at once, and **Type**, which opens the text box. Text and links shared from
+other apps through the share sheet become items.
 
 The screen, top to bottom:
 
