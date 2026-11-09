@@ -38,7 +38,7 @@ const AT = {
   recent: 1264, body: 11504, stamp: 11512, bodyState: 11520, recentFirst: 11524, recentTotal: 11528,
   recentBefore: 11532, recentAfter: 11536, modes: 11540, attachmentCount: 11544, attachments: 11548,
   recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, microphone: 12004,
-  offer: 12008, holdAt: 12012, holdFor: 12016, pool: 12024,
+  offer: 12008, holdAt: 12012, holdFor: 12016, version: 12024, pool: 12032,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 80, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -77,6 +77,7 @@ function itemHash(id) {
 
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
  *  {flags, modes, picked, started, bitrate, destinations, status, statusError,
+ *   version, the line naming the service's version,
  *   holdAt and holdFor, while Record is held to discard: when, in ms after
  *   started, the hold shows, and how long from then until it discards,
  *   queue: [{what, when, hint, error, recordings, photos, state,
@@ -134,6 +135,7 @@ export function writeState(memory, address, view) {
   data.setUint32(AT.destinationCount, destinations.length, true);
   destinations.forEach((name, i) => text(AT.destinations + 8 * i, name));
   text(AT.status, view.status);
+  text(AT.version, view.version);
   data.setUint32(AT.statusError, view.statusError ? 1 : 0, true);
   const queue = (view.queue ?? []).slice(0, QUEUE);
   data.setUint32(AT.queueCount, queue.length, true);

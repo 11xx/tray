@@ -433,8 +433,10 @@ typedef struct tray_state {
                                                           to discard shows, while holding */
     uint32_t hold_for;                         /*  12016: ms from then until it discards */
     uint32_t reserved;                         /*  12020 */
-    char pool[KIT_POOL];                       /*  12024 */
-} tray_state;                                  /* 110328 bytes */
+    kit_text version;                          /*  12024: the version line, shown under
+                                                          the settings when not empty */
+    char pool[KIT_POOL];                       /*  12032 */
+} tray_state;                                  /* 110336 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -462,8 +464,9 @@ KIT_CHECK(microphone, 12004);
 KIT_CHECK(offer, 12008);
 KIT_CHECK(hold_at, 12012);
 KIT_CHECK(hold_for, 12016);
-KIT_CHECK(pool, 12024);
-_Static_assert(sizeof(tray_state) == 110328, "tray_state size");
+KIT_CHECK(version, 12024);
+KIT_CHECK(pool, 12032);
+_Static_assert(sizeof(tray_state) == 110336, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

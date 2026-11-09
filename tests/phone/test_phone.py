@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import control, listed, mirrored_text
 
+from tray._version import version
 from tray.store import NOTE_SCHEMA
 
 ROOT = Path(__file__).parents[2]
@@ -434,6 +435,22 @@ def test_the_recorder_uses_the_bitrate_from_the_service(phone):
     )
     p.record(0.5)
     assert p.browser.evaluate("window.__bitrates") == [16000]
+
+
+def test_the_settings_end_with_the_service_version(phone):
+    """Open Settings ends with one line naming the version GET /settings
+    gives, which the screen reader's mirror holds as text. Rejects a
+    version left out of the settings, kept from the page's own build, or
+    drawn where a screen reader cannot read it."""
+    p = phone()
+    p.open()
+    p.press("Settings")
+    line = f"tray {version()}"
+    p.browser.wait_for(
+        f"{mirrored_text()}.includes({json.dumps(line)})", what="the version shown"
+    )
+    texts = p.browser.evaluate(mirrored_text())
+    assert texts[-1] == line
 
 
 # Keeps every AudioContext the page makes.

@@ -1355,6 +1355,14 @@ static void list_room(float height) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(height)}}}) {}
 }
 
+/* A quiet line or two under a setting, as screen readers read it too. */
+static void quiet_line(Clay_String said, Clay_ElementId id) {
+    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
+        CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
+    }
+}
+
 /* The photos' setting: a switch that keeps photos as taken, and what it
  * means. */
 static void originals(void) {
@@ -1383,11 +1391,7 @@ static void originals(void) {
     Clay_String said = on ? CLAY_STRING("Photos are sent as taken, with their size and location.")
                           : CLAY_STRING("Photos are made at most 2560 pixels on their longer side, "
                                         "and their location is removed.");
-    Clay_ElementId note = CLAY_ID("originals-said");
-    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, note);
-    CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
-        CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
-    }
+    quiet_line(said, CLAY_ID("originals-said"));
 }
 
 /* Where the chosen microphone's sound comes from. */
@@ -1400,11 +1404,7 @@ static void microphone_said(void) {
     case KIT_MIC_OTHER: said = CLAY_STRING("Records from the input named above."); break;
     default: said = CLAY_STRING("Records from the phone's own microphone, even with a headset connected."); break;
     }
-    Clay_ElementId note = CLAY_ID("microphone-said");
-    scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, note);
-    CLAY({.id = note, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
-        CLAY_TEXT(said, words(META, KIT_REGULAR, tone(KIT_QUIET)));
-    }
+    quiet_line(said, CLAY_ID("microphone-said"));
 }
 
 static void settings(void) {
@@ -1443,6 +1443,9 @@ static void settings(void) {
                 CLAY_TEXT(scene_string(said.chars + 8, (uint32_t)said.length - 8), words(META, KIT_REGULAR, tone(KIT_INK)));
             }
             originals();
+            if (S->version.length) {
+                quiet_line(text_of(S->version), CLAY_ID("version"));
+            }
         }
     }
 }
@@ -1577,7 +1580,7 @@ kit_section ui_section_key(uint32_t i) {
         key = key_word(key, pressing(KIT_DO_OLDER));
         break;
     default:
-        key = key_word(key_word(key_word(key, settings_open), S->bitrate), S->microphone);
+        key = key_text(key_word(key_word(key_word(key, settings_open), S->bitrate), S->microphone), S->version);
         key = key_word(key, pressing(KIT_DO_SETTINGS));
         key = key_word(key_word(key, mode(KIT_ORIGINALS)), pressing(KIT_DO_ORIGINALS));
         key = scene_key(key, &sections.below, sizeof sections.below);

@@ -55,7 +55,7 @@ const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
 const ORIGINALS_KEY = "tray.originals";
 const SYNC_TAG = "tray-upload";
-const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500};
+const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500, version: ""};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19;
@@ -238,6 +238,7 @@ function view() {
     destinations,
     status: app.status.text,
     statusError: app.status.error,
+    version: app.settings.version ? `tray ${app.settings.version}` : "",
     queue: app.entries.map((entry) => {
       const audio = entry.parts.filter((part) => part.kind === "audio");
       return {
@@ -355,8 +356,8 @@ async function refreshSettings() {
   try {
     const response = await fetch("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
-      const {bitrate, destinations, undo_seconds, discard_hold_ms} = await response.json();
-      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations,
+      const {bitrate, destinations, undo_seconds, discard_hold_ms, version} = await response.json();
+      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations, version,
                       ...(undo_seconds ? {undo_seconds} : {}), ...(discard_hold_ms ? {discard_hold_ms} : {})};
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
     }

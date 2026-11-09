@@ -295,7 +295,8 @@ The screen, top to bottom:
   discarded notes to the list; the phone remembers it from one launch to the next. With it
   off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
   was open, and an empty list says there are no open notes.
-- **Settings**: the microphone, the bitrate in use, and **Keep original photos**.
+- **Settings**: the microphone, the bitrate in use, and **Keep original photos**, then a
+  quiet line naming the service's version, such as `tray 2026.11.9`.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
 
