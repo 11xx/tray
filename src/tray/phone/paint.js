@@ -6,6 +6,9 @@
 //
 // The host sends, in order on one channel:
 //   {font: {family, url, weight}}, once, before anything is drawn;
+//   {images: [[handle, bitmap]]}, bitmaps the image commands name from
+//     then on, sent ahead of any request that draws them;
+//   {forget: [handle]}, images no command names any more;
 //   {id, content, tiles, dock}, a request: CONTENT, when present, the
 //     content's commands from now on ({copyCommands' fields, background,
 //     width, density, tile}); TILES, [{index, key}], the tiles to draw from
@@ -19,6 +22,7 @@ import {painting} from "./draw.js";
 
 let paint = null;
 let ready = null;
+const images = new Map();
 
 async function loadFont({family, url, weight}) {
   try {
@@ -27,7 +31,7 @@ async function loadFont({family, url, weight}) {
   } catch {
     // Offline before the font was ever cached: the platform's faces stand in.
   }
-  paint = painting(`${family}, sans-serif`);
+  paint = painting(`${family}, sans-serif`, images);
 }
 
 self.onmessage = async ({data}) => {
@@ -35,7 +39,18 @@ self.onmessage = async ({data}) => {
     ready = loadFont(data.font);
     return;
   }
+  if (data.images) {
+    for (const [handle, bitmap] of data.images) images.set(handle, bitmap);
+    return;
+  }
   await ready;
+  if (data.forget) {
+    for (const handle of data.forget) {
+      images.get(handle)?.close();
+      images.delete(handle);
+    }
+    return;
+  }
   const answer = paint.answer(data);
   const moved = answer.tiles.map((t) => t.bitmap);
   if (answer.dock) moved.push(answer.dock);

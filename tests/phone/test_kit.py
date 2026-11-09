@@ -150,9 +150,10 @@ def test_the_note_field_is_the_gap_the_canvas_leaves(node):
 def test_every_control_has_a_named_node(node):
     """Every control the module draws has a tree node with a button role
     and a name, and nothing else carries an action: each destination, the
-    record bar, Send, Retry and Discard of each refused or conflicting
-    entry, Handled and Settings. Rejects a control drawn on the canvas
-    alone."""
+    record bar, Send, the composer's tools and each part's remove, Retry
+    and Discard of each refused or conflicting entry, Handled, an opened
+    row's photos, Settings and its switch. Rejects a control drawn on the
+    canvas alone."""
     queue = [
         {"what": "buy oat milk", "when": "12:01", "state": "ready"},
         {
@@ -164,10 +165,23 @@ def test_every_control_has_a_named_node(node):
         },
         {"what": "x", "when": "12:03", "state": "refused", "error": "too large"},
     ]
+    attachments = [
+        {"kind": "audio", "duration": 42},
+        {"kind": "image", "image": 1},
+        {"kind": "image", "image": 2},
+    ]
+    recent = [{"text": "a note", "when": "12:00", "state": "open", "photos": 2}]
+    view = state(
+        queue=queue,
+        attachments=attachments,
+        recent=recent,
+        expanded=0,
+        photos=[3, 4],
+    )
     _, frame = run(
         node,
         [
-            {"state": state(queue=queue)},
+            {"state": view},
             {"layout": WIDTH},
             {"activate": "Settings"},
             {"layout": WIDTH},
@@ -179,17 +193,27 @@ def test_every_control_has_a_named_node(node):
         (3, "karst"),
         (2, "Start recording"),
         (2, "Send"),
+        (3, "Link recordings to this note"),
+        (2, "Add photos"),
+        (2, "Take a photo"),
+        (2, "Remove recording 1, 0:42"),
+        (2, "Remove photo 1"),
+        (2, "Remove photo 2"),
         (2, "Retry Voice note 0:12"),
         (2, "Discard Voice note 0:12"),
         (2, "Retry x"),
         (2, "Discard x"),
         (3, "Show handled notes"),
+        (2, "a note"),
+        (2, "Photo 1 of 2"),
+        (2, "Photo 2 of 2"),
         (2, "Settings"),
+        (3, "Keep original photos"),
     }
     for n in frame["tree"]:
         assert n["name"].strip() and n["w"] >= 1 and n["h"] >= 1, n
         if n["role"] in (2, 3):
-            assert n["h"] >= 48, n
+            assert n["h"] >= 48 and n["w"] >= 48, n
     settings = node_named(frame, "Settings")
     assert settings["flags"] & 2  # expanded
     assert frame["fields"][1][2] > 0  # the microphone picker is shown
@@ -674,3 +698,39 @@ def test_a_recent_row_is_a_disclosure_named_by_its_first_line(node):
     assert node_named(opened, "(loading)")["role"] == 7
     assert not [n for n in opened["tree"] if n["name"] == "Show older items"]
     assert node_named(ended, "Loading older items")["flags"] & 8
+
+
+def test_a_photo_is_an_image_command_whose_hash_follows_its_handle(node):
+    """The composer's photos are image commands naming their thumbnails'
+    handles, drawn square in the order they joined, and the tools are icon
+    commands; a photo whose thumbnail changes handle changes its command's
+    hash, and so the key of every tile it lies in, while the icons' stay.
+    Rejects thumbnails a tile keeps after their image changed."""
+    photos = [{"kind": "image", "image": 7}, {"kind": "image", "image": 8}]
+    first, second = run(
+        node,
+        [
+            {"state": state(attachments=photos)},
+            {"layout": WIDTH},
+            {"state": state(attachments=[photos[0], {"kind": "image", "image": 9}])},
+            {"layout": WIDTH},
+        ],
+    )
+    images = [c for c in first["content"]["commands"] if c["kind"] == 7]
+    assert [c["image"] for c in images] == [7, 8]
+    assert all(c["w"] == c["h"] >= 80 for c in images)
+    icons = [c["icon"] for c in first["content"]["commands"] if c["kind"] == 6]
+    assert {1, 2, 3, 4} <= set(icons)  # link, photo, camera, remove
+
+    def drawn_images(record):
+        return [c for c in record["content"]["commands"] if c["kind"] == 7]
+
+    kept, changed = (c["hash"] for c in drawn_images(first))
+    assert [c["image"] for c in drawn_images(second)] == [7, 9]
+    now_kept, now_changed = (c["hash"] for c in drawn_images(second))
+    assert now_kept == kept and now_changed != changed
+    icon_hashes = [
+        [c["hash"] for c in r["content"]["commands"] if c["kind"] == 6]
+        for r in (first, second)
+    ]
+    assert icon_hashes[0] == icon_hashes[1]

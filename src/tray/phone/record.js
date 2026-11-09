@@ -101,8 +101,8 @@ export function prepareMeter() {
   else setTimeout(make);
 }
 
-/** One voice capture, its chunks written to the queue entry ID as they
- *  arrive. */
+/** One voice capture, its chunks written to the queue as they arrive, for
+ *  a voice note of its own or a part of the draft. */
 export class Recording {
   #recorder;
   #stream;
@@ -123,12 +123,13 @@ export class Recording {
     this.id = id;
   }
 
-  /** Starts recording the entry {id, hint, created} at BITRATE. */
-  static async start({id, hint, created, bitrate}) {
+  /** Starts recording {id, hint, created} at BITRATE: a voice note, or
+   *  with INTO "draft" a part of the note being composed. */
+  static async start({id, hint, created, bitrate, into = null}) {
     const recording = new Recording(id);
     const stream = await navigator.mediaDevices.getUserMedia({audio: await micConstraints()});
     try {
-      await recording.#begin(stream, {id, hint, created, bitrate});
+      await recording.#begin(stream, {id, hint, created, bitrate, into});
     } catch (error) {
       stream.getTracks().forEach((track) => track.stop());
       await recording.#release();
@@ -138,9 +139,9 @@ export class Recording {
     return recording;
   }
 
-  async #begin(stream, {id, hint, created, bitrate}) {
+  async #begin(stream, {id, hint, created, bitrate, into}) {
     this.#stream = stream;
-    await beginVoice({id, hint, created});
+    await beginVoice({id, hint, created, into});
     // Held until the entry is finished, so recover() leaves it alone.
     await new Promise((held) => {
       navigator.locks.request(recordingLock(id), () => {
@@ -198,7 +199,8 @@ export class Recording {
     return Math.sqrt(sum / samples.length);
   }
 
-  /** Stops recording and resolves to the finished queue entry. */
+  /** Stops recording and resolves to the finished queue entry or draft
+   *  part, or null when nothing was recorded. */
   async stop() {
     const duration = Math.round(this.elapsed() / 1000);
     // A recorder whose input went away has stopped on its own.

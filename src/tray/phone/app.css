@@ -162,9 +162,12 @@ body[data-keyboard] #tree .dock {
   border-radius: 16px;
 }
 
+/* The tool row and Send lie right under the field: brought into view above
+   the keyboard, the field brings them with it. */
 #text {
   padding: 14px 16px;
   resize: none;
+  scroll-margin-bottom: 64px;
 }
 
 #text::placeholder {
@@ -195,4 +198,109 @@ body[data-keyboard] #tree .dock {
 #mic-choice[hidden] {
   display: block;
   visibility: hidden;
+}
+
+/* The camera's viewfinder and a photo shown whole lie over everything, in
+   the dark theme's colours whatever the phone's, as a picture is judged
+   best against dark surroundings. */
+#camera, #viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #0e1813;
+  color: #e4eee8;
+}
+
+#camera[hidden], #viewer[hidden] {
+  display: none;
+}
+
+
+#camera {
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+
+#viewfinder {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+/* A photo taken dims the picture for a moment; without motion it is
+   instant. */
+#camera[data-shot] #viewfinder {
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #viewfinder {
+    transition: opacity 120ms ease-out;
+  }
+}
+
+/* Close, the shutter and Switch along the bottom, where a thumb rests. */
+#camera-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  justify-items: center;
+  padding: 24px 20px calc(28px + env(safe-area-inset-bottom));
+}
+
+#camera-close, #camera-switch, #viewer-close {
+  width: 56px;
+  height: 56px;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  border-radius: 28px;
+  color: inherit;
+  background: #2b3d35;
+  cursor: pointer;
+}
+
+#camera-close svg, #camera-switch svg, #viewer-close svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+#camera-close { justify-self: start; }
+#camera-switch { justify-self: end; }
+#camera-switch[hidden] { display: block; visibility: hidden; }
+
+/* The shutter: a ring with a disc in it, which darkens as it is pressed. */
+#shutter {
+  width: 80px;
+  height: 80px;
+  margin: 0;
+  padding: 0;
+  border: 4px solid #e4eee8;
+  border-radius: 40px;
+  background: #e4eee8;
+  box-shadow: inset 0 0 0 4px #0e1813;
+  cursor: pointer;
+}
+
+#shutter:active, #camera-close:active, #camera-switch:active, #viewer-close:active {
+  background: #a1b5ab;
+}
+
+#camera button:focus-visible, #viewer button:focus-visible {
+  outline: 3px solid #f2d34a;
+  outline-offset: 3px;
+}
+
+#viewer-image {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#viewer-close {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
 }

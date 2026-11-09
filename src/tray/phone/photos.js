@@ -1,0 +1,128 @@
+// Photos on the page's side: the photo worker (encode.js) that makes parts
+// and thumbnails, the handles thumbnails are drawn by (host.js's images),
+// and the full-screen view of a photo, which Back closes.
+
+import {GRID, GRID_STROKE, ICONS} from "./draw.js";
+
+/** A thumbnail's side in pixels: a composer tile or an expanded row's photo
+ *  at a phone's density, about 100 CSS pixels at 3.5. */
+export const THUMB = 360;
+
+let worker = null;
+let asked = 0;
+const waiting = new Map();
+let handles = 0;
+
+function encoder() {
+  if (worker === null) {
+    worker = new Worker(new URL("./encode.js", import.meta.url), {type: "module"});
+    worker.onmessage = ({data}) => {
+      const answer = waiting.get(data.id);
+      waiting.delete(data.id);
+      if (data.error === null) answer?.resolve(data);
+      else answer?.reject(new Error(data.error));
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      for (const answer of waiting.values()) answer.reject(new Error("the photo worker stopped"));
+      waiting.clear();
+      worker = null;
+    };
+  }
+  return worker;
+}
+
+function ask(message) {
+  const id = ++asked;
+  return new Promise((resolve, reject) => {
+    waiting.set(id, {resolve, reject});
+    encoder().postMessage({...message, id, thumb: THUMB});
+  });
+}
+
+/** A new handle for a thumbnail. */
+export const handle = () => ++handles;
+
+/** FILE, an image Blob or ImageBitmap, made a part: {part: {blob, type,
+ *  sha256, size, width, height}, thumb}, kept as taken with KEEP. */
+export const make = (file, keep) => ask({file, keep});
+
+/** The thumbnail of a part's photo BLOB. */
+export const thumbOf = async (held) => (await ask({held})).thumb;
+
+/** The thumbnail of the photo at URL. */
+export const thumbAt = async (url) => (await ask({url})).thumb;
+
+/** Holds keyboard focus inside DIALOG while it is shown: Tab from its
+ *  last control goes to its first, and Shift Tab back. The page under it
+ *  is left as it is, as making it inert would restyle every element of it
+ *  in one frame; the dialog covers it, takes every tap, and is aria-modal
+ *  for screen readers. */
+export function holdFocus(dialog) {
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Tab") return;
+    const controls = [...dialog.querySelectorAll("button")].filter((b) => b.checkVisibility());
+    const at = controls.indexOf(document.activeElement);
+    const next = at + (event.shiftKey ? -1 : 1);
+    if (at >= 0 && next >= 0 && next < controls.length) return;
+    event.preventDefault();
+    controls.at(event.shiftKey ? -1 : 0)?.focus();
+  });
+}
+
+/** ICON (draw.js's ICONS) as an SVG element, for controls the page draws
+ *  itself. */
+export function iconSvg(icon) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${GRID} ${GRID}`);
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[icon]);
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", String(GRID_STROKE));
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
+const REMOVE = 4;
+
+// The full-screen view
+
+let viewing = null; // {back: the element focus returns to}
+
+function closeView() {
+  const viewer = document.getElementById("viewer");
+  if (viewing === null) return;
+  viewer.hidden = true;
+  document.getElementById("viewer-image").removeAttribute("src");
+  const {back} = viewing;
+  viewing = null;
+  requestAnimationFrame(() => setTimeout(() => back?.focus?.()));
+}
+
+/** Shows the photo at URL full screen, named NAME, until Back, Escape or
+ *  its close control. */
+export function viewPhoto(url, name) {
+  const viewer = document.getElementById("viewer");
+  const image = document.getElementById("viewer-image");
+  const close = document.getElementById("viewer-close");
+  if (!close.firstChild) {
+    close.append(iconSvg(REMOVE));
+    close.addEventListener("click", () => history.back());
+    viewer.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") history.back();
+    });
+    window.addEventListener("popstate", closeView);
+    holdFocus(viewer);
+  }
+  if (viewing === null) history.pushState({photo: true}, "");
+  viewing ??= {back: document.activeElement};
+  image.alt = name;
+  image.src = url;
+  viewer.setAttribute("aria-label", name);
+  viewer.hidden = false;
+  requestAnimationFrame(() => setTimeout(() => viewing !== null && close.focus()));
+}

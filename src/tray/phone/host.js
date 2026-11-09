@@ -51,6 +51,12 @@
 // and a screen reader's alike, and the window holds the rows a reach
 // beyond it.
 //
+// Images, a photo's thumbnail, reach the drawing as bitmaps the app hands
+// over by handle ahead of the state that names them, moved to the worker,
+// which keeps each until the app lets it go: a copy would cost the page's
+// main thread a frame. A page drawing on its own keeps the images handed
+// over since; those it handed the lost worker draw as empty tiles.
+//
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the theme changes, or a control is pressed or activated.
 
@@ -182,6 +188,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     }
   };
   const dockRenderer = dock.getContext("bitmaprenderer");
+  const images = new Map(); // handle -> the bitmap, while the page draws on its own
+  const handed = new Set(); // the handles the worker holds
   let pressing = null; // the timer that draws a control pressed
   let pressed = false;
   let tallest = {width: 0, height: 0};
@@ -495,7 +503,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   function drawHere(why) {
     if (local !== null) return;
     painter.terminate();
-    local = painting(family);
+    local = painting(family, images);
     resend = true;
     drawn = {look: "", hashes: new Uint32Array(0)};
     onTrouble(`Drawing on the page: ${why}`);
@@ -652,5 +660,20 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     },
     /** The layout error code, 0 when none. */
     error: () => kit.kit_error(),
+    /** Hands over BITMAP, which the state may name by HANDLE from now on. */
+    addImage(handle, bitmap) {
+      if (local !== null) {
+        images.set(handle, bitmap);
+        return;
+      }
+      handed.add(handle);
+      painter.postMessage({images: [[handle, bitmap]]}, [bitmap]);
+    },
+    /** Lets the image HANDLE go: no state names it any more. */
+    forgetImage(handle) {
+      images.get(handle)?.close();
+      images.delete(handle);
+      if (handed.delete(handle) && local === null) painter.postMessage({forget: [handle]});
+    },
   };
 }

@@ -73,7 +73,11 @@ def test_every_module_is_preloaded():
     a module added to the page that loads late."""
     page = (PHONE / "index.html").read_text()
     preloaded = set(re.findall(r'<link rel="modulepreload" href="/([^"]+)">', page))
-    modules = {path.name for path in PHONE.glob("*.js")} - {"sw.js", "paint.js"}
+    modules = {path.name for path in PHONE.glob("*.js")} - {
+        "sw.js",
+        "paint.js",
+        "encode.js",
+    }
     assert preloaded == modules
     assert '<link rel="preload" href="/tray.wasm" as="fetch"' in page
 

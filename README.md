@@ -29,9 +29,10 @@ procedure agents follow.
 
 `tray serve` takes notes from the phone over HTTP on loopback, each recording or photo uploaded
 by its digest before the note that holds it, and transcribes recordings with `ai-transcribe`.
-It also serves the phone app, an installable web app that records voice notes, takes typed or
-shared text, queues every capture on the phone until the service has it, and shows the open
-notes as they change, each one readable whole, with the handled ones a toggle away.
+It also serves the phone app, an installable web app that composes a note of typed or shared
+text, recordings and photos from the gallery or its own camera, queues every note on the
+phone until the service has it, and shows the open notes as they change, each one readable
+whole, photos and transcripts included, with the handled ones a toggle away.
 `tailscale serve` publishes it on the tailnet, where only the logins in `allowed_logins` get
 in. Install it as user units, with a daily purge, and publish it:
 
@@ -48,7 +49,7 @@ The phone app's screen is a C module laid out by [Clay](https://github.com/nicba
 drawn on canvases by a worker, off the page's main thread: the content in tiles that the browser
 scrolls natively with the text box, and the dock on a layer fixed over it. The recent list is
 built only near the viewport, however long it grows. JavaScript keeps the data and does the
-recording and uploads.
+recording, the camera and the uploads; another worker decodes and encodes photos.
 On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
 how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
 `scripts/phone_actions.py` what each discrete action costs the main thread. The C sources

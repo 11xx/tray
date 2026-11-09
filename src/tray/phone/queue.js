@@ -1,20 +1,29 @@
-// The upload queue in IndexedDB, shared by the page and the service worker.
+// The upload queue and the composer's draft in IndexedDB, shared by the
+// page and the service worker.
 //
-// An entry is one capture waiting for its receipt:
-//   {id, kind: "voice" | "text", blob | text, hint, created, duration,
-//    sha256, state, error}
-// with state one of
-//   recording  chunks are still arriving in the chunks store;
+// An entry is one note waiting for its receipt:
+//   {id, text, hint, created, parts, state, error}
+// each part {kind: "audio" | "image", type, blob, sha256, size, duration,
+// width, height}, with state one of
+//   recording  a recording's chunks are still arriving in the chunks store;
 //   ready      waiting to upload (error holds the last failed attempt);
-//   conflict   the service holds a different body under this ID;
+//   conflict   the service holds a different note under this ID;
 //   refused    the service refused it (error holds why).
 // A recording's chunks are written as they arrive, so a page that dies
-// mid-recording leaves what it recorded; finish() assembles them into the
-// entry's Blob.
+// mid-recording leaves what it recorded; finish() assembles them into its
+// part's Blob.
+//
+// The draft is the note being composed: its text and Link, under the key
+// "note", and each part under "part:<id>", in the order they joined. A
+// recording made into the draft is one of its parts, state "recording"
+// until finished, so a killed app loses neither what was typed nor what
+// was recorded or picked.
 
 const DB = "tray";
 const ENTRIES = "entries";
 const CHUNKS = "chunks";
+const DRAFT = "draft";
+const NOTE = "note";
 export const VOICE_TYPE = "audio/webm;codecs=opus";
 // Every change to the queue is announced here, so each open page and the
 // service worker see the others' changes.
@@ -25,10 +34,12 @@ const channel = new BroadcastChannel(CHANNEL);
 
 function db() {
   opened ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 1);
+    const request = indexedDB.open(DB, 2);
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(ENTRIES, {keyPath: "id"});
-      request.result.createObjectStore(CHUNKS, {keyPath: ["id", "seq"]});
+      const names = request.result.objectStoreNames;
+      if (!names.contains(ENTRIES)) request.result.createObjectStore(ENTRIES, {keyPath: "id"});
+      if (!names.contains(CHUNKS)) request.result.createObjectStore(CHUNKS, {keyPath: ["id", "seq"]});
+      if (!names.contains(DRAFT)) request.result.createObjectStore(DRAFT, {keyPath: "key"});
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -56,6 +67,8 @@ async function transact(names, mode, work) {
 }
 
 const chunkRange = (id) => IDBKeyRange.bound([id, 0], [id, Infinity]);
+const partKey = (id) => `part:${id}`;
+const PARTS = IDBKeyRange.bound("part:", "part;", false, true);
 
 function changed() {
   channel.postMessage({type: "queue"});
@@ -67,19 +80,35 @@ export async function sha256(blob) {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** ENTRY as a note with parts: an entry stored as a voice or text capture
+ *  is read as the note it stands for. */
+function asNote(entry) {
+  if (!entry || entry.parts) return entry;
+  const voice = entry.kind === "voice";
+  const parts = voice && entry.blob
+    ? [{kind: "audio", type: VOICE_TYPE, blob: entry.blob, sha256: entry.sha256, size: entry.blob.size,
+        duration: entry.duration}]
+    : [];
+  return {id: entry.id, text: voice ? "" : entry.text, hint: entry.hint, created: entry.created, parts,
+          state: entry.state, error: entry.error};
+}
+
 /** Every entry, oldest first. */
 export async function list() {
-  return transact([ENTRIES], "readonly", (entries) => done(entries.getAll()));
+  return (await transact([ENTRIES], "readonly", (entries) => done(entries.getAll()))).map(asNote);
 }
 
 export async function get(id) {
-  return transact([ENTRIES], "readonly", (entries) => done(entries.get(id)));
+  return asNote(await transact([ENTRIES], "readonly", (entries) => done(entries.get(id))));
 }
 
+/** Takes the entry ID out of the queue, or the recording ID out of the
+ *  draft, with any chunks it left. */
 export async function remove(id) {
-  await transact([ENTRIES, CHUNKS], "readwrite", (entries, chunks) => {
+  await transact([ENTRIES, CHUNKS, DRAFT], "readwrite", (entries, chunks, draft) => {
     entries.delete(id);
     chunks.delete(chunkRange(id));
+    draft.delete(partKey(id));
   });
   changed();
 }
@@ -87,59 +116,80 @@ export async function remove(id) {
 /** Applies CHANGES to the entry ID, if it is still queued. */
 export async function update(id, changes) {
   await transact([ENTRIES], "readwrite", async (entries) => {
-    const entry = await done(entries.get(id));
+    const entry = asNote(await done(entries.get(id)));
     if (entry) entries.put({...entry, ...changes});
   });
   changed();
 }
 
+/** Queues the note {id, text, hint, created, parts}, ready to upload. */
+export async function addNote({id, text = "", hint = null, created, parts = []}) {
+  await transact([ENTRIES], "readwrite", (entries) => {
+    entries.add({id, text, hint, created, parts, state: "ready", error: null});
+  });
+  changed();
+}
+
 /** Queues typed or shared TEXT, ready to upload. */
-export async function addText({id, text, hint, created}) {
-  const sha = await sha256(new Blob([text]));
+export function addText({id, text, hint, created}) {
+  return addNote({id, text, hint, created});
+}
+
+/** Opens a recording whose chunks are about to arrive: a voice note of its
+ *  own, or, INTO the draft, a part of the note being composed. */
+export async function beginVoice({id, hint, created, into = null}) {
+  if (into === "draft") {
+    await transact([DRAFT], "readwrite", (draft) => {
+      draft.put({key: partKey(id), id, kind: "audio", type: VOICE_TYPE, state: "recording", created,
+                 at: Date.now()});
+    });
+    return;
+  }
   await transact([ENTRIES], "readwrite", (entries) => {
-    entries.add({id, kind: "text", text, hint, created, duration: null, sha256: sha,
-                 state: "ready", error: null});
+    entries.add({id, text: "", hint, created, parts: [], state: "recording", error: null});
   });
   changed();
 }
 
-/** Opens a voice entry whose chunks are about to arrive. */
-export async function beginVoice({id, hint, created}) {
-  await transact([ENTRIES], "readwrite", (entries) => {
-    entries.add({id, kind: "voice", blob: null, hint, created, duration: null, sha256: null,
-                 state: "recording", error: null});
-  });
-  changed();
-}
-
-/** Stores one recorded chunk of the voice entry ID. */
+/** Stores one recorded chunk of the recording ID. */
 export async function addChunk(id, seq, blob) {
   await transact([CHUNKS], "readwrite", (chunks) => {
     chunks.put({id, seq, blob, at: Date.now()});
   });
 }
 
-/** Assembles the voice entry ID from its chunks and marks it ready. DURATION
- *  is whole seconds; when it is null, as for a recording its page did not
- *  live to stop, it is the time from creation to the last chunk. An entry
- *  with no audio at all is dropped. */
+/** Assembles the recording ID from its chunks: its voice note becomes
+ *  ready, or its draft part is finished. DURATION is whole seconds; when it
+ *  is null, as for a recording its page did not live to stop, it is the
+ *  time from its start to the last chunk. A recording with no audio at all
+ *  is dropped. Answers the finished entry or draft part, or null. */
 export async function finish(id, duration = null) {
-  const parts = await transact([CHUNKS], "readonly", (chunks) => done(chunks.getAll(chunkRange(id))));
-  if (parts.length === 0 || parts.every((part) => part.blob.size === 0)) {
-    await remove(id);
-    return null;
-  }
-  const blob = new Blob(parts.map((part) => part.blob), {type: VOICE_TYPE});
-  const sha = await sha256(blob);
+  const chunks = await transact([CHUNKS], "readonly", (store) => done(store.getAll(chunkRange(id))));
+  const empty = chunks.length === 0 || chunks.every((chunk) => chunk.blob.size === 0);
+  const blob = empty ? null : new Blob(chunks.map((chunk) => chunk.blob), {type: VOICE_TYPE});
+  const sha = blob ? await sha256(blob) : null;
   let finished = null;
-  await transact([ENTRIES, CHUNKS], "readwrite", async (entries, chunks) => {
+  await transact([ENTRIES, CHUNKS, DRAFT], "readwrite", async (entries, store, draft) => {
+    const elapsed = (created) => Math.max(0, Math.round((chunks.at(-1).at - Date.parse(created)) / 1000));
     const entry = await done(entries.get(id));
-    if (!entry || entry.state !== "recording") return;
-    const elapsed = (parts.at(-1).at - Date.parse(entry.created)) / 1000;
-    finished = {...entry, blob, sha256: sha, state: "ready",
-                duration: duration ?? Math.max(0, Math.round(elapsed))};
-    entries.put(finished);
-    chunks.delete(chunkRange(id));
+    const held = entry ? null : await done(draft.get(partKey(id)));
+    if (entry?.state === "recording") {
+      if (empty) entries.delete(id);
+      else {
+        const part = {kind: "audio", type: VOICE_TYPE, blob, sha256: sha, size: blob.size,
+                      duration: duration ?? elapsed(entry.created)};
+        finished = {...entry, parts: [part], state: "ready"};
+        entries.put(finished);
+      }
+    } else if (held?.state === "recording") {
+      if (empty) draft.delete(partKey(id));
+      else {
+        finished = {...held, blob, sha256: sha, size: blob.size, state: "ready",
+                    duration: duration ?? elapsed(held.created)};
+        draft.put(finished);
+      }
+    }
+    store.delete(chunkRange(id));
   });
   changed();
   return finished;
@@ -149,12 +199,63 @@ export async function finish(id, duration = null) {
 export const recordingLock = (id) => `tray-recording:${id}`;
 
 /** Finishes every recording no page is still making, keeping what a page
- *  that died mid-recording had written. */
+ *  that died mid-recording had written, whether a voice note or a part of
+ *  the draft. */
 export async function recover() {
-  for (const entry of await list()) {
-    if (entry.state !== "recording") continue;
-    await navigator.locks.request(recordingLock(entry.id), {ifAvailable: true}, async (lock) => {
-      if (lock) await finish(entry.id);
+  const draft = await draftParts();
+  const recording = [...(await list()), ...draft].filter((held) => held.state === "recording");
+  for (const {id} of recording) {
+    await navigator.locks.request(recordingLock(id), {ifAvailable: true}, async (lock) => {
+      if (lock) await finish(id);
     });
   }
+}
+
+// The draft
+
+async function draftParts() {
+  const parts = await transact([DRAFT], "readonly", (draft) => done(draft.getAll(PARTS)));
+  return parts.sort((a, b) => a.at - b.at);
+}
+
+/** The draft: {text, linked, parts}, its finished parts in the order they
+ *  joined. */
+export async function loadDraft() {
+  const note = await transact([DRAFT], "readonly", (draft) => done(draft.get(NOTE)));
+  const parts = (await draftParts()).filter((part) => part.state !== "recording");
+  return {text: note?.text ?? "", linked: note?.linked ?? false, parts};
+}
+
+/** Keeps the draft's TEXT and LINKED. */
+export async function saveDraft({text, linked}) {
+  await transact([DRAFT], "readwrite", (draft) => draft.put({key: NOTE, text, linked}));
+}
+
+/** Adds PART, {id, kind, type, blob, sha256, size, duration, width,
+ *  height}, to the draft. */
+export async function addDraftPart(part) {
+  await transact([DRAFT], "readwrite", (draft) => draft.put({...part, key: partKey(part.id), state: "ready",
+                                                                at: part.at ?? Date.now()}));
+}
+
+/** Takes the part ID out of the draft. */
+export async function removeDraftPart(id) {
+  await transact([DRAFT], "readwrite", (draft) => draft.delete(partKey(id)));
+}
+
+/** Queues the draft as the note {id, hint, created} with TEXT and the
+ *  draft's parts whose IDs are PARTS, in that order, and empties the draft,
+ *  in one transaction: the note is queued and the draft gone together, or
+ *  neither. A recording still being made into the draft stays in it. */
+export async function sendDraft({id, text, hint, created, parts: ids}) {
+  await transact([ENTRIES, DRAFT], "readwrite", async (entries, draft) => {
+    const held = new Map((await done(draft.getAll(PARTS))).map((part) => [part.id, part]));
+    const parts = ids.map((partId) => held.get(partId)).filter((part) => part?.state === "ready")
+      .map(({kind, type, blob, sha256: sha, size, duration, width, height}) =>
+        ({kind, type, blob, sha256: sha, size, duration, width, height}));
+    entries.add({id, text, hint, created, parts, state: "ready", error: null});
+    for (const part of held.values()) if (part.state !== "recording") draft.delete(part.key);
+    draft.put({key: NOTE, text: "", linked: false});
+  });
+  changed();
 }

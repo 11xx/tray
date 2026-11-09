@@ -57,9 +57,10 @@ def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
     blob = p.browser.evaluate(
         """import('/queue.js').then(async (q) => {
              const [entry] = await q.list();
-             const head = new Uint8Array(await entry.blob.slice(0, 4).arrayBuffer());
-             return {sha: await q.sha256(entry.blob), size: entry.blob.size,
-                     head: [...head], recorded: entry.sha256};
+             const [part] = entry.parts;
+             const head = new Uint8Array(await part.blob.slice(0, 4).arrayBuffer());
+             return {sha: await q.sha256(part.blob), size: part.blob.size,
+                     head: [...head], recorded: part.sha256};
            })"""
     )
     assert blob["head"] == EBML and blob["size"] > 1000

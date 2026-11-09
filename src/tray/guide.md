@@ -213,20 +213,36 @@ The screen, top to bottom:
 
 - **What is waiting**: "Nothing waiting", or how many captures wait to upload or need a
   decision.
-- **The text box** and **Send**: a typed note. The line beside Send says what just happened.
+- **The composer**: the note being written. Above the text box are the parts it holds:
+  each recording as a pill with its length, and the photos in a grid, each with a control
+  that takes it out. Under the text box are three tools and **Send**:
+  - **Link** (a toggle): while it is on, the dock's Record says it records into the note,
+    and a stopped recording joins the composer instead of being sent; while it is off, a
+    recording is a voice note of its own, sent at once. Link turns off after Send.
+  - **Photo**: the phone's picker, for one photo or several, which join the composer.
+  - **Camera**: the camera's viewfinder over the whole screen, the rear camera first, with
+    Close, the shutter and, on a phone with two cameras, Switch. Each photo taken joins the
+    composer. Where the app cannot use the camera, or it is refused, the phone's own camera
+    app takes the photo, and the app says so.
+
+  Send makes one note of the text and every part, and is ready whenever the composer
+  holds either. The line under the tools says what just happened. The composer is kept
+  on the phone as it changes, so a reload or a closed app finds it as it was.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   with its state, and Retry and Discard for one the service refused or holds differently.
-- **Recent**: the 20 newest open notes, each on two lines: its first line or "(transcribing)",
-  then its time, what it holds (voice or text, or the source for others), duration,
+- **Recent**: the 20 newest open notes, each on two lines: its first line or what stands in
+  for it, such as "(transcribing)" or "(2 photos)", then its time, what it holds (its
+  recordings' lengths and its photos' count, "text", or the source for others),
   destination, targets and triage note, cut to the line, and its state. Tapping a note opens
-  it in place to its whole text and transcripts, wrapped, with its date and time, source,
-  duration, destination, state, targets and triage note; tapping its date folds it again, and
-  one note is open at a time. **Show older items** follows the list while older notes remain,
-  20 at a time, as far back as they go. **Handled**, beside the heading, is a toggle that adds
-  the filed, done and discarded notes to the list; the phone remembers it from one launch to
-  the next. With it off, a note triaged anywhere leaves the list as soon as the store has it,
-  closing it if it was open, and an empty list says there are no open notes.
-- **Settings**: the microphone and the bitrate in use.
+  it in place to its whole text, each recording's transcript and its photos, with its date
+  and time, destination, state, targets and triage note; tapping its date folds it again,
+  and one note is open at a time. A photo opens over the whole screen, and Back closes it.
+  **Show older items** follows the list while older notes remain, 20 at a time, as far back
+  as they go. **Handled**, beside the heading, is a toggle that adds the filed, done and
+  discarded notes to the list; the phone remembers it from one launch to the next. With it
+  off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
+  was open, and an empty list says there are no open notes.
+- **Settings**: the microphone, the bitrate in use, and **Keep original photos**.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
 
@@ -256,22 +272,33 @@ none. The Settings picker overrides this, per device, and remembers the choice.
 **Recording.** Voice notes are Opus in WebM at `bitrate`. Recording continues with the screen
 off or the app in the background; the app keeps the screen awake while it is in front.
 
+**Photos.** A photo is decoded on the phone with the orientation it records applied, and
+encoded again as JPEG at quality 0.85, at most 2560 pixels on its longer side; encoding
+keeps only its pixels, so its location and camera details are gone. With **Keep original
+photos** on, a JPEG, PNG or WebP photo goes as it was taken, and a photo of another type is
+encoded all the same. Its thumbnail comes from the decoded photo. The viewfinder takes the
+camera's own still where the browser can, else the frame it shows, and it holds the camera
+only while it is open and the app is in front.
+
 **Live.** While it is in front, the app listens to `GET /events` and fetches the list again,
 and the open item, whenever the store's generation moves, whenever the stream reconnects and
 whenever the app comes back to the front. A transcript that lands, an item triaged from a
 shell or a note edited in Emacs shows without a reload. In the background the app closes the
 stream, so its heartbeat does not keep the phone's radio awake, and at rest it runs nothing.
 
-**Queue.** Every capture is stored on the phone first, with its ID, hint, time, duration and
-SHA-256, and a voice note is written as it is recorded, so a closed app keeps what it had
-recorded. Uploading a capture puts its recording's blob, then its note's manifest. A capture
-leaves the queue only when the note's receipt carries the digest of the manifest sent.
+**Queue.** Every note is stored on the phone first, with its ID, hint, time, text and
+parts, each part's bytes, type, length or size and SHA-256, and a recording is written as it
+is recorded, so a closed app keeps what it had recorded. Uploading a note asks the service,
+part by part, whether it holds the blob, puts each it lacks, then puts the note's manifest;
+a manifest answered 422 puts the blobs it names and goes again. A failed part is put again
+on the next attempt without the parts before it. A note leaves the queue only when its
+receipt carries the digest of the manifest sent.
 Uploads run when the app opens, when the phone comes back online, after each capture, and
 through Background Sync while the app is closed. A capture the service holds differently
 under its ID is marked `conflict`, and one it refuses is marked `refused` with the reason;
 both stay until retried or discarded. Anything else, an unreachable service included, is
-tried again later. The app opens from the phone's own copy, offline too, and an updated app
-shows from the next open.
+tried again later, each note on its own. The app opens from the phone's own copy, offline
+too, and an updated app shows from the next open.
 
 ## Emacs
 

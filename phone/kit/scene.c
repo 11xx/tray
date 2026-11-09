@@ -111,13 +111,17 @@ typedef struct store {
 static store stores[2];
 static uint32_t shown_store; /* the store the host reads */
 
-/* A scene_line's text: its start that reaches past the layout's width, or
- * all of it, and that start's width. */
+/* What a custom element draws: a scene_line's text, its start that
+ * reaches past the layout's width, or all of it, and that start's width;
+ * or a scene_icon's icon, or a scene_image's image, in SIZE and FONT. */
 typedef struct line_text {
+    uint32_t kind; /* KIT_TEXT, KIT_ICON or KIT_IMAGE */
     Clay_String text;
     float width;
     Clay_Color color;
     uint16_t size, font;
+    uint32_t handle; /* the icon or the image */
+    float radius;
 } line_text;
 
 static struct {
@@ -377,9 +381,28 @@ void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
         end = 0;
     }
     line_text *l = &scene.lines[scene.line_count++];
-    *l = (line_text){scene_string(text.chars, end), width, config.textColor, config.fontSize, config.fontId};
+    *l = (line_text){KIT_TEXT, scene_string(text.chars, end), width, config.textColor, config.fontSize, config.fontId};
     CLAY({.layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, width), CLAY_SIZING_FIXED(height)}},
           .custom = {.customData = l}}) {}
+}
+
+/* A custom element W by H drawing what L says. */
+static void drawn_box(line_text l, float w, float h) {
+    if (scene.line_count == MAX_LINES) {
+        fail(KIT_ERROR_TREE);
+        return;
+    }
+    line_text *at = &scene.lines[scene.line_count++];
+    *at = l;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(w), CLAY_SIZING_FIXED(h)}}, .custom = {.customData = at}}) {}
+}
+
+void scene_icon(uint32_t icon, float size, Clay_Color color) {
+    drawn_box((line_text){.kind = KIT_ICON, .color = color, .handle = icon}, size, size);
+}
+
+void scene_image(uint32_t handle, float w, float h, float radius, Clay_Color color) {
+    drawn_box((line_text){.kind = KIT_IMAGE, .color = color, .handle = handle, .radius = radius}, w, h);
 }
 
 /* The tree and the fields --------------------------------------------------- */
@@ -542,8 +565,20 @@ static void emit_all(Clay_RenderCommandArray commands) {
         }
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM: {
             const line_text *l = r->renderData.custom.customData;
-            Clay_StringSlice text = {.length = l->text.length, .chars = l->text.chars};
-            emit_text(box, text, l->color, l->size, weight_of(l->font), l->width, true);
+            if (l->kind == KIT_TEXT) {
+                Clay_StringSlice text = {.length = l->text.length, .chars = l->text.chars};
+                emit_text(box, text, l->color, l->size, weight_of(l->font), l->width, true);
+                break;
+            }
+            kit_command *c = emit(l->kind, box);
+            if (c != NULL && l->kind == KIT_ICON) {
+                c->color = rgba(l->color);
+                c->icon = l->handle;
+            } else if (c != NULL) {
+                c->color = rgba(l->color);
+                c->radius = l->radius;
+                c->image = l->handle;
+            }
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
@@ -559,13 +594,13 @@ static void emit_all(Clay_RenderCommandArray commands) {
 }
 
 /* Gives each of P's commands its hash: of its words but the text's
- * address, and of the text's bytes. */
+ * address, of the text's bytes, and of an image's handle. */
 static void seal(part *p) {
     for (uint32_t n = 0; n < p->header->count; n++) {
         kit_command *c = &p->commands[n];
         const uint32_t *words = (const uint32_t *)c;
         uint32_t h = 2166136261u;
-        for (uint32_t w = 0; w < 9; w++) {
+        for (uint32_t w = 0; w < (c->kind == KIT_IMAGE ? 10 : 9); w++) {
             h = (h ^ words[w]) * 16777619u;
         }
         h = (h ^ c->length) * 16777619u;

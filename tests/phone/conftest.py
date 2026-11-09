@@ -85,8 +85,9 @@ class Proxy:
     """Forwards to the service, adding the login header and closing every
     connection, so a stopped proxy leaves no live connection behind. An
     event stream is passed on as it arrives, until either side closes. It
-    records each PUT it forwards. With fail_puts it answers PUTs 503 itself;
-    with tamper it rewrites the digest of each note's receipt. With shape, a
+    records each PUT it forwards. With fail_puts it answers PUTs 503 itself,
+    as it does PUTs to any path in fail_paths, recording the paths it
+    refused; with tamper it rewrites the digest of each note's receipt. With shape, a
     (seconds, bytes a second) pair, each answer waits a round trip and then
     its turn on one link of that throughput, as a slow network would hold
     it, the service worker's fetches included."""
@@ -97,6 +98,8 @@ class Proxy:
         self.server = None
         self.puts = []
         self.fail_puts = False
+        self.fail_paths = set()
+        self.refused = []
         self.tamper = False
         self.shape = None
         self.link = threading.Lock()
@@ -128,10 +131,15 @@ class Proxy:
             def do_PUT(self):
                 self.forward()
 
+            def do_HEAD(self):
+                self.forward()
+
             def forward(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else None
-                if self.command == "PUT" and proxy.fail_puts:
+                failing = proxy.fail_puts or self.path in proxy.fail_paths
+                if self.command == "PUT" and failing:
+                    proxy.refused.append(self.path)
                     self.answer(503, {}, b'{"error": "unavailable"}')
                     return
                 headers = {
@@ -170,6 +178,8 @@ class Proxy:
                     for key, value in response.getheaders()
                     if key.lower() not in HOP_HEADERS | {"content-length"}
                 }
+                if self.command == "HEAD":
+                    kept["Content-Length"] = response.getheader("Content-Length", "0")
                 self.answer(response.status, kept, data)
 
             def stream(self, response, upstream):
@@ -193,10 +203,12 @@ class Proxy:
                 self.send_response(status)
                 for key, value in headers.items():
                     self.send_header(key, value)
-                self.send_header("Content-Length", str(len(data)))
+                if "Content-Length" not in headers:
+                    self.send_header("Content-Length", str(len(data)))
                 self.send_header("Connection", "close")
                 self.end_headers()
-                self.wfile.write(data)
+                if self.command != "HEAD":
+                    self.wfile.write(data)
                 self.close_connection = True
 
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
@@ -211,6 +223,14 @@ class Proxy:
 
     def puts_to(self, id):
         return [put for put in self.puts if put["path"] == f"/items/{id}"]
+
+    def blob_puts(self):
+        """The PUTs of blobs, in order, as (hex, status)."""
+        return [
+            (put["path"].removeprefix("/blobs/"), put["status"])
+            for put in self.puts
+            if put["path"].startswith("/blobs/")
+        ]
 
 
 class Browser:
@@ -401,6 +421,18 @@ class Phone:
             """import("/queue.js").then((q) => q.list()).then((entries) => entries.map(
                  (e) => ({id: e.id, kind: e.kind, state: e.state, error: e.error,
                           sha256: e.sha256, hint: e.hint, duration: e.duration})))"""
+        )
+
+    def choose(self, selector, paths):
+        """Sets the files of the file input SELECTOR to PATHS, as a person
+        choosing them in the platform's picker does."""
+        root = self.browser.call("DOM.getDocument", {})["root"]["nodeId"]
+        found = self.browser.call(
+            "DOM.querySelector", {"nodeId": root, "selector": selector}
+        )
+        self.browser.call(
+            "DOM.setFileInputFiles",
+            {"nodeId": found["nodeId"], "files": [str(path) for path in paths]},
         )
 
     def click(self, selector):

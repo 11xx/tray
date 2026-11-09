@@ -16,21 +16,25 @@ export const FLAGS = {
   openBefore: 512,
   showHandled: 1024,
 };
+export const MODES = {linked: 1, originals: 2, into: 4};
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
+const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
 const BODY_CUT = 3;
 
 export const RECENT = 128; // the most rows of the recent list's window
 export const BODY = 16384;
-const DESTINATIONS = 8, QUEUE = 24, POOL = 98304;
+export const ATTACHMENTS = 16; // the most parts the composer shows
+const DESTINATIONS = 8, QUEUE = 24, RECORDINGS = 8, PHOTOS = 16, POOL = 98304;
 const AT = {
   flags: 0, picked: 4, started: 8, bitrate: 16, destinationCount: 20, destinations: 24,
   status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
-  recent: 1264, body: 10480, stamp: 10488, bodyState: 10496, recentFirst: 10500, recentTotal: 10504,
-  recentBefore: 10508, recentAfter: 10512, pool: 10520,
+  recent: 1264, body: 11504, stamp: 11512, bodyState: 11520, recentFirst: 11524, recentTotal: 11528,
+  recentBefore: 11532, recentAfter: 11536, modes: 11540, attachmentCount: 11544, attachments: 11548,
+  recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, pool: 12008,
 };
-const QUEUE_ROW = 48, RECENT_ROW = 72;
+const QUEUE_ROW = 48, RECENT_ROW = 80, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
 // The most of one long text the pool takes, in bytes: more than a line or
 // two of the screen shows, and few enough that every row fits.
@@ -66,21 +70,26 @@ function itemHash(id) {
 }
 
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
- *  {flags, picked, started, bitrate, destinations, status, statusError,
- *   queue: [{what, when, hint, error, voice, state, duration}],
+ *  {flags, modes, picked, started, bitrate, destinations, status, statusError,
+ *   queue: [{what, when, hint, error, recordings, photos, state,
+ *            duration}], where voice: true stands for one recording,
+ *   attachments: [{kind: "audio" | "image", image, duration}], the
+ *   composer's parts, IMAGE a thumbnail's handle,
  *   recent: [{id, text, when, source, duration, hint, state, targets,
- *             note, transcript}], the recent list's window,
+ *             note, transcript, recordings, photos}], the recent list's window,
  *   recentFirst, the list's row it starts at, recentTotal, the list's rows
  *   in all, and recentBefore and recentAfter, the heights of the rows
  *   before and after it, which default to the window being the list,
- *   expanded, the window's row shown whole or -1, and for it body, stamp
- *   and bodyState ("shown", "loading" or "failed")}. Every short detail is
- *  written first. The expanded row's targets and note, up to WHOLE bytes
- *  each, and its body take the next BODY bytes; a body cut there is shown
- *  as cut. Free text (a row's words, error, targets and note) is cut to
- *  LONG bytes and written last, so it is free text the pool cuts short
- *  when it fills. Answers how many bytes of the block it wrote; the rest
- *  of the pool is not read. */
+ *   expanded, the window's row shown whole or -1, and for it body, stamp,
+ *   bodyState ("shown", "loading" or "failed"), recordings: [{transcript,
+ *   duration, state}] and photos, its thumbnails' handles, 0 for one not
+ *   held yet}. Every short detail is written first. The expanded row's
+ *  targets and note, up to WHOLE bytes each, then its body and its
+ *  transcripts take the next BODY bytes; a text cut there is shown as
+ *  cut. Free text (a row's words, error, targets and note) is cut to LONG
+ *  bytes and written last, so it is free text the pool cuts short when it
+ *  fills. Answers how many bytes of the block it wrote; the rest of the
+ *  pool is not read. */
 export function writeState(memory, address, view) {
   const data = new DataView(memory.buffer, address, STATE_SIZE);
   const pool = new Uint8Array(memory.buffer, address + AT.pool, POOL);
@@ -105,6 +114,7 @@ export function writeState(memory, address, view) {
   const text = (offset, value) => put(offset, value, POOL);
   const long = (offset, value) => free.push([offset, value]);
   data.setUint32(AT.flags, view.flags ?? 0, true);
+  data.setUint32(AT.modes, view.modes ?? 0, true);
   data.setInt32(AT.picked, view.picked ?? -1, true);
   data.setFloat64(AT.started, view.started ?? 0, true);
   data.setUint32(AT.bitrate, view.bitrate ?? 0, true);
@@ -121,9 +131,19 @@ export function writeState(memory, address, view) {
     text(at + 8, row.when);
     text(at + 16, row.hint);
     long(at + 24, row.error);
-    data.setUint32(at + 32, row.voice ? 1 : 0, true);
+    data.setUint32(at + 32, row.recordings ?? (row.voice ? 1 : 0), true);
     data.setUint32(at + 36, QUEUE_STATES[row.state] ?? QUEUE_STATES.ready, true);
     data.setInt32(at + 40, row.duration ?? -1, true);
+    data.setUint32(at + 44, row.photos ?? 0, true);
+  });
+  const attachments = (view.attachments ?? []).slice(0, ATTACHMENTS);
+  data.setUint32(AT.attachmentCount, attachments.length, true);
+  attachments.forEach((part, i) => {
+    const at = AT.attachments + ATTACHMENT * i;
+    data.setUint32(at, PART_KINDS[part.kind] ?? 0, true);
+    data.setUint32(at + 4, part.image ?? 0, true);
+    data.setInt32(at + 8, part.duration ?? -1, true);
+    data.setUint32(at + 12, 0, true);
   });
   const recent = (view.recent ?? []).slice(0, RECENT);
   const expanded = view.expanded ?? -1;
@@ -143,14 +163,34 @@ export function writeState(memory, address, view) {
     });
     data.setUint32(at + 64, TRANSCRIPT[row.transcript] ?? 0, true);
     data.setUint32(at + 68, itemHash(row.id), true);
+    data.setUint32(at + 72, row.recordings ?? 0, true);
+    data.setUint32(at + 76, row.photos ?? 0, true);
   });
   text(AT.stamp, shown >= 0 ? view.stamp : "");
+  const recordings = shown >= 0 ? (view.recordings ?? []).slice(0, RECORDINGS) : [];
+  const photos = shown >= 0 ? (view.photos ?? []).slice(0, PHOTOS) : [];
+  data.setUint32(AT.recordingCount, recordings.length, true);
+  data.setUint32(AT.photoCount, photos.length, true);
+  photos.forEach((handle, i) => data.setUint32(AT.photos + 4 * i, handle ?? 0, true));
   const allowance = used + BODY;
   for (const [offset, value] of whole) put(offset, value, WHOLE);
-  const body = shown >= 0 ? String(view.body ?? "") : "";
-  const read = put(AT.body, body, Math.max(0, allowance - used));
+  // The body, then each transcript, in the allowance's room; one cut short
+  // leaves the rest empty, and the whole shown as cut.
+  let cut = false;
+  const room = (offset, value) => {
+    const whole = String(value ?? "");
+    const read = put(offset, cut ? "" : whole, Math.max(0, allowance - used));
+    if (!cut && read < whole.length) cut = true;
+  };
+  room(AT.body, shown >= 0 ? view.body : "");
+  recordings.forEach((recording, i) => {
+    const at = AT.recordings + RECORDING * i;
+    room(at, recording.transcript);
+    data.setInt32(at + 8, recording.duration ?? -1, true);
+    data.setUint32(at + 12, TRANSCRIPT[recording.state] ?? 0, true);
+  });
   let bodyState = BODY_STATES[view.bodyState] ?? BODY_STATES.shown;
-  if (bodyState === BODY_STATES.shown && read < body.length) bodyState = BODY_CUT;
+  if (bodyState === BODY_STATES.shown && cut) bodyState = BODY_CUT;
   data.setUint32(AT.bodyState, bodyState, true);
   for (const [offset, value] of free) put(offset, value, LONG);
   return AT.pool + used;

@@ -4,12 +4,36 @@
 // the content, or the dock. Text is drawn a line at a time, as layout broke
 // it, from a start and a baseline rounded to device pixels, with the font's
 // box centred on the command's line box; a line too wide for its box is cut
-// there with an ellipsis. It runs in the drawing worker (paint.js), on
-// commands the host copies out of the module's memory, on the page itself
-// once that worker has failed, and in the tests' node harness, which reads
-// them in place.
+// there with an ellipsis. Icons are the vector paths of ICONS, and images
+// the bitmaps the host hands over by handle, kept until it lets them go.
+// It runs in the drawing worker (paint.js), on commands the host copies out
+// of the module's memory, on the page itself once that worker has failed,
+// and in the tests' node harness, which reads them in place.
 
-export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5;
+export const RECT = 1, BORDER = 2, TEXT = 3, CLIP = 4, UNCLIP = 5, ICON = 6, IMAGE = 7;
+
+/** The icons (kit_icon), by number: SVG path data on a 24-unit grid,
+ *  stroked GRID_STROKE units wide with round ends and joins, never filled,
+ *  so every icon at every size has the set's one weight. The viewfinder's
+ *  controls draw the same paths as SVG. */
+export const GRID = 24, GRID_STROKE = 2;
+export const ICONS = {
+  // Link: two links of a chain, joined.
+  1: "M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1.1 1.1" +
+     "M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1",
+  // Photo: a frame with hills and the sun.
+  2: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" +
+     "M3 17l5-5 4 4 3-3 6 6M15.5 8.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0",
+  // Camera: a body with its lens.
+  3: "M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z" +
+     "M8 13a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+  // Remove: a cross.
+  4: "M6 6l12 12M18 6L6 18",
+  // A recording: the meter's bars.
+  5: "M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2",
+  // Switch cameras: two arrows turning about.
+  6: "M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5",
+};
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const MAX_CLIPS = 32; // clips open at once
 const ELLIPSIS = "\u2026";
@@ -57,12 +81,14 @@ function command(words, floats, i, text) {
   const at = i * WORDS;
   const kind = words[at];
   return {kind, x: floats[at + 1], y: floats[at + 2], w: floats[at + 3], h: floats[at + 4],
-          color: words[at + 5], radius: kind === TEXT ? 0 : floats[at + 6], cut: kind === TEXT && words[at + 6] !== 0,
-          size: floats[at + 7], weight: words[at + 8], text: kind === TEXT ? text(words[at + 9], words[at + 10]) : ""};
+          color: words[at + 5], radius: kind === TEXT || kind === ICON ? 0 : floats[at + 6],
+          cut: kind === TEXT && words[at + 6] !== 0, icon: kind === ICON ? words[at + 6] : 0,
+          size: floats[at + 7], weight: words[at + 8], text: kind === TEXT ? text(words[at + 9], words[at + 10]) : "",
+          image: kind === IMAGE ? words[at + 9] : 0, hash: words[at + 11]};
 }
 
 /** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
- *  cut, size, weight, text}. */
+ *  cut, icon, size, weight, text, image, hash}. */
 export function readCommand(memory, header, i) {
   const words = new Uint32Array(memory.buffer, header.at + COMMAND * i, WORDS);
   const floats = new Float32Array(words.buffer, words.byteOffset, WORDS);
@@ -153,9 +179,16 @@ export function same(a, b) {
   return true;
 }
 
-/** A drawer of commands in the font family FAMILY. */
-export function drawer(family) {
+/** A drawer of commands in the font family FAMILY, its images' bitmaps
+ *  by handle in IMAGES. */
+export function drawer(family, images = new Map()) {
   const contexts = new WeakMap();
+  const paths = new Map();
+  const pathOf = (icon) => {
+    let path = paths.get(icon);
+    if (path === undefined && ICONS[icon]) paths.set(icon, (path = new Path2D(ICONS[icon])));
+    return path;
+  };
   const drops = new Map();
   const measurer = new OffscreenCanvas(1, 1).getContext("2d");
   // How far below the middle of its line a font's baseline sits, with the
@@ -273,6 +306,39 @@ export function drawer(family) {
           ctx.fillText(c.cut ? cutTo(c.text, font, c.w) : c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
           break;
         }
+        case ICON: {
+          const path = pathOf(c.icon);
+          if (path === undefined) break;
+          ctx.save();
+          ctx.translate(c.x, c.y);
+          ctx.scale(c.w / GRID, c.h / GRID);
+          ctx.strokeStyle = css(c.color);
+          ctx.lineWidth = GRID_STROKE;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke(path);
+          ctx.restore();
+          break;
+        }
+        case IMAGE: {
+          const bitmap = images.get(c.image);
+          const radius = Math.min(c.radius, c.w / 2, c.h / 2);
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(c.x, c.y, c.w, c.h, radius);
+          ctx.clip();
+          if (bitmap === undefined) {
+            ctx.fillStyle = css(c.color);
+            ctx.fillRect(c.x, c.y, c.w, c.h);
+          } else {
+            // Cropped to fill the box, about its middle.
+            const scale = Math.max(c.w / bitmap.width, c.h / bitmap.height);
+            const sw = c.w / scale, sh = c.h / scale;
+            ctx.drawImage(bitmap, (bitmap.width - sw) / 2, (bitmap.height - sh) / 2, sw, sh, c.x, c.y, c.w, c.h);
+          }
+          ctx.restore();
+          break;
+        }
         case CLIP:
           ctx.save();
           clips += 1;
@@ -302,9 +368,10 @@ export function drawer(family) {
  *  or null, the tiles drawn before it kept. A tile is drawn on one scratch
  *  canvas and handed over whole. The dock keeps a canvas of its own, so a
  *  request that changes part of it, as a recording's timer and meter do,
- *  draws that part alone and hands over a copy. */
-export function painting(family) {
-  const draw = drawer(family);
+ *  draws that part alone and hands over a copy. IMAGES are the bitmaps
+ *  the image commands name, by handle. */
+export function painting(family, images = new Map()) {
+  const draw = drawer(family, images);
   let content = null; // the content's commands, as the last request that sent them
   const tile = new OffscreenCanvas(1, 1);
   const dock = {canvas: new OffscreenCanvas(1, 1), out: new OffscreenCanvas(1, 1),

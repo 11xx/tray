@@ -1,8 +1,15 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
-// which tells it what a person activated: a destination, Record, Send, a
-// queue entry's Retry or Discard, a recent row, Handled, Show older items,
-// or Settings.
+// which tells it what a person activated: a destination, Record, Send,
+// Link, Photo, Camera, a part's remove, a queue entry's Retry or Discard,
+// a recent row or one of its photos, Handled, Show older items, or a
+// setting.
+//
+// The composer is the note being written: the note field's text and the
+// parts it holds, photos and, while Link is on, recordings. It is kept in
+// the queue's draft as it changes, each change stored in a task after the
+// one whose frame shows it, so a reload or a killed app finds it as it
+// was. Send queues it as one note and empties it, and Link turns off.
 //
 // The recent list holds the open items, or with Handled pressed every
 // item; the choice is kept on the phone. It follows the service's event
@@ -13,18 +20,26 @@
 // every item fetched, however many pages of them; the screen builds only
 // the rows near the viewport. At rest nothing else runs.
 
+import {cameraShown, openCamera} from "./camera.js";
 import {startHost} from "./host.js";
 import {mintId} from "./id.js";
+import * as photos from "./photos.js";
 import * as queue from "./queue.js";
 import {Recording, inputs, prepareMeter, saveMic, savedMic} from "./record.js";
-import {FLAGS} from "./state.js";
+import {ATTACHMENTS, FLAGS, MODES} from "./state.js";
 import {drain} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
+const ORIGINALS_KEY = "tray.originals";
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, destinations: []};
-const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9;
+const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
+      LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15;
+// How long typing rests before the draft's text is stored.
+const TYPING = 400;
+// Recent photos' thumbnails kept, at most.
+const THUMBS_KEPT = 48;
 // Recent items to a page, the most the service answers at once, and how
 // long a burst of changes is gathered into one fetch.
 const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
@@ -50,7 +65,13 @@ const app = {
   hint: null,
   // Whether the recent list shows handled items as well as open ones.
   showHandled: localStorage.getItem(HANDLED_KEY) === "true",
+  // The note being composed: Link, and its parts in order, each {id, kind,
+  // type, blob, sha256, size, duration, width, height, image}, IMAGE a
+  // photo's thumbnail's handle.
+  draft: {linked: false, parts: []},
+  originals: localStorage.getItem(ORIGINALS_KEY) === "true",
   recording: null,
+  recordingInto: null,
   saving: false,
   busy: false,
   status: {text: "", error: false},
@@ -62,6 +83,8 @@ const app = {
   expanded: null,
   // Bodies fetched this session by item ID: {body, generation}.
   bodies: new Map(),
+  // Recent photos' thumbnails by blob: the handle, 0 while it is made.
+  thumbs: new Map(),
   loadingBodies: new Set(),
   failedBodies: new Set(),
   generation: null,
@@ -124,12 +147,26 @@ function firstLine(text) {
   return text.split("\n").find((line) => line.trim()) ?? "";
 }
 
+const clocks = (durations) => durations.map((seconds) => clock(seconds ?? 0)).join(", ");
+
+// What the expanded row shows of ITEM, the note fetched whole: its text,
+// its recordings with their transcripts, and its photos' blobs.
+function opened(item) {
+  const audio = item.parts.filter((part) => part.kind === "audio");
+  return {
+    body: item.text,
+    recordings: audio.map((part) => ({transcript: part.transcript_text ?? "", duration: part.duration,
+                                      state: part.transcript})),
+    photos: item.parts.filter((part) => part.kind === "image").map((part) => part.blob.replace("sha256:", "")),
+  };
+}
+
 function view() {
   const {destinations, bitrate} = app.settings;
   let flags = 0;
   if (app.recording) flags |= FLAGS.recording;
   if (app.saving) flags |= FLAGS.saving;
-  if ($("text").value.trim()) flags |= FLAGS.hasNote;
+  if ($("text").value.trim() || app.draft.parts.length > 0) flags |= FLAGS.hasNote;
   if (app.recent !== null) flags |= FLAGS.recentLoaded;
   if (app.offline) flags |= FLAGS.offline;
   if (app.more) flags |= FLAGS.more;
@@ -140,24 +177,34 @@ function view() {
   const fetched = app.bodies.get(app.expanded);
   return {
     flags,
+    modes: (app.draft.linked ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
+           (app.recordingInto === "draft" ? MODES.into : 0),
+    attachments: app.draft.parts.map((part) => ({kind: part.kind, image: part.image ?? 0,
+                                                 duration: part.duration})),
     picked: destinations.indexOf(app.hint),
     started: app.recording ? performance.now() - app.recording.elapsed() : 0,
     bitrate,
     destinations,
     status: app.status.text,
     statusError: app.status.error,
-    queue: app.entries.map((entry) => ({
-      what: entry.kind === "voice" ? "" : firstLine(entry.text),
-      when: when(entry.created),
-      hint: entry.hint,
-      error: entry.error,
-      voice: entry.kind === "voice",
-      state: entry.state,
-      duration: entry.duration,
-    })),
+    queue: app.entries.map((entry) => {
+      const audio = entry.parts.filter((part) => part.kind === "audio");
+      return {
+        what: firstLine(entry.text ?? ""),
+        when: when(entry.created),
+        hint: entry.hint,
+        error: entry.error,
+        recordings: audio.length,
+        photos: entry.parts.length - audio.length,
+        state: entry.state,
+        duration: audio.length ? audio.reduce((sum, part) => sum + (part.duration ?? 0), 0) : null,
+      };
+    }),
     expanded,
     stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
     body: fetched?.body ?? "",
+    recordings: fetched?.recordings ?? [],
+    photos: (fetched?.photos ?? []).map((blob) => app.thumbs.get(blob) ?? 0),
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
     // Every item; the host makes rows of those it shows.
     recent,
@@ -177,18 +224,22 @@ function row(item) {
   }
   let made = rows.get(item);
   if (made === undefined) {
-    const audio = item.parts.find((part) => part.kind === "audio");
+    const audio = item.parts.filter((part) => part.kind === "audio");
+    const images = item.parts.length - audio.length;
+    const timed = audio.filter((part) => part.duration != null);
     made = {
       id: item.id,
       text: item.first_line,
       when: when(item.created),
-      source: item.source === "phone" ? (audio ? "voice" : "text") : item.source,
-      duration: audio?.duration == null ? null : clock(audio.duration),
+      source: item.source !== "phone" ? item.source : item.parts.length ? "" : "text",
+      duration: timed.length ? clocks(timed.map((part) => part.duration)) : null,
+      recordings: audio.length,
+      photos: images,
       hint: item.hint,
       state: item.state,
       targets: item.targets.join(", "),
       note: item.note,
-      transcript: audio?.transcript ?? "none",
+      transcript: audio[0]?.transcript ?? "none",
     };
     rows.set(item, made);
   }
@@ -270,13 +321,20 @@ function captured() {
 
 async function startRecording() {
   const created = new Date();
+  const into = app.draft.linked ? "draft" : null;
+  if (into && app.draft.parts.length >= ATTACHMENTS) {
+    say(`A note holds at most ${ATTACHMENTS} recordings and photos`, "error");
+    return;
+  }
   const recording = await Recording.start({
     id: mintId(created),
     hint: app.hint,
     created: created.toISOString(),
     bitrate: app.settings.bitrate,
+    into,
   });
   app.recording = recording;
+  app.recordingInto = into;
   document.body.dataset.recording = "true";
   say("Recording");
   renderMics();
@@ -288,15 +346,22 @@ async function stopRecording() {
   app.saving = true;
   document.body.dataset.recording = "saving";
   render();
+  const into = app.recordingInto;
   let entry;
   try {
     entry = await recording.stop();
   } finally {
     app.saving = false;
+    app.recordingInto = null;
     document.body.dataset.recording = "false";
     render();
   }
-  say(entry ? `Recorded ${clock(entry.duration)}` : "Nothing was recorded");
+  if (into === "draft") {
+    if (entry) app.draft.parts.push(entry);
+    say(entry ? `Recorded ${clock(entry.duration)} into the note` : "Nothing was recorded");
+    return;
+  }
+  say(entry ? `Recorded ${clock(entry.parts[0].duration)}` : "Nothing was recorded");
   // The upload runs on its own, so the next recording need not wait for it.
   captured();
 }
@@ -314,29 +379,134 @@ async function toggleRecording() {
   }
 }
 
-async function sendText(text) {
-  const created = new Date();
-  await queue.addText({id: mintId(created), text, hint: app.hint, created: created.toISOString()});
-  await captured();
+// The composer
+
+// Changes to the stored draft, in order, each in a task after the frame
+// that shows it.
+let storing = Promise.resolve();
+let typing = null;
+
+function store(change) {
+  storing = storing.then(() => new Promise((next) => setTimeout(next))).then(change)
+    .catch((error) => say(`Could not keep the draft: ${error.message}`, "error"));
+  return storing;
+}
+
+function storeText() {
+  clearTimeout(typing);
+  typing = null;
+  return store(() => queue.saveDraft({text: $("text").value, linked: app.draft.linked}));
+}
+
+function typed() {
+  render();
+  clearTimeout(typing);
+  typing = setTimeout(storeText, TYPING);
+}
+
+// Lets a thumbnail go once the page no longer shows it.
+function forget(image) {
+  if (image) app.host.shown().then(() => app.host.forgetImage(image));
+}
+
+// A part's record as stored, without its handle.
+const stored = ({image, ...part}) => part;
+
+// Link settles where the next recording goes; one already running goes
+// where it was meant to.
+function toggleLink() {
+  app.draft.linked = !app.draft.linked;
+  say(app.draft.linked ? "Recordings now join this note" : "Recordings now send at once");
+  storeText();
+}
+
+// Photos join the composer in the order given, each as the photo worker
+// finishes it.
+async function addPhotos(files) {
+  let added = 0;
+  for (const file of files) {
+    if (app.draft.parts.length >= ATTACHMENTS) {
+      say(`A note holds at most ${ATTACHMENTS} recordings and photos`, "error");
+      return;
+    }
+    let made;
+    try {
+      made = await photos.make(file, app.originals);
+    } catch (error) {
+      say(`Could not read a photo: ${error.message}`, "error");
+      continue;
+    }
+    const image = photos.handle();
+    app.host.addImage(image, made.thumb);
+    const part = {id: crypto.randomUUID(), kind: "image", ...made.part, image, at: Date.now()};
+    app.draft.parts.push(part);
+    added += 1;
+    say(added === 1 ? "Photo added" : `${added} photos added`);
+    store(() => queue.addDraftPart(stored(part)));
+  }
+}
+
+function removePart(index) {
+  const [part] = app.draft.parts.splice(index, 1);
+  if (!part) return;
+  say(part.kind === "image" ? "Photo removed" : "Recording removed");
+  forget(part.image);
+  store(() => queue.removeDraftPart(part.id));
+}
+
+function takePhoto() {
+  openCamera({
+    photo: (file) => addPhotos([file]),
+    said: (text) => say(text),
+    closed: () => render(),
+  });
+}
+
+async function restoreDraft() {
+  const draft = await queue.loadDraft();
+  const field = $("text");
+  if (!field.value) field.value = draft.text;
+  app.draft.linked = draft.linked;
+  const known = new Set(app.draft.parts.map((part) => part.id));
+  app.draft.parts.push(...draft.parts.filter((part) => !known.has(part.id)));
+  render();
+  for (const part of app.draft.parts) {
+    if (part.kind !== "image" || part.image) continue;
+    try {
+      const thumb = await photos.thumbOf(part.blob);
+      part.image = photos.handle();
+      app.host.addImage(part.image, thumb);
+      render();
+    } catch {
+      // Shown as an empty tile; it still goes with the note.
+    }
+  }
 }
 
 async function sendNote() {
   const field = $("text");
   const text = field.value;
-  if (!text.trim()) {
+  const parts = app.draft.parts;
+  if (!text.trim() && parts.length === 0) {
     field.focus();
     return;
   }
   field.value = "";
+  app.draft = {linked: false, parts: []};
+  clearTimeout(typing);
   render();
-  // The note is queued in a task of its own: the tap's ends sooner, and its
-  // frame shows the field cleared.
-  await new Promise((next) => setTimeout(next));
+  const created = new Date();
+  // The note is queued in a task of its own, after the draft's changes so
+  // far: the tap's ends sooner, and its frame shows the composer cleared.
   try {
-    await sendText(text);
+    await store(() => queue.sendDraft({id: mintId(created), text, hint: app.hint, created: created.toISOString(),
+                                       parts: parts.map((part) => part.id)}));
     say("Queued");
+    for (const part of parts) forget(part.image);
+    captured();
   } catch (error) {
     field.value = text;
+    app.draft.parts = parts;
     say(`Could not queue: ${error.message}`, "error");
   }
 }
@@ -443,11 +613,41 @@ async function showOlder() {
   }
 }
 
-// A note's text and its transcripts, in order, a blank line between them.
-function wholeText(item) {
-  const texts = [item.text, ...item.parts.map((part) => part.transcript_text ?? "")]
-    .filter((text) => text.trim());
-  return texts.length === 1 ? texts[0] : texts.map((text) => text.trim()).join("\n\n");
+// The thumbnails of the photos whose blobs are BLOBS, made one at a time
+// in the photo worker from the service's copy; the oldest kept go once
+// more than THUMBS_KEPT are.
+async function loadThumbs(blobs) {
+  for (const blob of blobs) {
+    if (app.thumbs.has(blob)) {
+      const image = app.thumbs.get(blob);
+      app.thumbs.delete(blob);
+      app.thumbs.set(blob, image);
+      continue;
+    }
+    app.thumbs.set(blob, 0);
+    try {
+      const image = photos.handle();
+      app.host.addImage(image, await photos.thumbAt(`/blobs/${blob}`));
+      app.thumbs.set(blob, image);
+    } catch {
+      app.thumbs.delete(blob);
+      continue;
+    }
+    render();
+  }
+  const shown = new Set(app.bodies.get(app.expanded)?.photos ?? []);
+  for (const [blob, image] of app.thumbs) {
+    if (app.thumbs.size <= THUMBS_KEPT) break;
+    if (shown.has(blob) || image === 0) continue;
+    app.thumbs.delete(blob);
+    forget(image);
+  }
+}
+
+function viewPhoto(row, index) {
+  const item = app.recent?.[row];
+  const blobs = item ? app.bodies.get(item.id)?.photos ?? [] : [];
+  if (index < blobs.length) photos.viewPhoto(`/blobs/${blobs[index]}`, `Photo ${index + 1} of ${blobs.length}`);
 }
 
 // The opened row's item, fetched unless this generation's copy is kept.
@@ -459,8 +659,9 @@ async function loadBody(id, again = false) {
   render();
   try {
     const item = await fetchJSON(`/items/${encodeURIComponent(id)}`);
-    app.bodies.set(id, {body: wholeText(item), generation});
+    app.bodies.set(id, {...opened(item), generation});
     app.failedBodies.delete(id);
+    loadThumbs(app.bodies.get(id).photos);
   } catch {
     if (!kept) app.failedBodies.add(id);
   } finally {
@@ -546,7 +747,7 @@ function unlisten() {
 
 // Carries out ACTION, whose recent row counts from FIRST.
 async function act(action, first) {
-  const control = action >> 8, row = action & 0xff;
+  const control = (action >> 8) & 0xff, row = action & 0xff, at = action >>> 16;
   const entry = app.entries[row];
   switch (control) {
     case DESTINATION: {
@@ -560,6 +761,26 @@ async function act(action, first) {
       break;
     case SEND:
       await sendNote();
+      break;
+    case LINK:
+      toggleLink();
+      break;
+    case PHOTO:
+      $("photo-input").click();
+      break;
+    case CAMERA:
+      if (!cameraShown()) takePhoto();
+      break;
+    case REMOVE:
+      removePart(row);
+      break;
+    case VIEW:
+      viewPhoto(first + row, at);
+      break;
+    case ORIGINALS:
+      app.originals = !app.originals;
+      localStorage.setItem(ORIGINALS_KEY, String(app.originals));
+      render();
       break;
     case RETRY:
       if (entry) {
@@ -584,14 +805,28 @@ async function act(action, first) {
 
 // Start
 
+// Files from a picker join the composer; the picker is emptied, so the
+// same photo can be picked again.
+function picked(event) {
+  const files = [...event.target.files];
+  event.target.value = "";
+  if (files.length > 0) addPhotos(files);
+}
+
 function bind() {
-  $("text").addEventListener("input", render);
+  $("text").addEventListener("input", typed);
+  $("photo-input").addEventListener("change", picked);
+  $("camera-input").addEventListener("change", picked);
+  window.addEventListener("pagehide", () => typing !== null && storeText());
   $("mic-choice").addEventListener("change", (event) => saveMic(event.target.value));
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", () => upload());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") listen();
-    else unlisten();
+    else {
+      unlisten();
+      if (typing !== null) storeText();
+    }
   });
   let pending = null;
   new BroadcastChannel(queue.CHANNEL).addEventListener("message", () => {
@@ -635,6 +870,7 @@ async function start() {
     say("Shared item queued");
   }
   await queue.recover();
+  await restoreDraft();
   await upload({recent: false});
   await recent;
   listen();

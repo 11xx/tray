@@ -136,22 +136,36 @@ enum kit_command_kind {
                        a character, an ellipsis after it, where it is wider than w */
     KIT_CLIP = 4,   /* draw only inside x, y, w, h until the matching KIT_UNCLIP */
     KIT_UNCLIP = 5,
+    KIT_ICON = 6,   /* the icon icon (kit_icon) stroked in color, fitted to x, y, w, h */
+    KIT_IMAGE = 7,  /* the image image, cropped to fill x, y, w, h, corners rounded by
+                       radius; color fills the box until the host holds the image */
 };
+
+/* The icons: vector paths the host keeps (draw.js), all on one 24-unit
+ * grid and stroked 2 units wide with round ends, so an icon of any size
+ * keeps the set's weight. */
+enum kit_icon { KIT_ICON_LINK = 1, KIT_ICON_PHOTO = 2, KIT_ICON_CAMERA = 3, KIT_ICON_REMOVE = 4,
+                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6 };
 
 typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
     float x, y, w, h;          /*  4 */
     uint32_t color;            /* 20: 0xRRGGBBAA */
     union {
-        float radius;          /* 24: KIT_RECT and KIT_BORDER */
+        float radius;          /* 24: KIT_RECT, KIT_BORDER and KIT_IMAGE */
         uint32_t cut;          /* 24: KIT_TEXT, 1 to cut it to w, else 0 */
+        uint32_t icon;         /* 24: KIT_ICON, its kit_icon */
     };
     float size;                /* 28: KIT_BORDER line width, KIT_TEXT font size */
     uint32_t weight;           /* 32: KIT_TEXT font weight */
-    uint32_t text;             /* 36: KIT_TEXT address of its UTF-8 bytes */
+    union {
+        uint32_t text;         /* 36: KIT_TEXT address of its UTF-8 bytes */
+        uint32_t image;        /* 36: KIT_IMAGE, the host's handle of the image */
+    };
     uint32_t length;           /* 40: KIT_TEXT byte length */
     uint32_t hash;             /* 44: of the rest, the text's bytes for its address;
-                                      the same for commands that draw the same */
+                                      the same for commands that draw the same, and
+                                      different for another image */
 } kit_command;
 
 typedef struct kit_frame_header { /* 16 bytes, then count commands */
@@ -222,8 +236,13 @@ typedef struct kit_sections_header { /* 8 bytes, then count kit_section_boxes */
 /* Native fields, by kit_field_rect's argument. */
 enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELDS = 2 };
 
-/* Actions: the control in the high bits, the row in the low byte. */
+/* Actions: the row in the low byte, the control in the next, and an
+ * argument above them, such as which of a row's photos. A row is a recent
+ * row's place in the window, a queue entry's or a part's place in the
+ * composer. */
 #define KIT_ACTION(control, row) ((uint32_t)(control) << 8 | ((uint32_t)(row) & 0xff))
+#define KIT_ACTION_AT(control, row, at) ((uint32_t)(at) << 16 | KIT_ACTION(control, row))
+#define KIT_CONTROL(action) ((action) >> 8 & 0xff)
 enum kit_control {
     KIT_DO_DESTINATION = 1, /* row: the destination's index */
     KIT_DO_RECORD = 2,      /* start or stop recording */
@@ -234,6 +253,12 @@ enum kit_control {
     KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
     KIT_DO_OLDER = 8,       /* fetch the next older page of recent */
     KIT_DO_HANDLED = 9,     /* show handled items in recent, or only open ones again */
+    KIT_DO_LINK = 10,       /* turn Link on or off: whether a recording joins the composer */
+    KIT_DO_PHOTO = 11,      /* pick photos to join the composer */
+    KIT_DO_CAMERA = 12,     /* open the camera's viewfinder */
+    KIT_DO_REMOVE = 13,     /* row: the composer's part to take out of it */
+    KIT_DO_VIEW = 14,       /* row: the recent row; at: its photo to show full screen */
+    KIT_DO_ORIGINALS = 15,  /* keep photos as taken, or encode them on the phone */
 };
 
 /* Colours, by kit_palette's index. */
@@ -250,9 +275,10 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
  *
  * Fixed-size, written by the host in place. Text is UTF-8 in pool, named by
  * a kit_text; the host lays the pool out afresh on each write: every short
- * detail first, then the expanded row's body, targets and note within
- * KIT_BODY bytes of their own, then each free text cut to a line or two, so
- * free text is what a full pool cuts short. Offsets are from the block's
+ * detail first, then the expanded row's targets, note, text and its
+ * recordings' transcripts within KIT_BODY bytes of their own, then each
+ * free text cut to a line or two, so free text is what a full pool cuts
+ * short. Offsets are from the block's
  * start and are checked below.
  *
  * The recent list may be any length; the block holds its window, the rows
@@ -265,6 +291,8 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
 
 enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 128, KIT_BODY = 16384, KIT_POOL = 98304 };
 
+enum { KIT_ATTACHMENTS = 16, KIT_RECORDINGS = 8, KIT_PHOTOS = 16 };
+
 typedef struct kit_text { uint32_t at, length; } kit_text; /* bytes pool[at .. at + length) */
 
 enum kit_flags {
@@ -272,7 +300,7 @@ enum kit_flags {
     KIT_REDUCED_MOTION = 2,  /* prefers-reduced-motion */
     KIT_RECORDING = 4,       /* a recording is running since started */
     KIT_SAVING = 8,          /* a recording is being stopped and stored */
-    KIT_HAS_NOTE = 16,       /* the note field holds text */
+    KIT_HAS_NOTE = 16,       /* the composer holds text or a part, so Send sends */
     KIT_RECENT_LOADED = 32,  /* recent holds the service's answer */
     KIT_OFFLINE = 64,        /* the service could not be reached for recent */
     KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
@@ -281,31 +309,56 @@ enum kit_flags {
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
 };
 
+/* The composer's and the expanded row's modes, in tray_state's modes. */
+enum kit_modes {
+    KIT_LINKED = 1,          /* Link is on: a recording joins the composer */
+    KIT_ORIGINALS = 2,       /* photos are kept as taken, not encoded on the phone */
+    KIT_INTO = 4,            /* the recording running or being stored joins the composer */
+};
+
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
                        KIT_QUEUE_REFUSED = 3 };
 
 typedef struct kit_queue_row { /* 48 bytes */
-    kit_text what;             /*  0: a text's first line; empty for a voice note */
+    kit_text what;             /*  0: the note's text's first line, or empty */
     kit_text when;             /*  8: the capture time, as the host formats it */
     kit_text hint;             /* 16 */
     kit_text error;            /* 24: the last failed attempt, or why it was refused */
-    uint32_t voice;            /* 32: 1 for a voice note */
+    uint32_t recordings;       /* 32: its recordings */
     uint32_t state;            /* 36: kit_queue_state */
-    int32_t duration;          /* 40: whole seconds, or -1 */
-    uint32_t reserved;         /* 44 */
+    int32_t duration;          /* 40: its recordings' whole seconds, or -1 */
+    uint32_t photos;           /* 44: its photos */
 } kit_queue_row;
+
+/* What the composer holds, in order: its recordings and its photos. */
+enum kit_part { KIT_PART_AUDIO = 1, KIT_PART_IMAGE = 2 };
+
+typedef struct kit_attachment { /* 16 bytes */
+    uint32_t kind;              /*  0: kit_part */
+    uint32_t image;             /*  4: a photo's thumbnail's handle (KIT_IMAGE) */
+    int32_t duration;           /*  8: a recording's whole seconds, or -1 */
+    uint32_t reserved;          /* 12 */
+} kit_attachment;
+
+/* One of the expanded row's recordings. */
+typedef struct kit_recording { /* 16 bytes */
+    kit_text transcript;       /*  0: its whole transcript, or empty */
+    int32_t duration;          /*  8: whole seconds, or -1 */
+    uint32_t state;            /* 12: kit_transcript, when transcript is empty */
+} kit_recording;
 
 enum kit_transcript { KIT_TRANSCRIPT_NONE = 0, KIT_TRANSCRIPT_PENDING = 1, KIT_TRANSCRIPT_FAILED = 2 };
 
-/* What the expanded row's body is showing. */
+/* What the expanded row's text and transcripts are showing. */
 enum kit_body { KIT_BODY_SHOWN = 0, KIT_BODY_LOADING = 1, KIT_BODY_FAILED = 2,
-                KIT_BODY_CUT = 3 /* shown up to KIT_BODY bytes of its own */ };
+                KIT_BODY_CUT = 3 /* shown up to KIT_BODY bytes of their own */ };
 
-typedef struct kit_recent_row { /* 72 bytes */
+typedef struct kit_recent_row { /* 80 bytes */
     kit_text text;              /*  0: the first line, or empty */
     kit_text when;              /*  8 */
-    kit_text source;            /* 16: "voice", "text", "emacs", ... */
-    kit_text duration;          /* 24: "0:42", or empty */
+    kit_text source;            /* 16: "text", "emacs", ..., or empty for a phone note
+                                       with parts, which they say */
+    kit_text duration;          /* 24: its recordings' length, "0:42", or empty */
     kit_text hint;              /* 32 */
     kit_text state;             /* 40: open, filed, done or discarded */
     kit_text targets;           /* 48: comma-separated; whole on the expanded row */
@@ -313,6 +366,8 @@ typedef struct kit_recent_row { /* 72 bytes */
     uint32_t transcript;        /* 64: kit_transcript, when text is empty */
     uint32_t item;              /* 68: a hash of the item's id, the same for as
                                        long as the row shows the same item */
+    uint32_t recordings;        /* 72: its recordings */
+    uint32_t photos;            /* 76: its photos */
 } kit_recent_row;
 
 typedef struct tray_state {
@@ -329,16 +384,25 @@ typedef struct tray_state {
     uint32_t recent_count;                     /*   1256: the window's rows */
     int32_t expanded;                          /*   1260: the window's row shown whole, or -1 */
     kit_recent_row recent[KIT_RECENT];         /*   1264: the window */
-    kit_text body;                             /*  10480: the expanded row's whole text */
-    kit_text stamp;                            /*  10488: its date and time in full */
-    uint32_t body_state;                       /*  10496: kit_body */
-    uint32_t recent_first;                     /*  10500: the list's row the window starts at */
-    uint32_t recent_total;                     /*  10504: the list's rows in all */
-    float recent_before;                       /*  10508: the height of the rows before the window */
-    float recent_after;                        /*  10512: the height of the rows after it */
-    uint32_t reserved;                         /*  10516 */
-    char pool[KIT_POOL];                       /*  10520 */
-} tray_state;                                  /* 108824 bytes */
+    kit_text body;                             /*  11504: the expanded row's text, whole */
+    kit_text stamp;                            /*  11512: its date and time in full */
+    uint32_t body_state;                       /*  11520: kit_body */
+    uint32_t recent_first;                     /*  11524: the list's row the window starts at */
+    uint32_t recent_total;                     /*  11528: the list's rows in all */
+    float recent_before;                       /*  11532: the height of the rows before the window */
+    float recent_after;                        /*  11536: the height of the rows after it */
+    uint32_t modes;                            /*  11540: kit_modes */
+    uint32_t attachment_count;                 /*  11544 */
+    kit_attachment attachments[KIT_ATTACHMENTS]; /* 11548: the composer's parts */
+    uint32_t recording_count;                  /*  11804 */
+    kit_recording recordings[KIT_RECORDINGS];  /*  11808: the expanded row's recordings */
+    uint32_t photo_count;                      /*  11936 */
+    uint32_t photos[KIT_PHOTOS];               /*  11940: the expanded row's photos'
+                                                          thumbnails' handles, 0 for one
+                                                          the host does not hold yet */
+    uint32_t reserved;                         /*  12004 */
+    char pool[KIT_POOL];                       /*  12008 */
+} tray_state;                                  /* 110312 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -348,19 +412,28 @@ KIT_CHECK(queue, 104);
 KIT_CHECK(recent_count, 1256);
 KIT_CHECK(expanded, 1260);
 KIT_CHECK(recent, 1264);
-KIT_CHECK(body, 10480);
-KIT_CHECK(stamp, 10488);
-KIT_CHECK(body_state, 10496);
-KIT_CHECK(recent_first, 10500);
-KIT_CHECK(recent_total, 10504);
-KIT_CHECK(recent_before, 10508);
-KIT_CHECK(recent_after, 10512);
-KIT_CHECK(pool, 10520);
-_Static_assert(sizeof(tray_state) == 108824, "tray_state size");
+KIT_CHECK(body, 11504);
+KIT_CHECK(stamp, 11512);
+KIT_CHECK(body_state, 11520);
+KIT_CHECK(recent_first, 11524);
+KIT_CHECK(recent_total, 11528);
+KIT_CHECK(recent_before, 11532);
+KIT_CHECK(recent_after, 11536);
+KIT_CHECK(modes, 11540);
+KIT_CHECK(attachment_count, 11544);
+KIT_CHECK(attachments, 11548);
+KIT_CHECK(recording_count, 11804);
+KIT_CHECK(recordings, 11808);
+KIT_CHECK(photo_count, 11936);
+KIT_CHECK(photos, 11940);
+KIT_CHECK(pool, 12008);
+_Static_assert(sizeof(tray_state) == 110312, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");
-_Static_assert(sizeof(kit_recent_row) == 72, "kit_recent_row size");
+_Static_assert(sizeof(kit_recent_row) == 80, "kit_recent_row size");
+_Static_assert(sizeof(kit_attachment) == 16, "kit_attachment size");
+_Static_assert(sizeof(kit_recording) == 16, "kit_recording size");
 
 /* The scene, for the screen's C (scene.c) ------------------------------- */
 
@@ -442,5 +515,10 @@ Clay_String scene_string(const char *chars, uint32_t length);
 void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow);
 /* TEXT's width at SIZE in font FONT (KIT_REGULAR or KIT_BOLD). */
 float scene_width(Clay_String text, uint16_t size, uint16_t font);
+/* The icon ICON (kit_icon) in a box SIZE square, stroked in COLOR. */
+void scene_icon(uint32_t icon, float size, Clay_Color color);
+/* The image HANDLE cropped to fill a box W by H, its corners rounded by
+ * RADIUS, over COLOR until the host holds it (KIT_IMAGE). */
+void scene_image(uint32_t handle, float w, float h, float radius, Clay_Color color);
 
 #endif
