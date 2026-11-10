@@ -82,7 +82,7 @@
 // readers.
 //
 // An update ready (update.js) applies itself at a quiet moment: the page
-// in front, and for QUIET nothing touched or typed, and nothing a reload
+// started and in front, and for QUIET nothing touched or typed, and nothing a reload
 // would cut off or lose: no recording running or being saved, no Undo
 // window or hold, neither the note field nor the label field focused nor
 // the label field open, no row opened, no photo viewer, camera, picker or
@@ -1535,7 +1535,8 @@ let picking = false;
 // this file lists; settleUpdate waits out the QUIET without a touch.
 function quiet() {
   const focused = document.activeElement;
-  return document.visibilityState === "visible" && app.recording === null && !app.saving && !app.busy &&
+  return document.body.dataset.ready === "true" && document.visibilityState === "visible" &&
+    app.recording === null && !app.saving && !app.busy &&
     joining === null && app.undo === null && app.holding === null && press === null && !app.adding &&
     focused !== $("text") && focused !== $("hint") && app.expanded === null && app.entry === null &&
     !cameraShown() && !photos.viewing() && !photos.working() && !picking && app.sending === null;
