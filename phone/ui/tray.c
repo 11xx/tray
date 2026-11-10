@@ -882,11 +882,12 @@ static void queue_slip(uint32_t i, int32_t list) {
 }
 
 /* The captures not yet received, at the top of the pile under their
- * heading, each a slip. */
+ * heading, each a slip; a day's heading after them lies as far from their
+ * last as from a row. */
 static void waiting(void) {
     Clay_String title = CLAY_STRING("Waiting to upload");
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                     .padding = {BASE.slip_margin, BASE.slip_margin, 0, BASE.day_gap},
+                     .padding = {BASE.slip_margin, BASE.slip_margin, 0, BASE.day_gap - BASE.slip_gap},
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         pile_heading(title, 0, -1, CLAY_ID("waiting"));
         Clay_ElementId id = CLAY_ID("queue");
@@ -1447,8 +1448,8 @@ static void recent_empty(void) {
 }
 
 /* The pile's head: "Recent", how many notes are open, once there are, and
- * Handled; then what stands in for an empty list, the captures waiting to
- * upload, and the list its rows' sections fill. */
+ * Handled, 4 above what follows; then what stands in for an empty list,
+ * the captures waiting to upload, and the list its rows' sections fill. */
 static void recent_head(void) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {BASE.pad, 12, 0, 0},
                      .childGap = 10, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -1468,6 +1469,7 @@ static void recent_head(void) {
         }
         handled_toggle();
     }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(4)}}}) {}
     recent_empty();
     if (S->queue_count > 0) {
         waiting();
@@ -1488,7 +1490,7 @@ static void recent_row(uint32_t i) {
          * heading keeps the inset the folded rows' sections give it. */
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                          .padding = {open ? BASE.slip_margin : 0, 0, 0, 0}}}) {
-            pile_heading(text_of(r->day), r->marks & KIT_ROW_AFTER_SLIP ? BASE.day_gap : 0, KIT_SPAN,
+            pile_heading(text_of(r->day), r->marks & KIT_ROW_AFTER_ROW ? BASE.day_gap : 0, KIT_SPAN,
                          CLAY_IDI("day", item_of(i)));
         }
     }
@@ -1771,7 +1773,7 @@ void ui_section(uint32_t i) {
      * across the screen. */
     bool open = kind == ROW && S->expanded == sections.row_of[i];
     uint16_t side = kind == RECENT || open ? 0 : kind == ROW ? BASE.slip_margin : BASE.pad;
-    uint16_t bottom = kind == SETTINGS ? (uint16_t)sections.below : kind == RECENT ? 4 : 0;
+    uint16_t bottom = kind == SETTINGS ? (uint16_t)sections.below : 0;
     CLAY({.id = CLAY_ID("section"), .layout = {.sizing = {CLAY_SIZING_FIXED(width_now), CLAY_SIZING_FIT(0)},
                                                .padding = {side, side, top, bottom},
                                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {

@@ -266,7 +266,8 @@ The screen, top to bottom:
   its own. A note shows its first line, or what stands in for it, such as "Transcribing",
   "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
   an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
-  "for" its destination. Tapping a note opens it in place, a slip across the screen with
+  "for" its destination. A day's heading after a note lies a little further from it. Tapping
+  a note opens it in place, a slip across the screen with
   its state's edge, headed by its date and time and a cross. Under the head come its whole text, then each recording, labelled with
   its length and, when there are several, its number, "Recording 2 of 3, 0:42", over its
   transcript, or "Not transcribed. The recording is kept." when transcription failed; then

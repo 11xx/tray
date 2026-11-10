@@ -423,9 +423,8 @@ enum kit_body { KIT_BODY_SHOWN = 0, KIT_BODY_LOADING = 1, KIT_BODY_FAILED = 2,
                 KIT_BODY_CUT = 3 /* shown up to KIT_BODY bytes of their own */ };
 
 /* A recent row's marks: it is the first of its day's rows, so its day heads
- * it, and that heading follows a slip, an open note's or the note shown
- * whole, so it lies further from it. */
-enum kit_row_marks { KIT_ROW_DAY = 1, KIT_ROW_AFTER_SLIP = 2 };
+ * it, and that heading follows a row, so it lies further from it. */
+enum kit_row_marks { KIT_ROW_DAY = 1, KIT_ROW_AFTER_ROW = 2 };
 
 typedef struct kit_recent_row { /* 96 bytes */
     kit_text text;              /*  0: the first line, or empty */

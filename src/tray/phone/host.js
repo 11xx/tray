@@ -109,8 +109,8 @@ const REACH_LEAST = 1200;
 // A recent row's parts as tray.c lays them out: a row's padding above and
 // below, a line of its text, its meta line with the gap above it, the line
 // where a handled row went, the gap under a slip, a day's heading and the
-// more it lies from a slip, and the margins its text lies within. A row's
-// text is in BODY, regular.
+// more it lies from a row before it, and the margins its text lies within.
+// A row's text is in BODY, regular.
 const ROW = {pad: 12, line: 24, meta: 4 + 20, went: 2 + 20, gap: 2, day: 28, dayGap: 10, margins: 40,
              font: "400 17px"};
 // Rows' heights kept from layouts, at most.
@@ -296,19 +296,18 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const total = items.length;
     const tops = new Float64Array(total + 1), used = new Float64Array(total), marks = new Uint8Array(total);
     const keys = new Array(total);
-    let day = null, slip = false, top = 0;
+    let day = null, top = 0;
     for (let i = 0; i < total; i++) {
       const row = rowOf(items[i]);
-      const mark = row.day !== day ? ROW_MARKS.day | (i > 0 && slip ? ROW_MARKS.afterSlip : 0) : 0;
+      const mark = row.day !== day ? ROW_MARKS.day | (i > 0 ? ROW_MARKS.afterRow : 0) : 0;
       const open = row.state === "open";
       keys[i] = heightKey(row, mark, i === expanded);
-      used[i] = heights.get(keys[i]) ?? (mark ? ROW.day + (mark & ROW_MARKS.afterSlip ? ROW.dayGap : 0) : 0) +
+      used[i] = heights.get(keys[i]) ?? (mark ? ROW.day + (mark & ROW_MARKS.afterRow ? ROW.dayGap : 0) : 0) +
         2 * ROW.pad + ROW.line * linesOf(row) + ROW.meta + (open ? ROW.gap : row.targets || row.note ? ROW.went : 0);
       marks[i] = mark;
       tops[i] = top;
       top += used[i];
       day = row.day;
-      slip = open || i === expanded;
     }
     tops[total] = top;
     placed = {items, expanded, width: width(), today: view.today, learnt, tops, used, marks, keys};

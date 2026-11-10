@@ -38,8 +38,8 @@ export const appearanceFlags = (look) => (look === "light" ? 0 : FLAGS.dark | (l
 export const MICROPHONES = {phone: 0, bluetooth: 1, wired: 2, usb: 3, other: 4};
 export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3, sending: 4};
 // A recent row's marks (kit_row_marks): it heads its day, and that heading
-// follows a slip.
-export const ROW_MARKS = {day: 1, afterSlip: 2};
+// follows a row.
+export const ROW_MARKS = {day: 1, afterRow: 2};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};

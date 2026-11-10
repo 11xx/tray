@@ -14,7 +14,7 @@ from test_kit import WIDTH, inside, node_named, run, state, texts_in
 LOADED = 32  # kit_flags
 OFFLINE = 64
 SHOW_HANDLED = 1024
-DAY, AFTER_SLIP = 1, 2  # kit_row_marks
+DAY, AFTER_ROW = 1, 2  # kit_row_marks
 HEADING, TEXT, LIST, ITEM, GROUP = 4, 7, 5, 6, 1  # kit_role
 SCROLLS = 128  # kit_node_flags
 RECT, CLIP, ICON = 1, 4, 6  # kit_command_kind
@@ -85,7 +85,7 @@ def test_rows_lie_by_day_with_their_time_alone(node):
             "the ferns need repotting",
             "9:33 AM",
             "Yesterday",
-            DAY | AFTER_SLIP,
+            DAY | AFTER_ROW,
             source="emacs",
             state="filed",
             targets="karst:garden:ferns",
@@ -138,7 +138,7 @@ def test_rows_lie_by_day_with_their_time_alone(node):
     )
     yesterday = node_named(frame, "Yesterday", role=HEADING)
     today = node_named(frame, "Today", role=HEADING)
-    assert yesterday["h"] == today["h"] + 10  # it follows a slip
+    assert yesterday["h"] == today["h"] + 10  # it follows a row
     said = [n["name"] for n in frame["tree"] if n["role"] == ITEM]
     assert said[0].startswith("Today, 4:03 PM, cli"), said[0]
 
@@ -500,3 +500,41 @@ def test_the_destinations_row_scrolls_under_a_finger(phone):
         f"[...{row}.querySelectorAll('button')].map((b) => b.textContent)"
     )
     assert order == names
+
+
+def test_the_pile_starts_4_under_its_head(node):
+    """What lies under Recent's head starts 4 px under it: the queue's
+    heading, a full 28 px heading, puts the first slip at 92 px, and the
+    empty blocks lie 4 px lower than the head's foot; a day's heading after
+    the queue's last slip puts the next slip 38 px under it, as after any
+    slip. Rejects the 4 px kept under the whole head instead, which lifts
+    the queue and the empty blocks and parts the queue from the day after
+    it."""
+    queue = [
+        {"what": "one", "when": "4:08 PM", "state": "ready"},
+        {"what": "two", "when": "4:09 PM", "state": "ready"},
+    ]
+    recent = [row("a note", "3:47 PM", "Today", DAY, source="text")]
+    queued, empty = run(
+        node,
+        [
+            {"state": state(flags=LOADED, queue=queue, recent=recent)},
+            {"layout": WIDTH},
+            {"state": state(flags=LOADED, recent=[])},
+            {"layout": WIDTH},
+        ],
+    )
+    heading = node_named(queued, "Waiting to upload", role=HEADING)
+    first, last = (
+        node_named(queued, f"{w}, {t} PM, waiting")
+        for w, t in (("one", "4:08"), ("two", "4:09"))
+    )
+    assert (heading["y"], heading["h"], first["y"]) == (64, 28, 92)
+    after = node_named(queued, "a note", role=2)
+    assert after["y"] - (last["y"] + last["h"]) == 38
+    [tray] = [
+        c
+        for c in empty["content"]["commands"]
+        if c["kind"] == ICON and c["icon"] == TRAY
+    ]
+    assert abs(tray["y"] + tray["h"] / 2 - (64 + 20 + 25 / 2)) < 0.5
