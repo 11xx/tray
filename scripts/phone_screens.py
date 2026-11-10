@@ -65,6 +65,12 @@ line are where each screen puts them. The screens:
 - a-handled-note-with-restore: Handled on, a note this phone discarded
   opened, with Restore;
 - the-camera-viewfinder: the viewfinder after two photos;
+- the-viewfinder-zoomed: the viewfinder with two fingers still on the
+  field, having pinched the camera's zoom to 2.4x;
+- the-viewfinder-held-sideways: the viewfinder after two photos with the
+  phone held on its side, its right edge up, its glyphs and labels turned;
+- the-viewfinder-shapes-open: the viewfinder with the photo's shapes open,
+  4:3 chosen of the three the camera makes;
 - the-instance-band: home on an instance labelled as a test copy.
 
 A headless browser has no software keyboard and no camera, and the real
@@ -72,7 +78,11 @@ service refuses no small note, so some screens are drawn the closest way
 the app allows. The keyboard is its effect on the page: the field focused
 and the viewport shortened, so the-keyboard-open is 412 by 615 and shows
 no keys. The camera is the browser's fake camera playing a still picture
-the script draws. A recording stays sending while the browser holds its
+the script draws, 480 by 640 as a phone's camera gives it in portrait; the
+fake camera has no zoom and stills of one size, so in every viewfinder
+screen the page sees the stand-in camera of tests/phone/stand_in.py, with
+a zoom of 1 to 8 and stills of 4:3, 16:9 and 1:1. Holding the phone on its
+side is the motion sensor's reading, set through the DevTools protocol. A recording stays sending while the browser holds its
 note's upload unanswered. A refused note, in the-upload-queue and
 send-failed, is one whose upload failed and whose queue entry the script
 then marks refused, with a reason the service gives. The service is
@@ -109,6 +119,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from conftest import Phone, control, find_browser
 from phone_perf import HEIGHT, WIDTH, button
 from phone_use import _tone
+from stand_in import camera as stand_in_camera
 
 from tray.config import defaults
 from tray.media import MAX_BLOB
@@ -323,7 +334,7 @@ def make_media(scratch):
         files[name] = scratch / f"{name}.png"
         files[name].write_bytes(data)
     camera = scratch / "camera.y4m"
-    camera.write_bytes(y4m(640, 480, picture(640, 480, LOOKS["beds"], 5.1)))
+    camera.write_bytes(y4m(480, 640, picture(480, 640, LOOKS["beds"], 5.1)))
     return Media(photos, camera, files)
 
 
@@ -997,15 +1008,113 @@ def a_handled_note_with_restore(s):
     s.scroll(s.top_of(button(name)) - 160)
 
 
-def the_camera_viewfinder(s):
+def viewfinder(s, sideways=False):
+    """Opens the viewfinder on the stand-in camera, held on its side with
+    SIDEWAYS, and waits for its picture and its zoom. The motion sensor's
+    reading is set before the viewfinder listens to it, as a browser whose
+    sensor appears later sends no reading."""
+    s.phone.inject(
+        stand_in_camera(
+            zoom={"min": 1, "max": 8, "step": 0.1},
+            shapes=("4:3", "16:9", "1:1"),
+            front=True,
+        )
+    )
+    s.browser.call(
+        "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}
+    )
     s.open(PILE)
+    if sideways:
+        s.browser.call(
+            "Emulation.setSensorOverrideEnabled",
+            {"enabled": True, "type": "accelerometer", "metadata": {"available": True}},
+        )
+        s.browser.call(
+            "Emulation.setSensorOverrideReadings",
+            {
+                "type": "accelerometer",
+                "reading": {"xyz": {"x": 9.8, "y": 0.2, "z": 0.4}},
+            },
+        )
     s.press_exactly("Take a photo")
-    s.wait("document.getElementById('viewfinder').readyState >= 2", what="the camera")
-    for n in (1, 2):
+    s.wait(
+        "document.getElementById('viewfinder').readyState >= 2"
+        " && !document.getElementById('camera-zoom').hidden"
+        " && !document.getElementById('camera-shape').hidden"
+        " && !document.getElementById('camera-switch').hidden",
+        what="the camera",
+    )
+    if sideways:
+        s.wait(
+            "document.getElementById('camera').hasAttribute('data-sideways')",
+            what="the viewfinder held sideways",
+        )
+
+
+def shoot(s, count):
+    """Takes COUNT photos, and lets the focus go, as a tap leaves no ring."""
+    for n in range(1, count + 1):
         s.evaluate("document.getElementById('shutter').click()")
         s.wait(f"!!{button(f'Remove photo {n}')}", what=f"photo {n}", timeout=30)
         time.sleep(0.3)
+    s.evaluate("document.activeElement.blur()")
     time.sleep(0.5)
+
+
+def the_camera_viewfinder(s):
+    viewfinder(s)
+    shoot(s, 2)
+
+
+def the_viewfinder_zoomed(s):
+    viewfinder(s)
+    shoot(s, 1)
+    frame = s.evaluate(
+        "(() => { const r = document.getElementById('camera-frame')"
+        ".getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+    )
+    pinch(s.browser, *frame, 40, 96)
+    s.wait(
+        "document.getElementById('camera-zoom').textContent === '2.4x'",
+        what="the zoom at 2.4x",
+    )
+
+
+def the_viewfinder_held_sideways(s):
+    viewfinder(s, sideways=True)
+    shoot(s, 2)
+
+
+def the_viewfinder_shapes_open(s):
+    viewfinder(s)
+    s.evaluate("document.getElementById('camera-shape').click()")
+    s.wait(
+        "document.querySelectorAll('#camera-shapes [role=radio]').length === 3",
+        what="the shapes",
+        timeout=30,
+    )
+    s.evaluate("document.activeElement.blur()")
+
+
+def pinch(browser, x, y, start, end, steps=12):
+    """Two fingers at X, Y, START pixels apart, moved apart to END and
+    left down."""
+
+    def points(gap):
+        return [
+            {"x": x - gap / 2, "y": y, "id": 0},
+            {"x": x + gap / 2, "y": y, "id": 1},
+        ]
+
+    browser.call(
+        "Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": points(start)}
+    )
+    for step in range(1, steps + 1):
+        gap = start + (end - start) * step / steps
+        browser.call(
+            "Input.dispatchTouchEvent",
+            {"type": "touchMove", "touchPoints": points(gap)},
+        )
 
 
 def the_instance_band(s):
@@ -1063,6 +1172,9 @@ SCREENS = [
     Design("a-note-from-another-device", a_note_from_another_device),
     Design("a-handled-note-with-restore", a_handled_note_with_restore),
     Design("the-camera-viewfinder", the_camera_viewfinder),
+    Design("the-viewfinder-zoomed", the_viewfinder_zoomed),
+    Design("the-viewfinder-held-sideways", the_viewfinder_held_sideways),
+    Design("the-viewfinder-shapes-open", the_viewfinder_shapes_open),
     Design(
         "the-instance-band",
         the_instance_band,
