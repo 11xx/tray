@@ -10,13 +10,15 @@ times, with ROWS recent items paged in and a note of OPEN bytes opened. The
 browser composites on SwiftShader's software GPU, as a phone does on its
 own. Each action runs REPEAT times:
 
-- Settings opened and closed, the Dark theme picked in it and System again,
-  the phone turning dark and light again, a destination picked and
-  unpicked, a note closed and opened, a note whose recording has a
-  transcript of about 450 words opened and closed, and one with three
-  photos, Handled pressed and released, a queue entry added, the failed
-  ones retried and one discarded, a note sent, a live update (an item
-  written to the store), and a recording started and stopped;
+- the page scrolled to Settings at its end, Original and Smaller chosen in
+  Photos, the Dark theme picked, Black and Standard in Dark style, System
+  again, and the page scrolled back to its top; the phone turning dark and
+  light again, a destination picked and unpicked, a note closed and
+  opened, a note whose recording has a transcript of about 450 words
+  opened and closed, and one with three photos, Handled pressed and
+  released, a queue entry added, the failed ones retried and one
+  discarded, a note sent, a live update (an item written to the store),
+  and a recording started and stopped;
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
@@ -276,6 +278,19 @@ def actions(phone, run, photo):
     def nothing():
         pass
 
+    scroller = "document.getElementById('scroller')"
+    settings = (
+        "[...document.querySelectorAll('#tree h2')]"
+        ".find((e) => e.textContent === 'Settings').offsetTop"
+    )
+
+    def scroll(top):
+        return lambda: browser.evaluate(later(f"{scroller}.scrollTo(0, {top})"))
+
+    def at_top():
+        browser.evaluate(f"{scroller}.scrollTo(0, 0)")
+        time.sleep(0.5)
+
     def phone_turns(dark):
         """The phone turning dark or light, as the app following it sees."""
 
@@ -374,10 +389,14 @@ def actions(phone, run, photo):
             time.sleep(0.5)
 
     return [
-        ("open Settings", reopened, press("Settings")),
+        ("scroll to Settings", lambda: (reopened(), at_top()), scroll(settings)),
+        ("choose Original photos", nothing, press("Original")),
+        ("choose Smaller photos", nothing, press("Smaller")),
         ("pick the Dark theme", nothing, press("Dark")),
+        ("pick the Black style", nothing, press("Black")),
+        ("pick the Standard style", nothing, press("Standard")),
         ("pick the System theme", nothing, press("System")),
-        ("close Settings", nothing, press("Settings")),
+        ("scroll back to the top", nothing, scroll(0)),
         ("the phone turns dark", nothing, phone_turns(True)),
         ("the phone turns light", nothing, phone_turns(False)),
         ("pick a destination", nothing, press("arc")),

@@ -23,7 +23,8 @@ with touch events, and records:
   canvas drawing calls and style writes, from wrappers the script injects
   into the page before it loads;
 - display frames, from requestAnimationFrame, and those that came late;
-- what a layout that moves costs: Settings opened and closed.
+- what a layout that moves costs: Original chosen in Settings' Photos, and
+  Smaller again, each changing the height of the line under it.
 
 The browser composites on SwiftShader's software GPU, as a phone does on
 its own, unless given --software. It writes the numbers to OUT.json and
@@ -396,20 +397,23 @@ def show(phone, rows, opened, name=OPENED):
 
 
 def update(phone):
-    """What opening and closing Settings, a state change that moves the
-    layout, costs."""
+    """What choosing Original photos and Smaller again, state changes that
+    move the layout, costs."""
     browser = phone.browser
     browser.evaluate(START)
     took = browser.evaluate(
-        f"""(async () => {{
+        """(async () => {
               const frame = () => new Promise((done) => requestAnimationFrame(done));
               const start = performance.now();
-              for (let i = 0; i < 2; i++) {{ {button("Settings")}.click(); await frame(); await frame(); }}
-              return performance.now() - start; }})()"""
+              for (const name of ["Original", "Smaller"]) {
+                [...document.querySelectorAll('#tree button')].find((b) => b.textContent === name).click();
+                await frame(); await frame();
+              }
+              return performance.now() - start; })()"""
     )
     seen = browser.evaluate(STOP)
     return {
-        "wall_ms_two_toggles": round(took, 1),
+        "wall_ms_two_choices": round(took, 1),
         "calls": seen["calls"],
         "time_ms": {k: round(v, 2) for k, v in seen["time"].items()},
     }
