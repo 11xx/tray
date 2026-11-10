@@ -508,8 +508,8 @@ function bind() {
     `The photo could not be taken: ${failure.message}`)));
   $("camera-switch").addEventListener("click", () => {
     facing = facing === "environment" ? "user" : "environment";
-    // A start under way takes the other camera when it ends.
-    if (starting?.generation === generation) return;
+    // A start yet to open its camera takes the other side's when it does.
+    if (starting?.generation === generation && stream === null) return;
     stop();
     begin();
   });
