@@ -488,10 +488,12 @@ reaches it:
   a camera without zoom shows no factor and a pinch does nothing.
 - **Lenses.** Where a side of the phone has two lenses or more that the browser reaches as
   cameras of their own, such as an ultrawide beside the main lens, the lens row shows a
-  chip for each, in order: "0.5x", "1x", "2x". The camera a side opens by default is 1x,
-  and each other lens's factor is its 35 mm equivalent over that one's, read from the
-  focal lengths a still of it records in its EXIF, as no label or capability names them.
-  Inputs of one physical focal length, a sensor listed whole and cropped, are one lens.
+  chip for each, in order: "0.5x", "1x", "2x". 1x is the main wide lens, the one the
+  phone's own camera app calls 1x: of a side's lenses, the one whose 35 mm equivalent is
+  nearest 26 mm, whichever camera the browser opens by default. Each lens's factor is its
+  35 mm equivalent over the main lens's, read from the focal lengths a still of it records
+  in its EXIF, as no label or capability names them. Inputs of one physical focal length,
+  a sensor listed whole and cropped, are one lens.
   The first time a side shows, the app takes one small still with each of its cameras,
   about a second each, before the picture opens, and the lens row says "Finding the back
   camera's lenses"; Take photo waits for it. The phone keeps what it found, and searches
@@ -500,9 +502,11 @@ reaches it:
   chip opens that lens at its own factor. Pinching moves the factor across lenses: 10%
   below a lens's own factor the next shorter lens opens at the same factor, and at a
   longer lens's factor that lens opens, so a hand held at a crossing stays on one lens.
-  The picture pauses while a lens opens, the frame held in place. Where a still records
-  no 35 mm equivalent for the 1x lens, or a side has one lens, no chip shows and the lens
-  row holds the zoom factor alone. The viewfinder opens on 1x.
+  The picture pauses while a lens opens, the frame held in place. Where the still of the
+  camera a side opens by default records no 35 mm equivalent, or a side has one lens, no
+  chip shows and the lens row holds the zoom factor alone. The viewfinder opens on 1x,
+  as it does after Switch cameras and coming back to the app, opening the main lens
+  directly once the side's lenses are known.
 - **Held sideways.** The viewfinder follows how the phone is held through its motion
   sensor, even with the system's auto-rotate off: its glyphs and labels turn a quarter at a
   time ("Take photo" shows its ring alone on its side), and each photo is stored upright.

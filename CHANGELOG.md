@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone's camera calls the main lens 1x, as the phone's own camera app does, and opens
+  on it, even on a phone whose browser opens the ultrawide first: there the chips read
+  "0.5x" and "1x" for the ultrawide and the main lens.
 - The phone's progress lines move smoothly: the line under the receipt that shortens while
   Undo is offered, and the line that fills along Record while it is held to discard, no
   longer step a few pixels at a time. With reduced motion they still stand still.
