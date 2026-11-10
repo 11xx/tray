@@ -64,3 +64,40 @@ def test_unit_refuses_control_characters(tray):
         "unit", "--executable", "/opt/tray\nExecStartPre=/bin/false", check=False
     )
     assert result.returncode == 1 and "control characters" in result.stderr
+
+
+def test_checkout_units_run_the_development_copy_beside_stable(tray, tmp_path):
+    """tray unit --checkout DIR prints tray-dev.service, tray-dev-purge.service
+    and tray-dev-purge.timer running DIR's own environment with the given
+    configuration and the same hardening, while tray unit without it still
+    prints the stable units unchanged. Rejects a development unit that runs
+    the installed tool, shares the stable unit's name or configuration, or
+    loses its hardening, and a --checkout that changes the stable units."""
+    checkout = tmp_path / "check out"
+    (checkout / "src" / "tray").mkdir(parents=True)
+    (checkout / "src" / "tray" / "cli.py").write_text("")
+    config = tmp_path / "dev.toml"
+    config.write_text('listen = "127.0.0.1:8741"\ninstance_label = "dev"\n')
+
+    stable = sections(tray("unit", "--executable", "/x/tray").stdout)
+    dev = sections(
+        tray("--config", str(config), "unit", "--checkout", str(checkout)).stdout
+    )
+    assert list(dev) == [
+        "tray-dev.service",
+        "tray-dev-purge.service",
+        "tray-dev-purge.timer",
+    ]
+    command = f'"{checkout}/.venv/bin/tray" --config "{config}"'
+    for name, stable_name in zip(dev, stable, strict=True):
+        assert dev[name] == stable[stable_name].replace('"/x/tray"', command)
+    assert f"ExecStart={command} serve" in dev["tray-dev.service"].splitlines()
+    assert f"ExecStart={command} purge" in dev["tray-dev-purge.service"].splitlines()
+    assert 'ExecStart="/x/tray" serve' in stable["tray.service"].splitlines()
+
+    alone = tray("unit", "--checkout", str(checkout), check=False)
+    assert alone.returncode == 1 and "configuration of its own" in alone.stderr
+    elsewhere = tray(
+        "--config", str(config), "unit", "--checkout", str(tmp_path), check=False
+    )
+    assert elsewhere.returncode == 1 and "not a tray checkout" in elsewhere.stderr

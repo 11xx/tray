@@ -25,6 +25,8 @@ from .transcribe import Transcriber, due_blobs
 
 LIST_WIDTH = 100
 UNITS = ("tray.service", "tray-purge.service", "tray-purge.timer")
+# The development copy's units: tray-dev.service and its purge.
+DEV_PREFIX = "tray-dev"
 
 
 def emit(value):
@@ -239,23 +241,33 @@ def systemd_quote(value):
     return f'"{text}"'
 
 
-def render_units(executable, config=None):
-    """The user units by file name, running executable with config."""
+def render_units(executable, config=None, prefix="tray"):
+    """The user units by file name, running executable with config, each
+    unit's name starting with prefix in place of tray."""
     command = systemd_quote(Path(executable).absolute())
     if config is not None:
         command += " --config " + systemd_quote(Path(config).absolute())
     templates = files("tray").joinpath("units")
-    return {
-        name: templates.joinpath(name).read_text("utf-8").replace("@TRAY@", command)
-        for name in UNITS
-    }
+    units = {}
+    for name in UNITS:
+        text = templates.joinpath(name).read_text("utf-8")
+        units[prefix + name.removeprefix("tray")] = text.replace("@TRAY@", command)
+    return units
 
 
 def unit(_store, args, _config):
-    executable = args.executable or shutil.which("tray")
-    if executable is None:
-        raise ValueError("tray is not on PATH; name it with --executable")
-    units = render_units(executable, args.config)
+    if args.checkout is not None:
+        if not (args.checkout / "src" / "tray" / "cli.py").is_file():
+            raise ValueError(f"{args.checkout} is not a tray checkout")
+        if args.config is None:
+            raise ValueError("the development copy needs a configuration of its own")
+        executable = args.checkout / ".venv" / "bin" / "tray"
+        units = render_units(executable, args.config, prefix=DEV_PREFIX)
+    else:
+        executable = args.executable or shutil.which("tray")
+        if executable is None:
+            raise ValueError("tray is not on PATH; name it with --executable")
+        units = render_units(executable, args.config)
     if args.write is None:
         for name, text in units.items():
             sys.stdout.write(f"# ---- {name}\n{text}")
@@ -377,8 +389,15 @@ def parser():
     transcribe.add_argument("--json", action="store_true")
 
     unit = commands.add_parser("unit", help="print the systemd user units")
-    unit.add_argument(
+    runs = unit.add_mutually_exclusive_group()
+    runs.add_argument(
         "--executable", help="the tray program the units run (default: from PATH)"
+    )
+    runs.add_argument(
+        "--checkout",
+        type=Path,
+        metavar="DIR",
+        help="the development copy's units instead, running the checkout DIR",
     )
     unit.add_argument(
         "--write", type=Path, metavar="DIR", help="write the unit files into DIR"
