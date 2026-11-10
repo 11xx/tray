@@ -4,6 +4,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- Installing tray from its source builds the phone app's screen from its C sources, so
+  clang and wasm-ld need to be installed first; without them the install stops and names
+  them.
+
 - Everything that makes a note on the phone now sits at the bottom of the screen, where a
   thumb rests: the note box, its parts, Link, Photo, Camera and Send, over the destinations
   and Record, and the list of notes takes the rest of the screen. The note box grows upward

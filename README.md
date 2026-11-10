@@ -14,6 +14,9 @@ files each where it belongs, and writes back where it went.
 uv tool install .
 ```
 
+Installing builds the phone app's screen from its C sources, so clang and wasm-ld must be on
+the path ([The phone app's screen](#the-phone-apps-screen)).
+
 `tray --version` names the release, a date such as `2026.11.9`, or between releases the commit
 it was built from. [CHANGELOG.md](CHANGELOG.md) says what changed, day by day.
 
@@ -61,13 +64,17 @@ Dark style pick.
 On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
 how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
 `scripts/phone_actions.py` what each discrete action costs the main thread. The C sources
-are in `phone/` (`phone/kit/kit.h` describes the contract with the page), and the built module
-is committed as `src/tray/phone/tray.wasm`. After changing them, rebuild it with clang and
-wasm-ld 23.1.1, which reproduce the committed bytes:
+are in `phone/` (`phone/kit/kit.h` describes the contract with the page). `phone/build.sh`
+builds them into `src/tray/phone/tray.wasm`, which `tray serve` serves from a checkout and Git
+does not track; after changing them, run it again:
 
 ```sh
 phone/build.sh
 ```
+
+It needs clang and wasm-ld; tray is built with clang and wasm-ld 23.1.1, and the same sources
+and clang make the same bytes. Building the package runs it and packs the module, and
+`uv run pytest` runs it when the module is missing or older than any file under `phone/`.
 
 The typeface is Cantarell, under the SIL Open Font License (`src/tray/phone/cantarell-OFL.txt`),
 subset by `scripts/phone_font.py` from `Cantarell-VF.otf`.

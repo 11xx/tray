@@ -358,6 +358,8 @@ while recording. The text box and the microphone picker are the browser's own, p
 the module leaves room, the text box inside the box the module draws around it and its
 tools, and every control has an invisible element of its own for the keyboard
 and screen readers. The recording meter holds still when the phone asks for reduced motion.
+`phone/build.sh` needs clang and wasm-ld, and tray is built with 23.1.1 of both. Building the
+package runs it and packs the module; a checkout serves the module it last wrote.
 
 **Theme.** Settings' **Theme** is System, Light or Dark: System follows the phone's own light
 or dark, and the other two keep to one. While Theme is System or Dark, **Dark style** offers
