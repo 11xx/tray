@@ -26,6 +26,8 @@ ITEMS = 3
 # list above the dock.
 ROOMY = 560
 TYPED = "a note typed\nwith the keyboard up\nover three lines"
+# Record's name once the composer holds text, which turns Link on.
+INTO = "Start recording into the note"
 
 
 def keyboard_up(p, text=TYPED, height=KEYBOARD_HEIGHT):
@@ -63,7 +65,7 @@ def tap(p, x, y):
 # tap has acted].
 CONTROLS = {
     "send": ("Send", False, None),
-    "link": (LINK, False, f"{PRESSED} === 'true'"),
+    "link": (LINK, False, f"{PRESSED} === 'false'"),
     "photo": ("Add photos", False, "window.__picked > 0"),
     "camera": ("Take a photo", False, "!document.getElementById('camera').hidden"),
     "destination": (
@@ -71,7 +73,7 @@ CONTROLS = {
         False,
         f"{control('arc')}.getAttribute('aria-pressed') === 'true'",
     ),
-    "record": ("Start recording", False, "document.body.dataset.recording === 'true'"),
+    "record": (INTO, False, "document.body.dataset.recording === 'true'"),
     "handled": (
         "Show handled notes",
         True,
@@ -95,7 +97,8 @@ def test_a_tap_with_the_keyboard_up_acts_on_the_control_under_it(phone, which):
     """With text typed, the note field focused and the keyboard up, a finger
     put down and lifted on a control acts on that control, in the dock that
     rides on the keyboard or in the list above it: Send queues exactly one
-    note and empties the field, Link turns on, Photo opens the picker,
+    note and empties the field, Link, on since the note holds text, turns
+    off, Photo opens the picker,
     Camera opens the viewfinder, a destination is picked, Record starts,
     Handled turns on, a recent row opens, Photos' Original is chosen.
     Rejects a dock left under the keyboard, and a tap that the field or the
@@ -126,7 +129,7 @@ def test_a_tap_with_the_keyboard_up_acts_on_the_control_under_it(phone, which):
     else:
         p.browser.wait_for(acted, what=f"{name} acted on")
     if which == "record":
-        p.press("Stop recording")
+        p.press("Stop recording into the note")
 
 
 def test_the_dock_rides_on_the_keyboard_until_the_viewport_grows_back(phone):
@@ -141,8 +144,8 @@ def test_the_dock_rides_on_the_keyboard_until_the_viewport_grows_back(phone):
     p = open_phone(phone)
     rest = p.browser.evaluate(f"{DOCK}.height")
     keyboard_up(p)
-    shown, buttons = dock_shown(p)
-    assert shown == [True, True] and {"Start recording", "Send", "arc"} <= buttons
+    shown, buttons = dock_shown(p, INTO)
+    assert shown == [True, True] and {INTO, "Send", "arc"} <= buttons
     dock = p.browser.evaluate(
         f"(() => {{ const r = {DOCK}; return [r.bottom, r.height]; }})()"
     )

@@ -43,11 +43,11 @@ def received(p, count=1):
 
 
 def compose(p, tmp_path, text):
-    """Fills the composer with TEXT, a photo and a recording made into it."""
+    """Fills the composer with TEXT, a photo and a recording made into it,
+    Link on since the composer holds something."""
     type_note(p, text)
     p.choose("#photo-input", photos(p, tmp_path, 1))
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    p.press(LINK)
     record_into_note(p, 1.2)
     p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording")
 
@@ -420,7 +420,6 @@ def test_a_note_that_cannot_be_queued_stays_in_the_composer(phone, tmp_path):
     type_note(p, "kept when queueing fails")
     p.choose("#photo-input", photos(p, tmp_path, 1))
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    p.press(LINK)
     p.browser.evaluate("window.__failAdds = true")
     p.press("Send")
     p.browser.wait_for(f"{STATUS}.startsWith('Could not queue')", what="the failure")

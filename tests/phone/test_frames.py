@@ -419,12 +419,12 @@ def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
     assert len(p.browser.evaluate(LIVE_TILES)) < math.ceil(content / tile)
 
 
-def dock_shown(phone):
-    """Whether the dock's drawing and its controls are rendered, and the
-    names of the buttons in the accessibility tree."""
+def dock_shown(phone, record="Start recording"):
+    """Whether the dock's drawing and its controls, Record named RECORD, are
+    rendered, and the names of the buttons in the accessibility tree."""
     shown = phone.browser.evaluate(
         f"""[document.getElementById('dock').checkVisibility(),
-             {control("Start recording")}?.checkVisibility() ?? false]"""
+             {control(record)}?.checkVisibility() ?? false]"""
     )
     nodes = phone.browser.call("Accessibility.getFullAXTree")["nodes"]
     buttons = {

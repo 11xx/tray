@@ -42,6 +42,16 @@
 // parts after the composer's, as anything joins it. Undoing a Discard
 // restores the note.
 //
+// Link says where recordings go: into the note being written, or each a
+// note of its own. A person sets it by hand; besides, as the composer comes
+// to hold anything, text, a photo or a recording, Link turns on by itself
+// for this visit, and says so once. A choice made by hand while the
+// composer holds something stands for that note, through a reload, and as
+// the composer is sent or emptied Link returns to what was set by hand
+// before it. Link turned on while a recording runs makes that recording
+// join the note when it stops. Record from the home screen's shortcut
+// always records a note of its own.
+//
 // Record held while recording discards the recording: a press longer than
 // a tap shows the hold on the record bar, one held for the hold's length
 // drops the recording, and one let go sooner keeps recording; neither's
@@ -114,10 +124,13 @@ const app = {
   hint: null,
   // Whether the recent list shows handled items as well as open ones.
   showHandled: localStorage.getItem(HANDLED_KEY) === "true",
-  // The note being composed: Link, and its parts in order, each {id, kind,
-  // type, blob, sha256, size, duration, width, height, image}, IMAGE a
-  // photo's thumbnail's handle.
-  draft: {linked: false, parts: []},
+  // The note being composed: its parts in order, each {id, kind, type,
+  // blob, sha256, size, duration, width, height, image}, IMAGE a photo's
+  // thumbnail's handle; and Link: BASE, as set by hand while the composer
+  // held nothing, CHOSEN, as set by hand for this note or null, AUTO
+  // whether it turned on by itself this visit, and HOLDS whether the
+  // composer held anything when Link last settled (settleLink).
+  draft: {parts: [], base: false, chosen: null, auto: false, holds: false},
   originals: localStorage.getItem(ORIGINALS_KEY) === "true",
   // The Theme and Dark style chosen (state.js's appearance).
   theme: localStorage.getItem(THEME_KEY) ?? "system",
@@ -126,6 +139,8 @@ const app = {
   mics: [PHONE_CHOICE],
   microphone: MICROPHONES.phone,
   recording: null,
+  // Where the recording running goes: "draft", into the note; "alone", a
+  // note of its own; null, into the note if Link is on as it stops.
   recordingInto: null,
   saving: false,
   busy: false,
@@ -284,8 +299,8 @@ function view() {
   const fetched = app.bodies.get(app.expanded);
   return {
     flags,
-    modes: (app.draft.linked ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
-           (app.recordingInto === "draft" ? MODES.into : 0) |
+    modes: (linked() ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
+           (recordingJoins() ? MODES.into : 0) |
            (app.theme === "light" ? MODES.themeLight : app.theme === "dark" ? MODES.themeDark : 0) |
            (app.darkStyle === "black" ? MODES.styleBlack : 0),
     theme: app.theme,
@@ -378,6 +393,11 @@ function row(item) {
 
 function render() {
   app.host?.update(view());
+}
+
+// Tells a screen reader TEXT, leaving the notice and Undo as they are.
+function announce(text) {
+  $("status").textContent = text;
 }
 
 // Says TEXT in place of anything said before, an Undo offered with it
@@ -500,9 +520,11 @@ function captured() {
   return upload();
 }
 
-async function startRecording() {
+// Starts a recording: into the note while Link is on, else a note of its
+// own, as it always is ALONE.
+async function startRecording(alone = false) {
   const created = new Date();
-  const into = app.draft.linked ? "draft" : null;
+  const into = !alone && linked() ? "draft" : null;
   if (into && app.draft.parts.length >= ATTACHMENTS) {
     say(`A note holds at most ${ATTACHMENTS} recordings and photos`, "error");
     return;
@@ -515,7 +537,7 @@ async function startRecording() {
     into,
   });
   app.recording = recording;
-  app.recordingInto = into;
+  app.recordingInto = into ?? (alone ? "alone" : null);
   document.body.dataset.recording = "true";
   say("Recording");
   renderMics();
@@ -523,14 +545,17 @@ async function startRecording() {
 
 async function stopRecording() {
   const recording = app.recording;
+  // A recording Link took for the note goes on its own if the note is full.
+  const into = app.recordingInto === "draft" || (recordingJoins() && app.draft.parts.length < ATTACHMENTS)
+    ? "draft" : null;
+  app.recordingInto = into ?? "alone";
   app.recording = null;
   app.saving = true;
   document.body.dataset.recording = "saving";
   render();
-  const into = app.recordingInto;
   let entry;
   try {
-    entry = await recording.stop();
+    entry = await recording.stop(into);
   } finally {
     app.saving = false;
     app.recordingInto = null;
@@ -539,6 +564,7 @@ async function stopRecording() {
   }
   if (into === "draft") {
     if (entry) app.draft.parts.push(entry);
+    settleLink();
     if (entry) say(`Recorded ${clock(entry.duration)} into the note`);
     else say("Nothing was recorded", "shown");
     return;
@@ -625,12 +651,13 @@ function pressed(action, down, at) {
   };
 }
 
-async function toggleRecording() {
+// Stops the recording running, or starts one, ALONE as startRecording's.
+async function toggleRecording(alone = false) {
   if (app.busy) return;
   app.busy = true;
   try {
     if (app.recording) await stopRecording();
-    else await startRecording();
+    else await startRecording(alone);
   } catch (error) {
     say(`Recording failed: ${error.message}`, "error");
   } finally {
@@ -644,6 +671,32 @@ async function toggleRecording() {
 // that shows it. One that fails stops none after it.
 let storing = Promise.resolve();
 let typing = null;
+
+// Whether Link is on: as chosen by hand for this note, else on by itself,
+// else as set by hand before it.
+const linked = () => app.draft.chosen ?? (app.draft.auto || app.draft.base);
+
+// Whether the composer holds anything.
+const holding = () => $("text").value.trim() !== "" || app.draft.parts.length > 0;
+
+// Whether the recording running joins the note when it stops: it began
+// into it, or began on its own, not from the shortcut, and Link is on.
+const recordingJoins = () => app.recordingInto === "draft" || (app.recording !== null && app.recordingInto === null &&
+                                                                   linked());
+
+// Settles Link as the composer comes to hold something, turning it on by
+// itself and saying so once, or as it comes to hold nothing, returning it
+// to what was set by hand before.
+function settleLink() {
+  const holds = holding();
+  if (holds === app.draft.holds) return;
+  app.draft.holds = holds;
+  const was = linked();
+  if (holds) app.draft.auto = true;
+  else Object.assign(app.draft, {auto: false, chosen: null});
+  if (holds && !was && linked()) announce("Recordings join this note");
+  if (!holds) storeText();
+}
 
 // Runs CHANGE after the changes before it; resolves to its result, or
 // rejects with its failure.
@@ -661,10 +714,11 @@ function keep(change) {
 function storeText() {
   clearTimeout(typing);
   typing = null;
-  return keep(() => queue.saveDraft({text: $("text").value, linked: app.draft.linked}));
+  return keep(() => queue.saveDraft({text: $("text").value, linked: app.draft.base, chosen: app.draft.chosen}));
 }
 
 function typed() {
+  settleLink();
   render();
   clearTimeout(typing);
   typing = setTimeout(storeText, TYPING);
@@ -678,11 +732,13 @@ function forget(image) {
 // A part's record as stored, without its handle.
 const stored = ({image, ...part}) => part;
 
-// Link settles where the next recording goes; one already running goes
-// where it was meant to.
+// Link turned by hand: for the note the composer holds, or, holding
+// nothing, for the notes to come.
 function toggleLink() {
-  app.draft.linked = !app.draft.linked;
-  say(app.draft.linked ? "Recordings now join this note" : "Recordings now send at once");
+  const on = !linked();
+  if (holding()) app.draft.chosen = on;
+  else app.draft.base = on;
+  say(on ? "Recordings now join this note" : "Recordings now send at once");
   storeText();
 }
 
@@ -706,6 +762,7 @@ async function addPhotos(files) {
     app.host.addImage(image, made.thumb);
     const part = {id: crypto.randomUUID(), kind: "image", ...made.part, image, at: Date.now()};
     app.draft.parts.push(part);
+    settleLink();
     added += 1;
     say(added === 1 ? "Photo added" : `${added} photos added`);
     keep(() => queue.addDraftPart(stored(part)));
@@ -715,6 +772,7 @@ async function addPhotos(files) {
 function removePart(index) {
   const [part] = app.draft.parts.splice(index, 1);
   if (!part) return;
+  settleLink();
   say(part.kind === "image" ? "Photo removed" : "Recording removed");
   forget(part.image);
   keep(() => queue.removeDraftPart(part.id));
@@ -732,9 +790,13 @@ async function restoreDraft() {
   const draft = await queue.loadDraft();
   const field = $("text");
   if (!field.value) field.value = draft.text;
-  app.draft.linked = draft.linked;
+  app.draft.base = draft.linked;
+  app.draft.chosen = draft.chosen;
   const known = new Set(app.draft.parts.map((part) => part.id));
   app.draft.parts.push(...draft.parts.filter((part) => !known.has(part.id)));
+  // A composer found holding something keeps Link as set by hand: Link
+  // turns on by itself only for a note begun this visit.
+  app.draft.holds ||= holding();
   render();
   for (const part of app.draft.parts) {
     if (part.kind !== "image" || part.image) continue;
@@ -752,13 +814,13 @@ async function restoreDraft() {
 async function sendNote() {
   const field = $("text");
   const text = field.value;
-  const {linked, parts} = app.draft;
+  const {parts, chosen, auto, base} = app.draft;
   if (!text.trim() && parts.length === 0) {
     field.focus();
     return;
   }
   field.value = "";
-  app.draft = {linked: false, parts: []};
+  app.draft = {parts: [], base, chosen: null, auto: false, holds: false};
   clearTimeout(typing);
   render();
   const created = new Date();
@@ -767,13 +829,14 @@ async function sendNote() {
   const id = mintId(created), hint = app.hint;
   try {
     await store(() => queue.sendDraft({id, text, hint, created: created.toISOString(),
-                                       parts: parts.map((part) => part.id)}));
-    offerUndo(sentOrKept("Note"), receiptMeta(parts, hint), {kind: "capture", id, content: {text, hint, parts}});
+                                       parts: parts.map((part) => part.id), linked: base}));
+    offerUndo(sentOrKept("Note"), receiptMeta(parts, hint),
+              {kind: "capture", id, content: {text, hint, parts, link: {chosen, auto}}});
     captured();
   } catch (error) {
     // Nothing was queued, and the stored draft is as it was.
     field.value = text;
-    app.draft = {linked, parts: [...parts, ...app.draft.parts]};
+    app.draft = {...app.draft, parts: [...parts, ...app.draft.parts], chosen, auto, holds: true};
     say(`Could not queue: ${error.message}`, "error");
   }
 }
@@ -823,10 +886,13 @@ async function giveBack(content, remove) {
                : field.value.trim() ? field.value : content.text;
   const now = Date.now();
   const parts = content.parts.map((part, i) => ({...part, id: crypto.randomUUID(), at: now + i}));
-  await queue.returnToDraft({remove: remove ? content.id : null, text, linked: app.draft.linked,
-                             parts: parts.map(stored)});
+  // Link is as it was for the note given back.
+  const link = content.link ?? {chosen: app.draft.chosen, auto: app.draft.auto};
+  await queue.returnToDraft({remove: remove ? content.id : null, text, linked: app.draft.base,
+                             chosen: link.chosen, parts: parts.map(stored)});
   field.value = text;
   app.draft.parts.push(...parts);
+  Object.assign(app.draft, link, {holds: holding()});
   if (content.hint && app.settings.destinations.includes(content.hint)) app.hint = content.hint;
 }
 
@@ -1315,7 +1381,7 @@ async function start() {
   navigator.storage?.persist?.().catch(() => {});
   if (launch.action === "type") $("text").focus();
   await Promise.all([settings, renderMics(), device]);
-  if (launch.action === "record") await toggleRecording();
+  if (launch.action === "record") await toggleRecording(true);
   if (launch.shared) {
     const created = new Date();
     await queue.addText({id: mintId(created), text: launch.shared, hint: app.hint,

@@ -357,15 +357,15 @@ def test_a_keystroke_that_keeps_the_line_count_lays_nothing_out(phone):
 
 
 def test_each_part_above_the_text_takes_itself_out(phone, tmp_path):
-    """A photo and a recording held with Link lie in the box above the
-    note field, and each one's remove control takes that part out of the
-    composer and the box shrinks back by their row. Rejects parts drawn
-    elsewhere, and remove controls that miss their part."""
+    """A photo and a recording held with Link, on since the box holds text,
+    lie in the box above the note field, and each one's remove control
+    takes that part out of the composer and the box shrinks back by their
+    row. Rejects parts drawn elsewhere, and remove controls that miss their
+    part."""
     p = open_phone(phone)
     type_note(p, "a note with parts")
     p.choose("#photo-input", photos(p, tmp_path, 1))
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    p.press(LINK)
     record_into_note(p, 1.2)
     p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording")
     frames(p, 3)

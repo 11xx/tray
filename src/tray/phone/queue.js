@@ -183,11 +183,13 @@ export async function addChunk(id, seq, blob) {
 }
 
 /** Assembles the recording ID from its chunks: its voice note becomes
- *  ready, or its draft part is finished. DURATION is whole seconds; when it
- *  is null, as for a recording its page did not live to stop, it is the
- *  time from its start to the last chunk. A recording with no audio at all
- *  is dropped. Answers the finished entry or draft part, or null. */
-export async function finish(id, duration = null) {
+ *  ready, or its draft part is finished; INTO "draft" makes its voice note
+ *  a finished draft part instead, in the same transaction, so no upload
+ *  ever sees it ready. DURATION is whole seconds; when it is null, as for
+ *  a recording its page did not live to stop, it is the time from its
+ *  start to the last chunk. A recording with no audio at all is dropped.
+ *  Answers the finished entry or draft part, or null. */
+export async function finish(id, duration = null, into = null) {
   const chunks = await transact([CHUNKS], "readonly", (store) => done(store.getAll(chunkRange(id))));
   const empty = chunks.length === 0 || chunks.every((chunk) => chunk.blob.size === 0);
   const blob = empty ? null : new Blob(chunks.map((chunk) => chunk.blob), {type: VOICE_TYPE});
@@ -199,7 +201,13 @@ export async function finish(id, duration = null) {
     const held = entry ? null : await done(draft.get(partKey(id)));
     if (entry?.state === "recording") {
       if (empty) entries.delete(id);
-      else {
+      else if (into === "draft") {
+        entries.delete(id);
+        finished = {key: partKey(id), id, kind: "audio", type: VOICE_TYPE, blob, sha256: sha, size: blob.size,
+                    state: "ready", created: entry.created, at: Date.now(),
+                    duration: duration ?? elapsed(entry.created)};
+        draft.put(finished);
+      } else {
         const part = {kind: "audio", type: VOICE_TYPE, blob, sha256: sha, size: blob.size,
                       duration: duration ?? elapsed(entry.created)};
         finished = {...entry, parts: [part], state: "ready"};
@@ -242,17 +250,18 @@ async function draftParts() {
   return parts.sort((a, b) => a.at - b.at);
 }
 
-/** The draft: {text, linked, parts}, its finished parts in the order they
- *  joined. */
+/** The draft: {text, linked, chosen, parts}, its finished parts in the
+ *  order they joined, LINKED Link as set by hand while the draft held
+ *  nothing and CHOSEN as set by hand for the draft, or null. */
 export async function loadDraft() {
   const note = await transact([DRAFT], "readonly", (draft) => done(draft.get(NOTE)));
   const parts = (await draftParts()).filter((part) => part.state !== "recording");
-  return {text: note?.text ?? "", linked: note?.linked ?? false, parts};
+  return {text: note?.text ?? "", linked: note?.linked ?? false, chosen: note?.chosen ?? null, parts};
 }
 
-/** Keeps the draft's TEXT and LINKED. */
-export async function saveDraft({text, linked}) {
-  await transact([DRAFT], "readwrite", (draft) => draft.put({key: NOTE, text, linked}));
+/** Keeps the draft's TEXT, LINKED and CHOSEN (loadDraft's). */
+export async function saveDraft({text, linked, chosen = null}) {
+  await transact([DRAFT], "readwrite", (draft) => draft.put({key: NOTE, text, linked, chosen}));
 }
 
 /** Adds PART, {id, kind, type, blob, sha256, size, duration, width,
@@ -269,9 +278,10 @@ export async function removeDraftPart(id) {
 
 /** Queues the draft as the note {id, hint, created} with TEXT and the
  *  draft's parts whose IDs are PARTS, in that order, and empties the draft,
- *  in one transaction: the note is queued and the draft gone together, or
- *  neither. A recording still being made into the draft stays in it. */
-export async function sendDraft({id, text, hint, created, parts: ids}) {
+ *  Link left LINKED, in one transaction: the note is queued and the draft
+ *  gone together, or neither. A recording still being made into the draft
+ *  stays in it. */
+export async function sendDraft({id, text, hint, created, parts: ids, linked = false}) {
   await transact([ENTRIES, DRAFT], "readwrite", async (entries, draft) => {
     const held = new Map((await done(draft.getAll(PARTS))).map((part) => [part.id, part]));
     const parts = ids.map((partId) => held.get(partId)).filter((part) => part?.state === "ready")
@@ -279,23 +289,23 @@ export async function sendDraft({id, text, hint, created, parts: ids}) {
         ({kind, type, blob, sha256: sha, size, duration, width, height}));
     entries.add({id, text, hint, created, device: await deviceIn(draft), parts, state: "ready", error: null});
     for (const part of held.values()) if (part.state !== "recording") draft.delete(part.key);
-    draft.put({key: NOTE, text: "", linked: false});
+    draft.put({key: NOTE, text: "", linked, chosen: null});
   });
   changed();
 }
 
 /** Brings a note back to the draft: the draft's text becomes TEXT, with
- *  LINKED, and PARTS, {id, kind, type, blob, sha256, size, duration,
+ *  LINKED and CHOSEN (loadDraft's), and PARTS, {id, kind, type, blob, sha256, size, duration,
  *  width, height, at}, join it; with REMOVE, the entry of that ID leaves
  *  the queue, in the same transaction, so the note is in the queue or in
  *  the draft, never neither. */
-export async function returnToDraft({remove: id = null, text, linked, parts}) {
+export async function returnToDraft({remove: id = null, text, linked, chosen = null, parts}) {
   await transact([ENTRIES, CHUNKS, DRAFT], "readwrite", (entries, chunks, draft) => {
     if (id !== null) {
       entries.delete(id);
       chunks.delete(chunkRange(id));
     }
-    draft.put({key: NOTE, text, linked});
+    draft.put({key: NOTE, text, linked, chosen});
     for (const part of parts) draft.put({...part, key: partKey(part.id), state: "ready"});
   });
   changed();

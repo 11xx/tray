@@ -238,13 +238,14 @@ export class Recording {
   }
 
   /** Stops recording and resolves to the finished queue entry or draft
-   *  part, or null when nothing was recorded. */
-  async stop() {
+   *  part, or null when nothing was recorded; INTO "draft" makes a voice
+   *  note begun on its own a part of the draft instead. */
+  async stop(into = null) {
     const duration = Math.round(this.elapsed() / 1000);
     await this.#end();
     try {
       await this.#writes;
-      return await finish(this.id, duration);
+      return await finish(this.id, duration, into);
     } finally {
       await this.#release();
     }

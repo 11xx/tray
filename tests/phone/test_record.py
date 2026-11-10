@@ -1,13 +1,22 @@
 """Record and the receipt: in a headless browser against the real service,
-the receipt and the notice slot emptying once its time is up; under node,
-the record bar in each state, the receipt and its line, and what a
-recording frame redraws."""
+the receipt and the notice slot emptying once its time is up, where Link
+sends recordings as the composer fills and empties, and Link turned on
+while a recording runs; under node, the record bar in each state, the
+receipt and its line, and what a recording frame redraws."""
 
 import time
 
 import pytest
 from conftest import control
-from test_composer import RECORDING, photos, queue_empty, removes, type_note
+from test_composer import (
+    LINK,
+    PRESSED,
+    RECORDING,
+    photos,
+    queue_empty,
+    removes,
+    type_note,
+)
 from test_frames import emulate
 from test_kit import WIDTH, inside, node_named, recording_steps, run, state
 from test_theme import frames, pixel
@@ -90,6 +99,194 @@ def record(p, seconds, into):
     time.sleep(seconds)
     p.press("Stop recording" + suffix)
     p.browser.wait_for(f"{RECORDING} === 'false'")
+
+
+def stored(p, check, what):
+    """Waits for the stored draft to pass CHECK, a JS predicate on it."""
+    p.browser.wait_for(f"{DRAFT}.then((d) => ({check})(d))", what=what)
+
+
+def sent_alone(p, count=1):
+    """The voice notes the service holds once COUNT notes have arrived."""
+    items = p.wait_items(count)
+    queue_empty(p)
+    return [i for i in items if i.body == "" and [x.kind for x in i.parts] == ["audio"]]
+
+
+def test_link_turns_on_as_the_composer_comes_to_hold_anything(phone, tmp_path):
+    """Link is off while the composer is empty; typed text, or a photo
+    alone, turns it on where it shows, and Record reads "into the note", so
+    a recording then joins the note and nothing is sent. Rejects a draft
+    whose recording is sent on its own unless Link was turned on by hand."""
+    p = phone()
+    p.open()
+    assert p.browser.evaluate(PRESSED) == "false"
+    type_note(p, "the boiler")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on with text")
+    record(p, 1.2, into=True)
+    p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording held")
+    time.sleep(0.5)
+    assert p.proxy.puts == [] and p.items() == []
+
+    type_note(p, "")
+    p.browser.evaluate(
+        "[...document.querySelectorAll('#tree button')]"
+        ".find((e) => e.textContent.startsWith('Remove recording')).click()"
+    )
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off, the composer empty")
+    p.choose("#photo-input", photos(p, tmp_path, 1))
+    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on with a photo")
+    assert p.browser.evaluate(f"!!{control('Start recording into the note')}")
+
+
+def test_link_turned_off_by_hand_stays_off_as_typing_goes_on(phone):
+    """Link turned off by hand while the composer holds text stays off as
+    more is typed, and Record then sends its recording on its own, the
+    text left in the composer. Rejects typing that turns Link back on."""
+    p = phone()
+    p.open()
+    type_note(p, "first words")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off by hand")
+    type_note(p, "first words, and more")
+    time.sleep(0.3)
+    assert p.browser.evaluate(PRESSED) == "false"
+    record(p, 1.2, into=False)
+    assert len(sent_alone(p)) == 1
+    assert p.browser.evaluate(TEXT) == "first words, and more"
+
+
+def test_link_returns_to_its_hand_set_state_as_the_composer_ends(phone):
+    """Emptied, the composer leaves Link as set by hand before it: off, once
+    the text that turned it on is deleted; on, after Send of a note for
+    which it was turned off by hand, having been turned on by hand while
+    the composer was empty. Rejects Link left as the last note had it."""
+    p = phone()
+    p.open()
+    type_note(p, "soon gone")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on")
+    type_note(p, "")
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off, the text gone")
+
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by hand")
+    type_note(p, "this one alone")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off for this note")
+    p.press("Send")
+    p.wait_items(1)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on again after Send")
+
+
+def test_after_a_reload_link_shows_what_was_set_by_hand(phone):
+    """A composer found holding text on opening leaves Link as set by hand,
+    off, though it turned on by itself as the text was typed, and Record
+    then sends its recording on its own; a choice made by hand for the note
+    is kept with it through a reload. Rejects the visit's own Link outliving
+    it, and a hand's choice lost on reload."""
+    p = phone()
+    p.open()
+    type_note(p, "typed, then reloaded")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on")
+    stored(p, "(d) => d.text === 'typed, then reloaded'", "the text stored")
+    p.browser.reload()
+    p.browser.wait_for(f"{TEXT} === 'typed, then reloaded'", what="the text back")
+    time.sleep(0.3)
+    assert p.browser.evaluate(PRESSED) == "false"
+    record(p, 1.2, into=False)
+    assert len(sent_alone(p)) == 1
+
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by hand")
+    stored(p, "(d) => d.chosen === true", "the choice stored")
+    p.browser.reload()
+    p.browser.wait_for(f"{TEXT} === 'typed, then reloaded'", what="the text back")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="the choice kept")
+
+
+def test_the_record_shortcut_and_sharing_leave_the_composer_alone(phone):
+    """Opened from the home screen's Record shortcut with text in the
+    composer and Link turned on by hand for it, the recording it starts is
+    a note of its own; text shared into tray is too; and the composer keeps
+    its text either way. Rejects a shortcut recording that joins the note
+    being written."""
+    p = phone()
+    p.open()
+    type_note(p, "half a thought")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off by hand")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by hand")
+    stored(p, "(d) => d.text === 'half a thought' && d.chosen", "the draft stored")
+    p.open("/?action=record")
+    p.browser.wait_for(f"{RECORDING} === 'true'", what="the shortcut's recording")
+    time.sleep(1.2)
+    p.press("Stop recording")
+    p.browser.wait_for(f"{RECORDING} === 'false'")
+    assert len(sent_alone(p)) == 1
+    assert p.browser.evaluate(TEXT) == "half a thought"
+
+    p.open("/share?text=shared+in")
+    items = p.wait_items(2)
+    assert "shared in" in [i.body.strip() for i in items]
+    p.browser.wait_for(f"{TEXT} === 'half a thought'", what="the composer kept")
+
+
+def test_undo_gives_back_link_as_the_note_had_it(phone):
+    """Undo of a note sent with Link turned off by hand, Link having been
+    turned on by hand before it, gives the composer back its text with Link
+    off. Rejects Link given back as it is for the next note, or as set by
+    hand before this one."""
+    p = phone()
+    p.open()
+    p.proxy.fail_puts = True
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by hand")
+    type_note(p, "taken back")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off by hand")
+    p.press("Send")
+    p.browser.wait_for(f"{PRESSED} === 'true' && {TEXT} === ''", what="sent")
+    p.press("Undo")
+    p.browser.wait_for(f"{TEXT} === 'taken back'", what="the text back")
+    time.sleep(0.3)
+    assert p.browser.evaluate(PRESSED) == "false"
+
+
+def test_link_turning_on_by_itself_is_said_once(phone):
+    """Link turning on as the composer comes to hold text is said to a
+    screen reader once, and not again with each keystroke after. Rejects
+    the announcement repeated as typing goes on, and none at all."""
+    p = phone()
+    p.open()
+    type_note(p, "a")
+    p.browser.wait_for(f"{STATUS} === 'Recordings join this note'", what="said once")
+    p.browser.evaluate("document.getElementById('status').textContent = ''")
+    for text in ("ab", "abc", "abcd"):
+        type_note(p, text)
+    time.sleep(0.3)
+    assert p.browser.evaluate(STATUS) == ""
+
+
+def test_link_turned_on_mid_recording_keeps_the_recording_for_the_note(phone):
+    """A recording begun on its own, with Link then turned on while it runs,
+    joins the composer when it stops, and nothing is sent. Rejects a
+    recording sent on its own that Link was turned on for."""
+    p = phone()
+    p.open()
+    p.press("Start recording")
+    p.browser.wait_for(f"{RECORDING} === 'true'")
+    time.sleep(0.8)
+    p.press(LINK)
+    p.browser.wait_for(f"!!{control('Stop recording into the note')}", what="Link on")
+    time.sleep(0.5)
+    p.press("Stop recording into the note")
+    p.browser.wait_for(f"{RECORDING} === 'false'")
+    p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording held")
+    time.sleep(0.5)
+    assert p.proxy.puts == [] and p.items() == [] and p.queue() == []
 
 
 def test_the_receipt_says_what_was_sent_and_where(phone, tmp_path):

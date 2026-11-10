@@ -129,12 +129,13 @@ def queue_empty(phone):
     )
 
 
-def test_link_holds_a_recording_for_the_note_and_turns_off_after_send(phone):
-    """With Link on, the dock records into the note, and a stopped
-    recording joins the composer with nothing uploaded; Send then makes one
-    note of the text and the recording, and Link is off after it. With Link
-    off, a recording uploads at once as a note of its own. Rejects a linked
-    recording sent alone, a note split in two, and Link left on."""
+def test_link_holds_a_recording_for_the_note_and_returns_after_send(phone):
+    """With Link turned on by hand, the dock records into the note, and a
+    stopped recording joins the composer with nothing uploaded; Send then
+    makes one note of the text and the recording, and Link is as it was set
+    by hand before the note, on. Turned off by hand, a recording uploads at
+    once as a note of its own. Rejects a linked recording sent alone, a
+    note split in two, and Link that forgets the hand's choice."""
     p = phone()
     p.open()
     assert p.browser.evaluate(PRESSED) == "false"
@@ -151,9 +152,12 @@ def test_link_holds_a_recording_for_the_note_and_turns_off_after_send(phone):
     assert item.body == "the boiler, as discussed"
     [part] = item.parts
     assert part.kind == "audio" and part.duration in (1, 2)
-    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off after Send")
+    time.sleep(0.3)
+    assert p.browser.evaluate(PRESSED) == "true"
     assert p.browser.evaluate(f"{removes(p, 'recording')}") == 0
 
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off by hand")
     p.record(1.2)
     items = p.wait_items(2)
     [voice] = [i for i in items if i.id != item.id]
@@ -298,15 +302,15 @@ def test_the_viewfinder_adds_a_photo_and_releases_the_camera(phone):
 
 
 def test_the_draft_survives_a_reload(phone, tmp_path):
-    """Text typed, a recording held with Link and a photo chosen are all in
-    the composer after a reload, Link still on, and Send then sends them as
-    one note. Rejects a draft held in memory alone."""
+    """Text typed, a recording held with Link turned on by hand and a photo
+    chosen are all in the composer after a reload, Link still on, and Send
+    then sends them as one note. Rejects a draft held in memory alone."""
     p = phone()
     p.open()
+    p.press(LINK)
     type_note(p, "kept across a reload")
     p.choose("#photo-input", photos(p, tmp_path, 1))
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    p.press(LINK)
     record_into_note(p, 1.2)
     p.browser.wait_for(
         "import('/queue.js').then((q) => q.loadDraft()).then((d) =>"
@@ -418,7 +422,7 @@ def test_the_composer_and_the_viewfinder_controls_have_roles_and_names(phone, tm
     p.open()
     p.choose("#photo-input", photos(p, tmp_path, 1))
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on with the photo")
     record_into_note(p, 1)
     p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording")
     controls = ax_controls(p)
