@@ -470,7 +470,11 @@ html {
 }
 
 /* The lens row: the camera's zoom, quiet, at its middle; while a pinch
-   moves it, filled. */
+   moves it, filled. A side with two lenses or more shows a chip each
+   instead, ringed and quiet at its lens's factor, the lens showing filled
+   at the factor the camera holds; each chip is as wide whatever it says,
+   so none moves as lenses switch. While a side's lenses are found, the
+   row says so. */
 #camera-lenses {
   display: flex;
   align-items: center;
@@ -498,6 +502,53 @@ html {
 
 #camera-zoom[hidden] {
   display: none;
+}
+
+#camera-chips {
+  display: flex;
+  gap: 4px;
+}
+
+#camera-chips[hidden], #camera-finding[hidden] {
+  display: none;
+}
+
+#camera #camera-chips button {
+  position: relative;
+  width: 56px;
+  height: 40px;
+  border-radius: 20px;
+  font: 14px/32px Tray, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+
+#camera-chips button::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+#camera #camera-chips button[aria-checked="true"] {
+  color: var(--paper);
+  font-weight: 700;
+}
+
+#camera-chips button[aria-checked="true"]::before {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+#camera-chips span {
+  position: relative;
+}
+
+#camera-finding {
+  margin: 0;
+  font: 14px/20px Tray, sans-serif;
+  color: var(--quiet);
 }
 
 /* Switch cameras, the newest photos taken at 40 px, how many, and Done. */

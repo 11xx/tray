@@ -7,6 +7,15 @@
 //   the camera's range and step, its factor in the lens row; the picture is
 //   never scaled, and the still is taken at the zoom the camera holds. A
 //   camera without `zoom` shows no factor, and a pinch does nothing.
+// - The lenses are the phone's own cameras the browser lists on one side,
+//   each a chip in the lens row once that side has two. A lens is known by
+//   the focal lengths its still's EXIF records, as no label or capability
+//   names them: its factor is its 35 mm equivalent over that of the camera
+//   the side opens by default, which is 1x, and inputs of one physical
+//   focal length are one lens, listed whole and cropped. A side's lenses
+//   are found the first time it shows, before its picture opens, and kept
+//   on the phone by device ID. A pinch moves the effective factor, the
+//   lens's times its zoom, and crosses to the next lens at its factor.
 // - A photo's shape is the camera's whole still, 4:3 on nearly every phone,
 //   or another still size the camera makes: a shape is offered only once
 //   a still asked for at that shape has come back at it, never a crop the
@@ -47,6 +56,14 @@ const CHOSEN = "tray.photo-shape", MADE = "tray.camera-shapes";
 // many degrees past halfway towards another side, and only while it is
 // upright enough, by this much of gravity, for its edges to say which way.
 const LEAN = 10, UPRIGHT = 4.5;
+// The focal lengths found of each video input, by device ID:
+// {[id]: {facing, mm, eq}}, mm the physical one and eq its 35 mm
+// equivalent, each null where the still records none.
+const FOUND = "tray.camera-lenses";
+// A pinch crosses to the next shorter lens only this far below the lens's
+// own factor, and to a longer one at that lens's factor, so a hand held at
+// a crossing stays on one lens.
+const CROSS = 0.9;
 
 const $ = (id) => document.getElementById(id);
 
@@ -62,15 +79,16 @@ let capture = null;
 let handlers = null; // {photo(file, quarters), said(text), closed()}
 let back = null; // the element focus returns to
 
-/** The constraints for the camera facing TOWARDS: a picture of the
- *  camera's own, 4:3 as a phone camera's is, its longer side the screen's
- *  in device pixels up to PREVIEW, and the camera's zoom. */
-function constraints(towards) {
+/** The constraints for the camera WHICH names, {facingMode} or
+ *  {deviceId}: a picture of the camera's own, 4:3 as a phone camera's is,
+ *  its longer side the screen's in device pixels up to PREVIEW, and the
+ *  camera's zoom. */
+function constraints(which) {
   const screenLong = Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1);
   const long = Math.min(PREVIEW, Math.round(screenLong));
   return {
     audio: false,
-    video: {facingMode: {ideal: towards}, width: {ideal: long, max: PREVIEW},
+    video: {...which, width: {ideal: long, max: PREVIEW},
             height: {ideal: Math.round((long * 3) / 4), max: PREVIEW}, resizeMode: {ideal: "none"},
             zoom: true},
   };
@@ -88,27 +106,34 @@ function readZoom() {
   zoom = range && range.max > range.min
     ? {min: range.min, max: range.max, step: range.step || 0.1, value: track.getSettings().zoom ?? range.min}
     : null;
-  $("camera-zoom").hidden = zoom === null;
-  showZoom(false);
+  $("camera-zoom").hidden = zoom === null || lenses.length > 0;
+  if (aimed === null) showZoom(held(), false);
 }
 
-function showZoom(live) {
-  const label = $("camera-zoom");
-  if (zoom === null) return;
-  label.textContent = `${zoom.value.toFixed(1)}x`;
-  label.toggleAttribute("data-live", live);
+// The effective factor the camera holds: its lens's times its zoom.
+const held = () => (lens?.factor ?? 1) * (zoom?.value ?? 1);
+
+// The factor shows on the chip of the lens showing, as "1.4x", else as
+// the camera's zoom, "1.4x" with its one decimal always.
+const factorShown = () => lens?.chip ?? $("camera-zoom");
+
+function showZoom(value, live) {
   clearTimeout(settling);
+  if (lens !== null) lens.chip.firstChild.textContent = named(value);
+  else if (zoom !== null) $("camera-zoom").textContent = `${value.toFixed(1)}x`;
+  else return;
+  factorShown().toggleAttribute("data-live", live);
 }
 
 // Asks the camera for zoom VALUE, kept within its range and on its step;
 // one request at a time, the newest value next.
-function zoomTo(value) {
+function zoomTo(value, live = true) {
   const {min, max, step} = zoom;
   const stepped = min + Math.round((Math.min(max, Math.max(min, value)) - min) / step) * step;
   const next = Math.round(stepped * 1000) / 1000;
   if (next === zoom.value) return;
   zoom.value = next;
-  showZoom(true);
+  showZoom(held(), live);
   const asking = zoomAsked === null;
   zoomAsked = next;
   if (!asking) return;
@@ -123,7 +148,194 @@ function zoomTo(value) {
   })();
 }
 
-// Two fingers on the field: the zoom moves by how far apart they move.
+// Lenses
+
+let lensId = null; // the input asked for by device ID, else null for the side's default
+let lenses = []; // the side's lenses, shortest first: {id, factor, chip}; none below two
+let lens = null; // the lens showing, of lenses
+let aimed = null; // the effective factor asked of a lens while it opens
+
+// A factor as the phone's camera app names it: "0.5x", "1x", "2.4x".
+const named = (factor) => `${Math.round(factor * 10) / 10}x`;
+
+// The focal lengths a JPEG's EXIF records, {mm, eq}: FocalLength
+// (0x920a), a rational in mm, and FocalLengthIn35mmFilm (0xa405), each
+// null where it records none.
+function focalLengths(buffer) {
+  const found = {mm: null, eq: null};
+  const view = new DataView(buffer);
+  try {
+    if (view.getUint16(0) !== 0xffd8) return found;
+    for (let at = 2; view.getUint8(at) === 0xff && view.getUint16(at) !== 0xffda; at += 2 + view.getUint16(at + 2)) {
+      if (view.getUint16(at) !== 0xffe1 || view.getUint32(at + 4) !== 0x45786966) continue;
+      const tiff = at + 10;
+      const little = view.getUint16(tiff) === 0x4949;
+      const u16 = (offset) => view.getUint16(tiff + offset, little);
+      const u32 = (offset) => view.getUint32(tiff + offset, little);
+      const read = (ifd, depth) => {
+        for (let n = 0; n < u16(ifd); n++) {
+          const entry = ifd + 2 + n * 12, tag = u16(entry), type = u16(entry + 2);
+          if (tag === 0x8769 && depth === 0) read(u32(entry + 8), 1);
+          if (tag === 0x920a && type === 5) found.mm = u32(u32(entry + 8)) / u32(u32(entry + 8) + 4) || null;
+          if (tag === 0xa405 && type === 3) found.eq = u16(entry + 8) || null;
+        }
+      };
+      read(u32(4), 0);
+      break;
+    }
+  } catch {
+    // A still cut short records what was read of it.
+  }
+  return found;
+}
+
+// The focal lengths of the camera STREAM shows, from a still at its
+// smallest size, without fill light where it can.
+async function stillFocalLengths(stream) {
+  try {
+    const camera = new ImageCapture(stream.getVideoTracks()[0]);
+    const known = await camera.getPhotoCapabilities();
+    const size = known.imageWidth?.min > 0 && known.imageHeight?.min > 0
+      ? {imageWidth: known.imageWidth.min, imageHeight: known.imageHeight.min} : {};
+    const off = known.fillLightMode?.includes("off") ? {fillLightMode: "off"} : {};
+    const still = await camera.takePhoto({...size, ...off});
+    return focalLengths(await still.slice(0, 1 << 17).arrayBuffer());
+  } catch {
+    return {mm: null, eq: null};
+  }
+}
+
+const release = (camera) => camera?.getTracks().forEach((each) => each.stop());
+
+// The video inputs the browser lists, each with the side it says it faces.
+async function listInputs() {
+  const all = await navigator.mediaDevices.enumerateDevices();
+  return all.filter((d) => d.kind === "videoinput")
+    .map((d) => ({id: d.deviceId, facing: d.getCapabilities?.().facingMode?.[0] ?? null}));
+}
+
+// The inputs of side TOWARDS whose focal lengths are not yet found, where
+// the side has two or more: OWN, the camera it opens by default, and each
+// listed facing that way.
+function unfound(listed, own, towards) {
+  if (!own || typeof ImageCapture !== "function") return [];
+  const side = listed.filter((d) => d.id === own || d.facing === towards).map((d) => d.id);
+  const found = remembered(FOUND, {});
+  return side.length < 2 ? [] : side.filter((id) => !(id in found));
+}
+
+// Finds the focal lengths of each input of UNKNOWN, one still each, OWN's
+// on OPENED, which it stops: one camera is open at a time, so the picture
+// waits, with the lens row saying so.
+async function findLenses(gen, opened, own, unknown, towards) {
+  const finding = $("camera-finding");
+  finding.textContent = `Finding the ${towards === "user" ? "front" : "back"} camera's lenses`;
+  finding.hidden = false;
+  const going = () => gen === generation && shown && towards === facing;
+  for (const id of [own, ...unknown].filter((each, n, all) => unknown.includes(each) && all.indexOf(each) === n)) {
+    let camera = opened;
+    if (id !== own) {
+      release(opened);
+      camera = await navigator.mediaDevices.getUserMedia({audio: false, video: {deviceId: {exact: id}}})
+        .catch(() => null);
+    }
+    const lengths = camera === null ? {mm: null, eq: null}
+      : going() ? await stillFocalLengths(camera) : null;
+    release(camera);
+    if (lengths === null || !going()) break;
+    const found = remembered(FOUND, {});
+    found[id] = {facing: towards, ...lengths};
+    localStorage.setItem(FOUND, JSON.stringify(found));
+  }
+  release(opened);
+}
+
+// The lenses of side TOWARDS: OWN at 1x, and each other input listed on
+// that side with a 35 mm equivalent, the whole of each physical focal
+// length, its factor its equivalent over OWN's. None where OWN's still
+// records no equivalent, or the side has one lens.
+function takeLenses(listed, own, towards) {
+  const found = remembered(FOUND, {});
+  const main = found[own];
+  const kept = main?.eq ? [{id: own, ...main}] : [];
+  const others = listed.filter((d) => d.id !== own && found[d.id]?.facing === towards && found[d.id].eq)
+    .map((d) => ({id: d.id, ...found[d.id]}))
+    .sort((a, b) => a.eq - b.eq);
+  const same = (a, b) => a.mm && b.mm && Math.abs(a.mm - b.mm) <= 0.02 * Math.max(a.mm, b.mm);
+  for (const each of kept.length ? others : []) {
+    if (!kept.some((one) => same(one, each))) kept.push(each);
+  }
+  lenses = kept.length < 2 ? []
+    : kept.map((each) => ({id: each.id, factor: each.eq / main.eq})).sort((a, b) => a.factor - b.factor);
+  lens = lenses.find((each) => each.id === own) ?? null;
+  showLenses();
+}
+
+// One chip a lens, in order of factor, at places that hold whichever
+// lens shows.
+function showLenses() {
+  const row = $("camera-chips");
+  row.replaceChildren(...lenses.map((each) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.setAttribute("role", "radio");
+    const label = document.createElement("span");
+    label.className = "turns";
+    chip.append(label);
+    chip.addEventListener("click", () => {
+      if (each !== lens) openLens(each, each.factor, false);
+      else if (zoom !== null && track !== null) zoomTo(zoom.min, false);
+    });
+    each.chip = chip;
+    return chip;
+  }));
+  row.hidden = lenses.length === 0;
+  $("camera-zoom").hidden = zoom === null || lenses.length > 0;
+  markLenses();
+}
+
+function markLenses() {
+  for (const each of lenses) {
+    each.chip.setAttribute("aria-checked", String(each === lens));
+    if (each === lens) continue;
+    each.chip.firstChild.textContent = named(each.factor);
+    each.chip.removeAttribute("data-live");
+  }
+}
+
+// Opens lens NEXT at effective factor ASKED, the picture's place and
+// shape held while it opens.
+function openLens(next, asked, live) {
+  closeShapes();
+  lens = next;
+  lensId = next.id;
+  aimed = asked;
+  letGo();
+  markLenses();
+  showZoom(asked, live);
+  begin();
+}
+
+// Moves the effective factor to ASKED: past the lens's own factor by
+// CROSS to the next shorter lens, up to a longer lens's factor to that
+// lens, else the lens's own zoom. A lens still opening takes it once open.
+function aim(asked, live = true) {
+  if (track === null) {
+    if (lens === null) return;
+    aimed = asked;
+    showZoom(asked, live);
+    return;
+  }
+  const at = lenses.indexOf(lens);
+  const shorter = at > 0 ? lenses[at - 1] : null;
+  const longer = at >= 0 ? lenses[at + 1] ?? null : null;
+  if (shorter !== null && asked < lens.factor * CROSS) openLens(shorter, asked, live);
+  else if (longer !== null && asked >= longer.factor) openLens(longer, asked, live);
+  else if (zoom !== null) zoomTo(asked / (lens?.factor ?? 1), live);
+}
+
+// Two fingers on the field: the effective factor moves by how far apart
+// they move.
 const fingers = new Map();
 let pinch = null; // {distance, value}
 
@@ -135,23 +347,23 @@ function spread() {
 function bindPinch(field) {
   field.addEventListener("pointerdown", (event) => {
     fingers.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    if (fingers.size === 2 && zoom !== null) {
-      pinch = {distance: spread(), value: zoom.value};
-      showZoom(true);
+    if (fingers.size === 2 && (zoom !== null || lens !== null)) {
+      pinch = {distance: spread(), value: aimed ?? held()};
+      showZoom(pinch.value, true);
     }
   });
   field.addEventListener("pointermove", (event) => {
     if (!fingers.has(event.pointerId)) return;
     fingers.set(event.pointerId, {x: event.clientX, y: event.clientY});
-    if (pinch === null || fingers.size !== 2 || zoom === null || pinch.distance === 0) return;
-    zoomTo((pinch.value * spread()) / pinch.distance);
+    if (pinch === null || fingers.size !== 2 || pinch.distance === 0) return;
+    aim((pinch.value * spread()) / pinch.distance);
   });
   const lift = (event) => {
     fingers.delete(event.pointerId);
     if (fingers.size >= 2 || pinch === null) return;
     pinch = null;
     clearTimeout(settling);
-    settling = setTimeout(() => $("camera-zoom").removeAttribute("data-live"), SETTLE);
+    settling = setTimeout(() => factorShown().removeAttribute("data-live"), SETTLE);
   };
   for (const name of ["pointerup", "pointercancel"]) field.addEventListener(name, lift);
 }
@@ -219,6 +431,7 @@ function frameShape() {
   const video = $("viewfinder");
   const found = SHAPES.find(([name]) => name === shapeChosen);
   const [long, short] = found ? [found[1], found[2]] : whole();
+  if (!video.videoWidth) return; // the shape it had, until a picture shows
   const tall = video.videoHeight > video.videoWidth;
   const frame = $("camera-frame");
   frame.style.setProperty("--wide", tall ? short : long);
@@ -286,10 +499,10 @@ function stillSettings() {
   return {imageWidth: size[0], imageHeight: size[1], ...(fillLight ? {fillLightMode: fillLight} : {})};
 }
 
+// The camera's still sizes, and the shape pill where it has them, which
+// stays in place while a lens opens.
 async function readPhotoSizes(gen) {
   photoSizes = null;
-  $("camera-shape").hidden = true;
-  if (typeof capture?.getPhotoCapabilities !== "function") return;
   try {
     const known = await capture.getPhotoCapabilities();
     if (gen !== generation) return;
@@ -298,12 +511,12 @@ async function readPhotoSizes(gen) {
       fillLights = known.fillLightMode ?? [];
       fillLight = (await capture.getPhotoSettings?.().catch(() => null))?.fillLightMode ?? null;
       if (gen !== generation) return;
-      $("camera-shape").hidden = false;
       takeRemembered();
     }
   } catch {
     // The camera's stills are taken at its own size; no shape is offered.
   }
+  if (gen === generation) $("camera-shape").hidden = photoSizes === null;
 }
 
 let busy = Promise.resolve(); // the camera's stills, one at a time
@@ -320,6 +533,7 @@ function closeShapes() {
 
 // Opens the shapes: this camera's, once found.
 async function openShapes() {
+  if (photoSizes === null) return;
   const shapes = $("camera-shapes");
   const gen = generation;
   $("camera-shape").setAttribute("aria-expanded", "true");
@@ -369,14 +583,25 @@ async function openShapes() {
 
 // The camera
 
-function stop() {
+// Lets the camera go, its controls left as they are.
+function letGo() {
   generation += 1;
-  for (const each of stream?.getTracks() ?? []) each.stop();
+  release(stream);
   stream = null;
   track = null;
   capture = null;
-  zoom = null;
   zoomAsked = null;
+}
+
+function stop() {
+  letGo();
+  zoom = null;
+  lensId = null;
+  lenses = [];
+  lens = null;
+  aimed = null;
+  showLenses();
+  $("camera-finding").hidden = true;
   fingers.clear();
   pinch = null;
   photoSizes = null;
@@ -387,24 +612,51 @@ function stop() {
   $("viewfinder").srcObject = null;
 }
 
-// Starts the camera for generation GEN.
+// Starts the camera for generation GEN: the lens asked for, else the
+// side's default, its lenses found first where they are not yet known.
 async function start(gen) {
-  const towards = facing;
-  const next = await navigator.mediaDevices.getUserMedia(constraints(towards));
+  const towards = facing, wanted = lensId;
+  const next = await navigator.mediaDevices.getUserMedia(
+    constraints(wanted === null ? {facingMode: {ideal: towards}} : {deviceId: {exact: wanted}}));
   if (gen !== generation || !shown) {
-    next.getTracks().forEach((each) => each.stop());
+    release(next);
     return;
   }
   if (towards !== facing) {
-    // Switched while it started: the other camera, then.
-    next.getTracks().forEach((each) => each.stop());
+    // Switched while it started: the other side's default, then.
+    release(next);
+    lensId = lens = aimed = null;
+    lenses = [];
+    showLenses();
     await start(gen);
     return;
+  }
+  const listed = await listInputs();
+  if (gen !== generation || !shown) {
+    release(next);
+    return;
+  }
+  if (wanted === null) {
+    const own = next.getVideoTracks()[0]?.getSettings().deviceId ?? "";
+    const unknown = unfound(listed, own, towards);
+    if (unknown.length > 0) {
+      await findLenses(gen, next, own, unknown, towards);
+      if (gen === generation && shown) await start(gen);
+      return;
+    }
+    takeLenses(listed, own, towards);
+    $("camera-finding").hidden = true;
   }
   stream = next;
   [track] = stream.getVideoTracks();
   capture = typeof ImageCapture === "function" ? new ImageCapture(track) : null;
   readZoom();
+  if (aimed !== null) {
+    const asked = aimed;
+    aimed = null;
+    aim(asked, pinch !== null);
+    if (gen !== generation) return; // crossed on to another lens
+  }
   const video = $("viewfinder");
   video.srcObject = stream;
   video.play().catch(() => {});
@@ -412,8 +664,7 @@ async function start(gen) {
   if (gen !== generation) return;
   showShape();
   await readPhotoSizes(gen);
-  const cameras = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput");
-  if (gen === generation) $("camera-switch").hidden = cameras.length < 2;
+  if (gen === generation) $("camera-switch").hidden = listed.length < 2;
 }
 
 // Starts the camera, unless this generation's start is under way; a
@@ -424,6 +675,12 @@ function begin() {
   const gen = generation;
   const promise = start(gen).catch((failure) => {
     if (!shown || gen !== generation) return;
+    if (lensId !== null) {
+      // A lens that will not open: the side's default instead.
+      stop();
+      begin();
+      return;
+    }
     leave();
     const refused = failure?.name === "NotAllowedError";
     handlers.said(refused ? "The camera was refused here, so the phone's camera app takes the photo"
@@ -479,10 +736,13 @@ function addTaken(video, turn) {
   $("camera-count").textContent = `${taken} taken`;
 }
 
+// Takes a photo with the lens showing, once the lens opening or the
+// lenses being found are ready.
 async function shoot() {
+  const turn = quarters;
+  while (stream === null && starting !== null) await starting.promise;
   if (stream === null) return;
   const video = $("viewfinder");
-  const turn = quarters;
   await zooming;
   let file = null;
   if (capture !== null) {
