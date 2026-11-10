@@ -291,13 +291,15 @@ def test_a_refused_build_says_it_needs_an_update_above_all_but_the_receipt(node)
     saved, it says so and offers no Update. Until the list loads it says
     the list waits for the update. Rejects a refusal hidden behind a failed
     capture or an error, an Update offered while recording or updating, and
-    a list that says it is loading for good."""
+    a list that says it is loading for good, as one laid out before the
+    refusal and kept would."""
     failed = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "no"}
     frames = run(
         node,
         [
             step
             for changes in (
+                {},
                 {"flags": REFUSED},
                 {"flags": REFUSED | UPDATE},
                 {"flags": REFUSED, "queue": [failed]},
@@ -315,7 +317,18 @@ def test_a_refused_build_says_it_needs_an_update_above_all_but_the_receipt(node)
             for step in ({"state": state(**changes)}, {"layout": WIDTH})
         ],
     )
-    needed, ready, failing, said, offline, updating, recording, saving, receipt = frames
+    (
+        calm,
+        needed,
+        ready,
+        failing,
+        said,
+        offline,
+        updating,
+        recording,
+        saving,
+        receipt,
+    ) = frames
     for frame in (needed, ready, failing, said, offline):
         rect = node_named(frame, NEEDED)
         assert rect["h"] == 64
@@ -341,6 +354,7 @@ def test_a_refused_build_says_it_needs_an_update_above_all_but_the_receipt(node)
     def listed(frame):
         return {c["text"] for c in frame["content"]["commands"] if c["kind"] == 3}
 
+    assert "Loading" in listed(calm)
     assert "Unavailable until updated" in listed(needed)
     assert "Unavailable offline" in listed(offline)
 

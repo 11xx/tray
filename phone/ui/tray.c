@@ -1809,7 +1809,7 @@ kit_section ui_section_key(uint32_t i) {
             key = key_word(key_word(key_word(key_word(key, r->recordings), r->photos), r->state), (uint32_t)r->duration);
         }
         key = key_word(key, S->queue_count);
-        key = key_word(key, S->flags & (KIT_RECENT_LOADED | KIT_OFFLINE | KIT_SHOW_HANDLED));
+        key = key_word(key, S->flags & (KIT_RECENT_LOADED | KIT_OFFLINE | KIT_REFUSED | KIT_SHOW_HANDLED));
         key = key_word(key_word(key, S->open_count), S->recent_total);
         key = key_word(key, (uint32_t)S->entry);
         if (S->entry >= 0) {
