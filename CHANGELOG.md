@@ -28,6 +28,22 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   note still in the box, the app shows Link as set by hand. Turning Link on during a
   recording keeps that recording for the note. The Record shortcut on the home screen
   always records a note of its own.
+- A note the service would not take opens on the phone like any other note when tapped,
+  with its text, recordings and photos, why it was not sent in plain words, such as "The
+  note is too large for the service.", and Discard; its slip in the list carries no
+  button. When Retry could not send any of them, the red notice says "1 note cannot be
+  sent" and "Open it to discard it" instead of offering Retry, and Retry sends again only
+  the notes it can. Notes waiting while the phone is offline no longer each repeat that
+  the service is unreachable: the notice says it once.
+- An opened note on the phone counts its recordings rather than listing their lengths,
+  which their labels already give, and its text fills the whole width of its column
+  before breaking a line. With Handled on, open notes say "open" at the end of their line,
+  and a day's heading sits a little apart from a handled note above it, as it does from an
+  open one. The record bar's two lines sit closer together, and while Record is held to
+  discard, its words sit clear of the line along its foot.
+- The destination picked on the phone stays picked after Send for as long as the app
+  stays open, and clears when the app is opened anew or comes back after ten minutes or
+  more away.
 
 ## 2026.11.9
 
