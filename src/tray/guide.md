@@ -321,8 +321,11 @@ The screen, top to bottom:
   off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
   was open, and an empty list shows an empty tray, "Nothing waiting", what to do, and what
   Handled shows; with it on and no notes at all, it says "No notes yet."
-- **Settings**: the microphone, the bitrate in use, **Keep original photos**, **Theme** and
-  **Dark style**, then a quiet line naming the service's version, such as `tray 2026.11.9`.
+- **Settings**, always shown at the end of the page: **Microphone**, **Photos** (Smaller or
+  Original), **Theme** and **Dark style**, each a row of choices of which one is filled, then
+  **Recording quality**, the bitrate in use, and **Version**, the service's version, such as
+  `2026.11.9`, with a build's commit cut to 7 hex digits. Keys move along a row of choices
+  with the arrow keys.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
 
@@ -390,9 +393,9 @@ off or the app in the background; the app keeps the screen awake while it is in 
 
 **Photos.** A photo is decoded on the phone with the orientation it records applied, and
 encoded again as JPEG at quality 0.85, at most 2560 pixels on its longer side; encoding
-keeps only its pixels, so its location and camera details are gone. With **Keep original
-photos** on, a JPEG, PNG or WebP photo goes as it was taken, and a photo of another type is
-encoded all the same. Its thumbnail comes from the decoded photo. The viewfinder takes the
+keeps only its pixels, so its location and camera details are gone. That is Settings' Photos
+at **Smaller**; at **Original**, a JPEG, PNG or WebP photo goes as it was taken, and a photo
+of another type is encoded all the same. Its thumbnail comes from the decoded photo. The viewfinder takes the
 camera's own still where the browser can, else the frame it shows, and it holds the camera
 only while it is open and the app is in front.
 

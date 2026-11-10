@@ -1096,11 +1096,7 @@ KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
     if (node >= scene.tree.header.count) {
         return 0;
     }
-    uint32_t action = scene.actions[node];
-    if (action != 0) {
-        ui_activated(action);
-    }
-    return action;
+    return scene.actions[node];
 }
 
 KIT_EXPORT(kit_action) uint32_t kit_action(uint32_t node) {

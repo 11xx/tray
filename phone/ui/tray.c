@@ -25,7 +25,6 @@ enum {
 static const tray_state *S;
 static const uint32_t *P;
 static float width_now; /* the viewport's width this frame */
-static bool settings_open;
 
 /* The input level by time ------------------------------------------------ */
 
@@ -1544,57 +1543,52 @@ static void list_room(float height) {
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(height)}}}) {}
 }
 
-/* A quiet line or two under a setting, as screen readers read it too. */
+/* Settings ------------------------------------------------------------------ */
+
+/* A quiet line or two under a setting's control, as screen readers read it
+ * too, 8 below the control. */
 static void quiet_line(Clay_String said, Clay_ElementId id) {
     scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 6}}}) {
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 2, 0}}}) {
         CLAY_TEXT(said, words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
     }
 }
 
-/* The photos' setting: a switch that keeps photos as taken, and what it
- * means. */
-static void originals(void) {
-    bool on = mode(KIT_ORIGINALS);
-    uint32_t action = KIT_ACTION(KIT_DO_ORIGINALS, 0);
-    bool pressed = scene_pressed() == action;
-    CLAY_TEXT(CLAY_STRING("Photos"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
-    Clay_ElementId id = CLAY_ID("originals");
-    scene_node(KIT_ROLE_TOGGLE, on ? KIT_PRESSED : 0, -1, action, CLAY_STRING("Keep original photos"), id);
-    CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {0, 4, 0, 0},
-                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
-          .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-            CLAY_TEXT(CLAY_STRING("Keep original photos"), words(BASE.body, KIT_REGULAR, tone(KIT_INK)));
-        }
-        /* The switch: a track, steel while on, its knob at the end it is at. */
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(28)}, .padding = {4, 4, 4, 4},
-                         .childAlignment = {on ? CLAY_ALIGN_X_RIGHT : CLAY_ALIGN_X_LEFT, CLAY_ALIGN_Y_CENTER}},
-              .backgroundColor = tone(on ? KIT_STEEL : KIT_RULE), .cornerRadius = CLAY_CORNER_RADIUS(14)}) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(20), CLAY_SIZING_FIXED(20)}},
-                  .backgroundColor = tone(on ? KIT_ON_STEEL : KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(10)}) {}
-        }
-    }
-    Clay_String said = on ? CLAY_STRING("Photos are sent as taken, with their size and location.")
-                          : CLAY_STRING("Photos are made at most 2560 pixels on their longer side, "
-                                        "and their location is removed.");
-    quiet_line(said, CLAY_ID("originals-said"));
-}
+/* A setting's field: its label, 6 above its control, and 18 under it all
+ * to the next. */
+static const Clay_ElementDeclaration FIELD = {
+    .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 18}, .childGap = 6,
+               .layoutDirection = CLAY_TOP_TO_BOTTOM}};
 
-/* A segmented control: the label NAME over a radio group of that name,
- * its COUNT options LABELS sharing a row evenly as pills, the PICKED one
- * filled. Option I's action is CONTROL's with row I. */
+static void field_label(Clay_String name) { CLAY_TEXT(name, words(BASE.meta, KIT_BOLD, tone(KIT_QUIET))); }
+
+/* A segmented control, labelled NAME: one pill BASE.touch tall across the
+ * page's text, ringed in quiet, split evenly into its COUNT options LABELS,
+ * the PICKED one filled with ink. The options float over the ring, which
+ * Clay would draw over them, so the picked one covers it. It is a radio
+ * group of that name; option I's action is CONTROL's with row I. */
 static void segmented(Clay_String name, const Clay_String *labels, uint32_t count, uint32_t picked,
                       uint32_t control, Clay_String key) {
-    CLAY_TEXT(name, words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
+    field_label(name);
     Clay_ElementId id = CLAY_SID(key);
     int32_t group = scene_node(KIT_ROLE_RADIOS, 0, -1, 0, name, id);
-    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = BASE.chip_gap}}) {
-        for (uint32_t i = 0; i < count; i++) {
-            pill(labels[i], labels[i], i == picked, KIT_ROLE_RADIO, KIT_ACTION(control, i), group, CLAY_SIDI(key, i + 1),
-                 CLAY_SIZING_GROW(0));
+    Clay_Sizing size = {CLAY_SIZING_FIXED(width_now - 2 * BASE.pad), CLAY_SIZING_FIXED(BASE.touch)};
+    CLAY({.id = id, .layout = {.sizing = size}, .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2),
+          .border = {.color = tone(KIT_QUIET), .width = CLAY_BORDER_OUTSIDE(BASE.outline)}}) {
+        CLAY({.layout = {.sizing = size}, .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {
+            for (uint32_t i = 0; i < count; i++) {
+                uint32_t action = KIT_ACTION(control, i);
+                bool on = i == picked, pressed = scene_pressed() == action;
+                Clay_ElementId option = CLAY_SIDI(key, i + 1);
+                scene_node(KIT_ROLE_RADIO, on ? KIT_PRESSED : 0, group, action, labels[i], option);
+                CLAY({.id = option,
+                      .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)},
+                                 .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+                      .backgroundColor = on || pressed ? pressed_tone(on ? KIT_INK : KIT_PAPER, pressed) : (Clay_Color){0},
+                      .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2)}) {
+                    CLAY_TEXT(labels[i], words(BASE.body, on ? KIT_BOLD : KIT_REGULAR, tone(on ? KIT_PAPER : KIT_INK)));
+                }
+            }
         }
     }
 }
@@ -1602,20 +1596,7 @@ static void segmented(Clay_String name, const Clay_String *labels, uint32_t coun
 static const Clay_String THEMES[] = {CLAY_STRING_CONST("System"), CLAY_STRING_CONST("Light"),
                                      CLAY_STRING_CONST("Dark")};
 static const Clay_String DARK_STYLES[] = {CLAY_STRING_CONST("Standard"), CLAY_STRING_CONST("Black")};
-
-/* Theme, and while it may be dark, Dark style with when it applies. */
-static void appearance(void) {
-    uint32_t theme = mode(KIT_THEME_LIGHT) ? 1 : mode(KIT_THEME_DARK) ? 2 : 0;
-    segmented(CLAY_STRING("Theme"), THEMES, 3, theme, KIT_DO_THEME, CLAY_STRING("theme"));
-    if (theme == 1) {
-        return;
-    }
-    segmented(CLAY_STRING("Dark style"), DARK_STYLES, 2, mode(KIT_STYLE_BLACK), KIT_DO_DARK_STYLE,
-              CLAY_STRING("dark-style"));
-    quiet_line(theme == 0 ? CLAY_STRING("Used when the phone is dark. Black is for OLED screens.")
-                          : CLAY_STRING("Black is for OLED screens."),
-               CLAY_ID("dark-style-said"));
-}
+static const Clay_String PHOTO_SIZES[] = {CLAY_STRING_CONST("Smaller"), CLAY_STRING_CONST("Original")};
 
 /* Where the chosen microphone's sound comes from. */
 static void microphone_said(void) {
@@ -1630,53 +1611,76 @@ static void microphone_said(void) {
     quiet_line(said, CLAY_ID("microphone-said"));
 }
 
-static void settings(void) {
-    uint32_t action = KIT_ACTION(KIT_DO_SETTINGS, 0);
-    bool pressed = scene_pressed() == action;
-    CLAY({.id = CLAY_ID("settings"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
-                                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        Clay_ElementId id = CLAY_ID("settings-toggle");
-        scene_node(KIT_ROLE_BUTTON, settings_open ? KIT_EXPANDED : KIT_COLLAPSED, -1, action, CLAY_STRING("Settings"),
-                   id);
-        CLAY({.id = id,
-              .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(56)}, .padding = {0, 4, 0, 0},
-                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-              .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_PAPER, 0),
-              .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
-                CLAY_TEXT(CLAY_STRING("Settings"), words(BASE.head, KIT_BOLD, tone(KIT_INK)));
+/* A plain line BASE.touch tall under a rule: KEY in quiet, and VALUE in ink
+ * at its end, read as one text, "KEY, VALUE". */
+static void key_value(Clay_String key, Clay_String value, Clay_ElementId id) {
+    scene_begin_string();
+    scene_append_text(key);
+    scene_append_text(CLAY_STRING(", "));
+    scene_append_text(value);
+    scene_node(KIT_ROLE_TEXT, 0, -1, 0, scene_end_string(), id);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)},
+                               .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}}, .backgroundColor = tone(KIT_RULE)}) {}
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0)}, .childGap = 16,
+                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            CLAY_TEXT(key, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childAlignment = {.x = CLAY_ALIGN_X_RIGHT}}}) {
+                one_line(value, line(BASE.body, KIT_REGULAR, tone(KIT_INK)), false);
             }
-            CLAY_TEXT(settings_open ? CLAY_STRING("Hide") : CLAY_STRING("Show"), words(BASE.body, KIT_REGULAR, tone(KIT_STEEL)));
         }
-        if (settings_open) {
-            CLAY_TEXT(CLAY_STRING("Microphone"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
+    }
+}
+
+/* The end of the page, always shown: the microphone, the photos' size, the
+ * theme and, while it may be dark, the dark style, then the recording's
+ * quality and the service's version. */
+static void settings(void) {
+    CLAY({.id = CLAY_ID("settings"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                                                .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, 10}}}) {
+            heading(CLAY_STRING("Settings"), CLAY_ID("settings-title"));
+        }
+        CLAY(FIELD) {
+            field_label(CLAY_STRING("Microphone"));
             Clay_ElementId mic = CLAY_ID("microphone");
             scene_field(KIT_FIELD_MICROPHONE, -1, CLAY_STRING("Microphone"), mic);
             /* The field's pill, its chevron at the end the field leaves for it. */
             CLAY({.id = mic,
-                  .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch)}, .padding = {0, 16, 0, 0},
+                  .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(56)}, .padding = {0, 14, 0, 0},
                              .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}},
-                  .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(BASE.touch / 2),
+                  .backgroundColor = tone(KIT_SLIP), .cornerRadius = CLAY_CORNER_RADIUS(28),
                   .border = {.color = tone(KIT_QUIET), .width = CLAY_BORDER_OUTSIDE(BASE.outline)}}) {
                 icon(KIT_ICON_CHEVRON, BASE.icon, KIT_INK);
             }
             microphone_said();
-            scene_begin_string();
-            scene_append_text(CLAY_STRING("Bitrate "));
-            scene_append_uint(S->bitrate / 1000);
-            scene_append_text(CLAY_STRING(" kbps"));
-            Clay_String said = scene_end_string();
-            Clay_ElementId rate = CLAY_ID("bitrate");
-            scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, rate);
-            CLAY({.id = rate, .layout = {.padding = {0, 0, 6, 0}, .childGap = 10}}) {
-                CLAY_TEXT(CLAY_STRING("Bitrate"), words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
-                CLAY_TEXT(scene_string(said.chars + 8, (uint32_t)said.length - 8), words(BASE.meta, KIT_REGULAR, tone(KIT_INK)));
+        }
+        bool original = mode(KIT_ORIGINALS);
+        CLAY(FIELD) {
+            segmented(CLAY_STRING("Photos"), PHOTO_SIZES, 2, original, KIT_DO_ORIGINALS, CLAY_STRING("photos"));
+            quiet_line(original ? CLAY_STRING("Original: the photo as the camera made it, location included.")
+                                : CLAY_STRING("Smaller: at most 2560 px on the longer side, location removed."),
+                       CLAY_ID("photos-said"));
+        }
+        uint32_t theme = mode(KIT_THEME_LIGHT) ? 1 : mode(KIT_THEME_DARK) ? 2 : 0;
+        CLAY(FIELD) {
+            segmented(CLAY_STRING("Theme"), THEMES, 3, theme, KIT_DO_THEME, CLAY_STRING("theme"));
+        }
+        if (theme != 1) {
+            CLAY(FIELD) {
+                segmented(CLAY_STRING("Dark style"), DARK_STYLES, 2, mode(KIT_STYLE_BLACK), KIT_DO_DARK_STYLE,
+                          CLAY_STRING("dark-style"));
+                quiet_line(theme == 0 ? CLAY_STRING("Used when the phone is dark. Black is for OLED screens.")
+                                      : CLAY_STRING("Black is for OLED screens."),
+                           CLAY_ID("dark-style-said"));
             }
-            originals();
-            appearance();
-            if (S->version.length) {
-                quiet_line(text_of(S->version), CLAY_ID("version"));
-            }
+        }
+        scene_begin_string();
+        scene_append_uint(S->bitrate / 1000);
+        scene_append_text(CLAY_STRING(" kbps"));
+        key_value(CLAY_STRING("Recording quality"), scene_end_string(), CLAY_ID("bitrate"));
+        if (S->version.length) {
+            key_value(CLAY_STRING("Version"), text_of(S->version), CLAY_ID("version"));
         }
     }
 }
@@ -1802,11 +1806,11 @@ kit_section ui_section_key(uint32_t i) {
         key = key_word(key, pressing(KIT_DO_OLDER));
         break;
     default:
-        key = key_text(key_word(key_word(key_word(key, settings_open), S->bitrate), S->microphone), S->version);
-        key = key_word(key, pressing(KIT_DO_SETTINGS));
-        key = key_word(key_word(key, mode(KIT_ORIGINALS)), pressing(KIT_DO_ORIGINALS));
-        key = key_word(key, S->modes & (KIT_THEME_LIGHT | KIT_THEME_DARK | KIT_STYLE_BLACK));
-        key = key_word(key, pressing(KIT_DO_THEME) || pressing(KIT_DO_DARK_STYLE) ? scene_pressed() : 0);
+        key = key_text(key_word(key_word(key, S->bitrate), S->microphone), S->version);
+        key = key_word(key, S->modes & (KIT_ORIGINALS | KIT_THEME_LIGHT | KIT_THEME_DARK | KIT_STYLE_BLACK));
+        key = key_word(key, pressing(KIT_DO_ORIGINALS) || pressing(KIT_DO_THEME) || pressing(KIT_DO_DARK_STYLE)
+                                ? scene_pressed()
+                                : 0);
         key = scene_key(key, &sections.below, sizeof sections.below);
         break;
     }
@@ -1816,7 +1820,7 @@ kit_section ui_section_key(uint32_t i) {
 void ui_section(uint32_t i) {
     uint32_t kind = sections.kind[i];
     /* Above each part of the page, and between the pile's parts. */
-    uint16_t top = kind == RECENT ? 12 : kind == SETTINGS ? 32 : kind == OLDER ? 4 : 0;
+    uint16_t top = kind == RECENT ? 12 : kind == SETTINGS ? 30 : kind == OLDER ? 4 : 0;
     /* Its rows are inset as slips are, but for the opened one, which lies
      * across the screen. */
     bool open = kind == ROW && S->expanded == sections.row_of[i];
@@ -1866,10 +1870,4 @@ double ui_wake(const tray_state *state) {
         return -1;
     }
     return state->flags & KIT_REDUCED_MOTION ? 100 : 0;
-}
-
-void ui_activated(uint32_t action) {
-    if (KIT_CONTROL(action) == KIT_DO_SETTINGS) {
-        settings_open = !settings_open;
-    }
 }

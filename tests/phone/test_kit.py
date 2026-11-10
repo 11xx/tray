@@ -220,8 +220,10 @@ def test_every_control_has_a_named_node(node):
     and a name, and nothing else carries an action: each destination, the
     record bar, Send, the composer's tools and each part's remove, the
     notice's one Retry for every failed entry and Discard of each, Handled,
-    an opened row's photos, Settings, its switch and each choice of Theme
-    and Dark style, a radio. Rejects a control drawn on the canvas alone."""
+    an opened row's photos, and each choice of Photos, Theme and Dark style,
+    a radio, with Settings shown from the start as a heading, not a button.
+    Rejects a control drawn on the canvas alone, and Settings shown or
+    hidden by a control of its own."""
     queue = [
         {"what": "buy oat milk", "when": "12:01", "state": "ready"},
         {
@@ -246,15 +248,7 @@ def test_every_control_has_a_named_node(node):
         expanded=0,
         photos=[3, 4],
     )
-    _, frame = run(
-        node,
-        [
-            {"state": view},
-            {"layout": WIDTH},
-            {"activate": "Settings"},
-            {"layout": WIDTH},
-        ],
-    )
+    [frame] = run(node, [{"state": view}, {"layout": WIDTH}])
     controls = {
         (n["role"], n["name"]) for n in frame["tree"] if n["role"] in (2, 3, 10)
     }
@@ -277,8 +271,8 @@ def test_every_control_has_a_named_node(node):
         (2, "Photo 1 of 2"),
         (2, "Photo 2 of 2"),
         (2, "Close"),
-        (2, "Settings"),
-        (3, "Keep original photos"),
+        (10, "Smaller"),
+        (10, "Original"),
         (10, "System"),
         (10, "Light"),
         (10, "Dark"),
@@ -289,8 +283,7 @@ def test_every_control_has_a_named_node(node):
         assert n["name"].strip() and n["w"] >= 1 and n["h"] >= 1, n
         if n["role"] in (2, 3, 10):
             assert n["h"] >= 48 and n["w"] >= 48, n
-    settings = node_named(frame, "Settings")
-    assert settings["flags"] & 2  # expanded
+    assert node_named(frame, "Settings")["role"] == 4  # a heading
     assert frame["fields"][1][2] > 0  # the microphone picker is shown
 
 
@@ -420,7 +413,7 @@ def test_a_row_measures_each_of_its_lines_once(node):
 
 def test_a_press_redraws_only_its_part(node):
     """kit_press answers the part a pressed control lies in: the dock for
-    Record and a destination, the content for Send and Settings, and the
+    Record and a destination, the content for Send and a setting's choice, and the
     same part again as the pointer comes up; nothing when the press changes
     nothing. Rejects a press on the dock that lays the content out again."""
     records = run(
@@ -428,7 +421,7 @@ def test_a_press_redraws_only_its_part(node):
         [{"state": state()}, {"layout": WIDTH}]
         + [
             {"press": [name, down]}
-            for name in ("Start recording", "arc", "Send", "Settings")
+            for name in ("Start recording", "arc", "Send", "Original")
             for down in (True, False)
         ]
         + [{"press": ["Recent", True]}],
@@ -491,7 +484,7 @@ def test_kept_sections_lay_out_as_a_fresh_module_does(node):
 def test_a_change_only_the_dock_shows_leaves_the_content(node):
     """Picking a destination and starting a recording change the dock and
     leave the content's commands and generation as they were; a recent
-    row's text, Settings and a press on Send lay the content out again.
+    row's text, a setting chosen and a press on Send lay the content out again.
     The content laid out with the destination picked from the start is the
     same. Rejects laying the content out again for a change it does not
     show, and keeping content a change it shows."""
@@ -509,7 +502,16 @@ def test_a_change_only_the_dock_shows_leaves_the_content(node):
             {"state": {**view, "recent": [{**recent[0], "text": "another"}]}},
             {"layout": WIDTH},
         ]
-        + [{"activate": "Settings"}, {"layout": WIDTH}]
+        + [
+            {
+                "state": {
+                    **view,
+                    "recent": [{**recent[0], "text": "another"}],
+                    "modes": 2,
+                }
+            },
+            {"layout": WIDTH},
+        ]
         + [{"press": ["Send", True]}, {"layout": WIDTH}],
     )
     first, picked, recording, edited, settings, _, pressed = records

@@ -4,6 +4,7 @@ what this device may change, under node with stub imports and, for the
 photos' shapes and Close, in a headless browser against the real service."""
 
 import hashlib
+import re
 
 import pytest
 from conftest import control
@@ -147,8 +148,10 @@ def test_recordings_are_labelled_and_numbered_when_several(node):
             for n, seconds in enumerate((65, 42, 7))
         ],
     )
+    # A recording's label, not Settings' Recording quality line.
+    label = re.compile(r"Recording( \d+ of \d+)?, \d+:\d\d$")
     labels = [
-        [n["name"] for n in frame["tree"] if n["name"].startswith("Recording")]
+        [n["name"] for n in frame["tree"] if label.match(n["name"])]
         for frame in (one, three)
     ]
     assert labels == [

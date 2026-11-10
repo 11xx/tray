@@ -4,6 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.9
 
+- The phone app's Settings are always there at the end of the page, with no Show or Hide:
+  the microphone, Photos, Theme and Dark style, then the recording quality and the version.
+  Photos, Theme and Dark style are each one pill split into its choices, the chosen one
+  filled; Photos, which used to be the Keep original photos switch, reads Smaller or
+  Original and keeps the choice already made. The version fits its line on a narrow phone.
 - The phone's notes lie as a pile. Open notes are white slips with a yellow edge, under the
   day they came in, and handled ones lie flat with their state in bold and where they went
   on a line of their own. Recent counts the open notes in the whole store. Notes waiting to

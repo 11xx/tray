@@ -72,16 +72,15 @@ def contrast(a, b):
 # its edge, not by its fill.
 TEXT, LARGE = 4.5, 3.0
 PAIRS = [
-    ("ink", "paper", TEXT),  # headings, the For row, the Settings' values
+    ("ink", "paper", TEXT),  # headings, the For row, Settings, an unpicked segment
     ("ink", "slip", TEXT),  # a destination, a row opened, the note field
     ("quiet", "paper", TEXT),  # meta lines, the status line, settings' lines
     ("quiet", "slip", TEXT),  # an opened row's meta, a stand-in, the placeholder
-    ("steel", "paper", TEXT),  # Hide and Show
     ("steel", "slip", TEXT),  # Undo
-    ("on-steel", "steel", TEXT),  # a picked destination or choice, Handled on
+    ("on-steel", "steel", TEXT),  # a picked destination, Handled on
     ("tally", "paper", TEXT),  # the status line's failure
     ("tally", "slip", TEXT),  # a recording not transcribed, in an opened note
-    ("paper", "ink", TEXT),  # Close on an opened note
+    ("paper", "ink", TEXT),  # Close on an opened note, a picked segment
     ("amber", "slip", TEXT),  # a queue entry's problem
     ("on-amber", "amber", TEXT),  # words on amber
     ("on-tally", "tally", LARGE),  # the timer and Stop while recording
@@ -91,7 +90,7 @@ PAIRS = [
     ("steel", "slip", LARGE),  # Link on, a picked choice in its row
     ("tally", "paper", LARGE),  # the record bar while recording
     ("ink", "slip", LARGE),  # the tools' and a photo's remove icons, Close's fill
-    ("quiet", "paper", LARGE),  # icons, outlines and a discarded edge on the page
+    ("quiet", "paper", LARGE),  # icons, outlines, a segment ring, a discarded edge
     ("quiet", "slip", LARGE),  # outlines and a discarded edge on a slip
     ("amber", "paper", LARGE),  # a queue entry's problem edge
     ("on-tally", "tally", LARGE),  # the meter and the hold's fuse
@@ -162,27 +161,20 @@ def groups(frame):
     ids=["system", "dark-black", "light"],
 )
 def test_theme_and_dark_style_are_radio_groups(node, modes, theme, style):
-    """The opened Settings hold Theme, a radio group of System, Light and
-    Dark, and Dark style, one of Standard and Black, each radio named and
-    checked as the state's modes say, every one at least 48 px square; Dark
-    style is absent while Theme is Light. Rejects choices drawn as plain
-    buttons or toggles, a radio checked against the state, and Dark style
-    offered when it cannot apply."""
-    _, frame = run(
-        node,
-        [
-            {"state": state(modes=modes)},
-            {"layout": WIDTH},
-            {"activate": "Settings"},
-            {"layout": WIDTH},
-        ],
-    )
+    """Settings hold Theme, a radio group of System, Light and Dark, and
+    Dark style, one of Standard and Black, each radio named and checked as
+    the state's modes say, every one at least 48 px square; Dark style is
+    present under Dark and System and absent while Theme is Light. Rejects
+    choices drawn as plain buttons or toggles, a radio checked against the
+    state, and Dark style offered when it cannot apply, or missing when it
+    can."""
+    [frame] = run(node, [{"state": state(modes=modes)}, {"layout": WIDTH}])
     themes = radios(frame, "Theme")
     assert themes == {name: name == theme for name in ("System", "Light", "Dark")}
     if style is None:
-        assert groups(frame) == ["Theme"]
+        assert groups(frame) == ["Photos", "Theme"]
     else:
-        assert groups(frame) == ["Theme", "Dark style"]
+        assert groups(frame) == ["Photos", "Theme", "Dark style"]
         styles = radios(frame, "Dark style")
         assert styles == {name: name == style for name in ("Standard", "Black")}
     for n in frame["tree"]:
@@ -329,7 +321,6 @@ def test_a_choice_repaints_at_once_and_survives_a_reload(phone):
     under Light."""
     p = opened(phone)
     p.browser.evaluate("window.__kept = true")
-    p.press("Settings")
     choose(p, "Dark")
     assert p.browser.evaluate(SHOWN)["appearance"] == "dark"
     assert pixel(p) == "#0f1a16"
@@ -340,14 +331,12 @@ def test_a_choice_repaints_at_once_and_survives_a_reload(phone):
     p.browser.reload()
     ready(p)
     assert p.browser.evaluate("window.__first.appearance") == "black"
-    p.press("Settings")
-    frames(p)
     checked = p.browser.evaluate(
         """[...document.querySelectorAll('#tree [role=radio]')]
              .filter((e) => e.getAttribute('aria-checked') === 'true')
              .map((e) => e.textContent)"""
     )
-    assert checked == ["Dark", "Black"]
+    assert checked == ["Smaller", "Dark", "Black"]
     choose(p, "Light")
     assert p.browser.evaluate(SHOWN)["appearance"] == "light"
     assert pixel(p) == "#e7ece8"
@@ -368,7 +357,6 @@ def test_a_phone_turning_dark_repaints_an_app_that_follows_it(phone):
     scheme(p, False)
     frames(p)
     assert pixel(p) == "#e7ece8"
-    p.press("Settings")
     choose(p, "Light")
     scheme(p, True)
     frames(p)
@@ -378,12 +366,10 @@ def test_a_phone_turning_dark_repaints_an_app_that_follows_it(phone):
 
 
 def test_the_mirror_reads_theme_and_dark_style_as_radio_groups(phone):
-    """In the page's mirror, Theme and Dark style are radiogroups named so,
-    holding radios named for their choices with aria-checked. Rejects
-    choices a screen reader hears as plain buttons."""
+    """In the page's mirror, Photos, Theme and Dark style are radiogroups
+    named so, holding radios named for their choices with aria-checked.
+    Rejects choices a screen reader hears as plain buttons."""
     p = opened(phone)
-    p.press("Settings")
-    frames(p)
     read = p.browser.evaluate(
         """[...document.querySelectorAll('#tree [role=radiogroup]')].map((g) =>
              [g.getAttribute('aria-label'),
@@ -391,6 +377,7 @@ def test_the_mirror_reads_theme_and_dark_style_as_radio_groups(phone):
                 [r.textContent, r.getAttribute('aria-checked')])])"""
     )
     assert read == [
+        ["Photos", [["Smaller", "true"], ["Original", "false"]]],
         ["Theme", [["System", "true"], ["Light", "false"], ["Dark", "false"]]],
         ["Dark style", [["Standard", "true"], ["Black", "false"]]],
     ]

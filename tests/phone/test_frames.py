@@ -181,7 +181,7 @@ def test_a_scroll_costs_the_main_thread_nothing(phone):
     draw nothing on any canvas. Rejects a screen laid out and redrawn on
     each scroll; a scroll nearer the window's edge moves the window, which
     test_list.py bounds."""
-    p = open_phone(phone, items=8)
+    p = open_phone(phone, items=2)
     end = p.browser.evaluate(f"{SCROLLER}.scrollHeight - {SCROLLER}.clientHeight")
     assert end > 200
     for offset in (end, 0):
@@ -326,12 +326,13 @@ def test_show_older_items_adds_a_few_rows_a_frame(phone):
 
 
 def test_a_frame_that_lays_the_content_out_lays_the_dock_out_once(phone):
-    """Opening Settings lays the content out once, and the dock with it:
-    the frame draws the dock as that layout left it, with no layout of the
-    dock alone. Rejects laying the dock out twice in one frame."""
+    """Choosing Original in Settings lays the content out once, and the
+    dock with it: the frame draws the dock as that layout left it, with no
+    layout of the dock alone. Rejects laying the dock out twice in one
+    frame."""
     p = open_phone(phone, items=4)
     p.browser.evaluate(RESET)
-    p.press("Settings")
+    p.press("Original")
     p.browser.wait_for("window.__probe.calls.kit_layout >= 1")
     frames(p, 3)
     calls = module_calls(p.browser.evaluate(SEEN)["calls"])
@@ -532,13 +533,12 @@ UNDER_THE_DOCK = """(() => {
 @pytest.mark.parametrize("field", ["mic-choice", "text"])
 def test_a_dock_control_takes_its_tap_over_a_field_under_the_dock(phone, field):
     """With a native field scrolled under the dock, the microphone picker
-    with the settings open, or the note field, each dock control it lies
+    in the settings, or the note field, each dock control it lies
     under is what a tap at the control's middle reaches, and a tap there
     on a destination picks it. Rejects fields stacked over the dock's
     controls, which take the taps meant for them."""
     p = open_phone(phone, items=20, destinations=["arc", "karst", "writing"])
     if field == "mic-choice":
-        p.press("Settings")
         p.browser.wait_for("!document.getElementById('mic-choice').hidden")
     else:
         # A short viewport, as a phone held sideways, where the note field,
@@ -583,7 +583,6 @@ def test_a_moved_field_and_the_tiles_drawn_around_it_change_together(phone):
     no frame shows the field over drawing that has not moved with it.
     Rejects a mirror that follows a layout before the worker has drawn it."""
     p = open_phone(phone, items=3)
-    p.press("Settings")
     p.browser.wait_for(
         "!document.getElementById('mic-choice').hidden", what="the microphone field"
     )

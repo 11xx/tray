@@ -97,9 +97,9 @@ def test_a_failed_worker_leaves_the_page_drawing_on_its_own(phone, fault):
     """With a drawing worker that never loads, never answers, or whose
     drawing throws, the page says that it draws on its own, and the mirror,
     the fields and the canvases still follow the state: the dock's controls
-    are there, the note field shows, and opening the settings shows the
-    microphone picker and draws again. Rejects a page that waits on an
-    answer that never comes, blank and with its fields hidden."""
+    are there, the note field and the microphone picker show, and choosing
+    in the settings draws again. Rejects a page that waits on an answer
+    that never comes, blank and with its fields hidden."""
     p = phone()
     p.inject(FAULTY.replace("SOURCE", FAULTS[fault]))
     emulate(p)
@@ -117,12 +117,12 @@ def test_a_failed_worker_leaves_the_page_drawing_on_its_own(phone, fault):
     )
     frames(p, 3)
     shown = p.browser.evaluate("window.__shown")
-    p.press("Settings")
+    p.press("Original")
     p.browser.wait_for(
         f"!document.getElementById('mic-choice').hidden && window.__shown > {shown}",
-        what="the settings shown and drawn",
+        what="the choice shown and drawn",
     )
     assert (
-        p.browser.evaluate(f"{control('Settings')}.getAttribute('aria-expanded')")
+        p.browser.evaluate(f"{control('Original')}.getAttribute('aria-checked')")
         == "true"
     )

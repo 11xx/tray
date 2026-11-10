@@ -6,7 +6,9 @@
 // dock's controls inside it. app.css stacks the layers. Controls
 // are <button>s, a radio one with the radio role in its radiogroup, so
 // focus, Enter, Space and a screen reader's activation are the browser's
-// own, and each click activates its node. Each node
+// own, and each click activates its node. A radiogroup is one stop in the
+// focus order, at its checked radio, and the arrow keys move along it,
+// round its ends, choosing as they go. Each node
 // keeps its element from layout to layout by its key, so focus stays on a
 // control while the screen changes around it, and only what differs from
 // the page is written. A list's items say their place in it and its length
@@ -150,6 +152,15 @@ export function mirror(root, activate, press, fields, scrolled = () => {}) {
           });
         }
       }
+      if (role === RADIO) e.addEventListener("keydown", (event) => {
+        const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+        if (step === undefined) return;
+        event.preventDefault();
+        const radios = [...e.parentElement.children].filter((radio) => radio.getAttribute("role") === "radio");
+        const next = radios[(radios.indexOf(e) + step + radios.length) % radios.length];
+        next.focus();
+        next.click();
+      });
       shown.set(key, e);
     }
     return [key, e];
@@ -274,6 +285,7 @@ export function mirror(root, activate, press, fields, scrolled = () => {}) {
         }
         attribute(e, "aria-pressed", role === TOGGLE ? String((flags & PRESSED) !== 0) : null);
         attribute(e, "aria-checked", role === RADIO ? String((flags & PRESSED) !== 0) : null);
+        attribute(e, "tabindex", role === RADIO && !(flags & PRESSED) ? "-1" : null);
         attribute(e, "aria-expanded", flags & EXPANDED ? "true" : flags & COLLAPSED ? "false" : null);
         attribute(e, "aria-disabled", flags & DISABLED ? "true" : null);
         attribute(e, "aria-posinset", role === ITEM && position > 0 ? String(position) : null);

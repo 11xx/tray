@@ -114,9 +114,14 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     )
     [frame] = run(node, [{"state": view}, {"layout": WIDTH}])
     slip = frame["palette"][1]
-    papers = [c for c in commands(frame, RECT) if c["color"] == slip and c["w"] > 200]
+    x, y, w, h = frame["fields"][1]
+    microphone = {"x": x, "y": y, "w": w, "h": h}
+    filled = [c for c in commands(frame, RECT) if c["color"] == slip and c["w"] > 200]
+    papers = [c for c in filled if not inside(c, microphone)]
     # The note box, the waiting capture and the opened note.
     assert len(papers) == 3 and all(c["radius"] == 0 for c in papers), papers
+    # The microphone's choice, a control on the slip's fill, is a pill.
+    assert [c["radius"] for c in filled if c not in papers] == [h / 2]
     [box] = [n for n in frame["tree"] if n["role"] == 1 and n["name"] == "Note"]
     assert [b["radius"] for b in commands(frame, BORDER) if inside(b, box)] == [0]
     images = commands(frame, IMAGE)
@@ -139,7 +144,6 @@ def test_paper_is_square_and_controls_are_full_pills(node):
         ("Show handled notes", "content"),
         ("Send", "content"),
         ("Retry", "dock"),
-        ("System", "content"),
         ("Show older items", "content"),
     ],
 )
@@ -150,14 +154,9 @@ def test_a_pill_is_drawn_40_tall_in_a_48_target(node, name, part):
     drawn as tall as its target."""
     queue = [{"what": "x", "when": "12:03", "state": "refused", "error": "too large"}]
     recent = [{"text": "a note", "when": "12:00", "state": "open"}]
-    _, frame = run(
+    [frame] = run(
         node,
-        [
-            {"state": state(queue=queue, recent=recent, flags=128)},
-            {"layout": WIDTH},
-            {"activate": "Settings"},
-            {"layout": WIDTH},
-        ],
+        [{"state": state(queue=queue, recent=recent, flags=128)}, {"layout": WIDTH}],
     )
     target = node_named(frame, name)
     assert target["h"] == 48
@@ -233,21 +232,14 @@ def test_an_opened_note_reads_in_read_and_the_timer_in_label(node):
 
 
 def test_the_microphone_choice_ends_in_a_chevron(node):
-    """With Settings open, the microphone's field lies in a pill the module
-    draws, with the down chevron at its end, which the field leaves room
-    for. Rejects a choice with no sign that it opens."""
-    _, frame = run(
-        node,
-        [
-            {"state": state()},
-            {"layout": WIDTH},
-            {"activate": "Settings"},
-            {"layout": WIDTH},
-        ],
-    )
+    """The microphone's field lies in a 56 px pill the module draws, with
+    the down chevron 14 px from its end, which the field leaves room for.
+    Rejects a choice with no sign that it opens."""
+    [frame] = run(node, [{"state": state()}, {"layout": WIDTH}])
     x, y, w, h = frame["fields"][1]
     field = {"x": x, "y": y, "w": w, "h": h}
+    assert h == 56
     [chevron] = [c for c in commands(frame, ICON) if c["icon"] == 7]
-    assert inside(chevron, field) and chevron["x"] + chevron["w"] == x + w - 16
+    assert inside(chevron, field) and chevron["x"] + chevron["w"] == x + w - 14
     rings = [b for b in commands(frame, BORDER) if (b["x"], b["y"]) == (x, y)]
     assert [(b["w"], b["h"], b["radius"]) for b in rings] == [(w, h, h / 2)]

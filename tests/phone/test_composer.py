@@ -226,11 +226,8 @@ def test_a_photo_is_stored_upright_scaled_and_without_exif(phone, tmp_path):
     assert bottom[2] > 200 and bottom[0] < 60, bottom
     print(f"encoded: {len(rotated)} bytes in, {len(stored)} bytes stored")
 
-    p.press("Settings")
-    p.press("Keep original photos")
-    p.browser.wait_for(
-        f"{control('Keep original photos')}.getAttribute('aria-pressed') === 'true'"
-    )
+    p.press("Original")
+    p.browser.wait_for(f"{control('Original')}.getAttribute('aria-checked') === 'true'")
     p.choose("#photo-input", [fixture])
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the original", timeout=60)
     p.press("Send")

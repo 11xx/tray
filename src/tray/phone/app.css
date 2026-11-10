@@ -256,7 +256,7 @@ body[data-keyboard] #tree .dock {
 #mic-choice {
   appearance: none;
   padding: 0 52px 0 20px;
-  border-radius: 24px;
+  border-radius: 28px;
 }
 
 #mic-choice:focus-visible {
@@ -271,13 +271,6 @@ body[data-keyboard] #tree .dock {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* The microphone's field, while the settings are closed, keeps its style
-   and layout, unseen and out of reach, so opening them builds nothing. */
-#mic-choice[hidden] {
-  display: block;
-  visibility: hidden;
 }
 
 /* The camera's viewfinder and a photo shown whole lie over everything.

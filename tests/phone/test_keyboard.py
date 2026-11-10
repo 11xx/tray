@@ -76,10 +76,10 @@ CONTROLS = {
         True,
         f"{control('note 0: short')}.getAttribute('aria-expanded') === 'true'",
     ),
-    "settings": (
-        "Settings",
+    "setting": (
+        "Original",
         True,
-        f"{control('Settings')}.getAttribute('aria-expanded') === 'true'",
+        f"{control('Original')}.getAttribute('aria-checked') === 'true'",
     ),
 }
 
@@ -90,7 +90,7 @@ def test_a_tap_with_the_keyboard_up_acts_on_the_control_under_it(phone, which):
     put down and lifted on a control in the band the dock covers when shown
     acts on that control: Send queues exactly one note, Link turns on, Photo
     opens the picker, Camera opens the viewfinder, Handled turns on, a
-    recent row opens, Settings open.
+    recent row opens, Photos' Original is chosen.
     Rejects a dock shown as the field loses focus, at the pointer's down,
     whose mirror then lies under the finger and takes its up, so the click
     lands on the common ancestor and nothing acts."""

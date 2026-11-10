@@ -238,17 +238,20 @@ def test_nothing_invisible_is_selectable(phone):
     assert selectable["lines text"] == 2
     field = "getComputedStyle(document.getElementById('text')).userSelect"
     assert p.browser.evaluate(field) != "none"
-    names = p.browser.evaluate(
-        """(() => {
-             const row = document.querySelector('#tree li[aria-posinset="1"]');
-             const head = [...row.querySelectorAll('p')].find((e) => e.firstChild?.data.startsWith('Recording'));
-             return [row, head, document.querySelector('#tree h2')].map((e) => {
-               const r = e.getBoundingClientRect();
-               return [e.firstChild.data, r.left + 1, r.top + 0.5];
-             });
-           })()"""
-    )
-    for name, x, y in names:
+    # Each in view, as the page runs on past the opened note.
+    for index in range(3):
+        name, x, y = p.browser.evaluate(
+            f"""(() => {{
+                 const row = document.querySelector('#tree li[aria-posinset="1"]');
+                 const head = [...row.querySelectorAll('p')].find((e) => e.firstChild?.data.startsWith('Recording'));
+                 const e = [row, head, document.querySelector('#tree h2')][{index}];
+                 e.scrollIntoView({{block: 'start'}});
+                 const r = e.getBoundingClientRect();
+                 return [e.firstChild.data, r.left + 1, r.top + 0.5];
+               }})()"""
+        )
+        assert 0 < y < HEIGHT / 2, (name, y)
+        frames(p)
         double_click(p, x, y)
         assert p.browser.evaluate(SELECTED) == "", name
     assert (

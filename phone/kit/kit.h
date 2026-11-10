@@ -56,9 +56,8 @@ KIT_IMPORT(now_ms) double now_ms(void);
  * kit_layout(width) -> kit_frame_header *
  *   Lays the screen out for a viewport WIDTH wide and answers the content's
  *   commands, for its whole height. The tree and the field rects follow
- *   it. Only the state, the width and kit_activate's, kit_press's and
- *   kit_field_content's effects change a layout, so the host lays out
- *   again only after them.
+ *   it. Only the state, the width and kit_press's and kit_field_content's
+ *   effects change a layout, so the host lays out again only after them.
  *   The content is a column of sections (ui_sections), each laid out on
  *   its own and kept while its key stays the same, so a layout lays out
  *   again only the sections whose look changed, and moves the rest. When
@@ -284,7 +283,6 @@ enum kit_control {
     KIT_DO_SEND = 3,        /* send the note */
     KIT_DO_RETRY = 4,       /* send every queue entry that failed again */
     KIT_DO_DISCARD = 5,     /* row: the queue entry */
-    KIT_DO_SETTINGS = 6,    /* the settings were opened or closed */
     KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
     KIT_DO_OLDER = 8,       /* fetch the next older page of recent */
     KIT_DO_HANDLED = 9,     /* show handled items in recent, or only open ones again */
@@ -293,7 +291,8 @@ enum kit_control {
     KIT_DO_CAMERA = 12,     /* open the camera's viewfinder */
     KIT_DO_REMOVE = 13,     /* row: the composer's part to take out of it */
     KIT_DO_VIEW = 14,       /* row: the recent row; at: its photo to show full screen */
-    KIT_DO_ORIGINALS = 15,  /* keep photos as taken, or encode them on the phone */
+    KIT_DO_ORIGINALS = 15,  /* row: the photos' size chosen, 0 Smaller, encoded on the
+                               phone, 1 Original, kept as taken */
     KIT_DO_UNDO = 16,       /* undo what the status line says just happened */
     KIT_DO_DISCARD_NOTE = 17, /* row: discard the expanded row's note */
     KIT_DO_RESTORE_NOTE = 18, /* row: reopen the expanded row's discarded note */
@@ -482,8 +481,8 @@ typedef struct tray_state {
     uint32_t hold_for;                         /*  14064: ms from then until it discards */
     uint32_t open_count;                       /*  14068: the service's open notes, all of
                                                           them, once recent is loaded */
-    kit_text version;                          /*  14072: the version line, shown under
-                                                          the settings when not empty */
+    kit_text version;                          /*  14072: the service's version, shown
+                                                          at the settings' end when not empty */
     kit_text label;                            /*  14080: the instance's label, shown in a
                                                           band atop the dock when not empty */
     uint16_t photo_shapes[KIT_PHOTOS];         /*  14088: the expanded row's photos'
@@ -563,8 +562,6 @@ void ui_section(uint32_t i);
 void ui_dock(const tray_state *state, float width);
 /* The screen's answer to kit_wake. */
 double ui_wake(const tray_state *state);
-/* The screen's own effect of an activation. */
-void ui_activated(uint32_t action);
 /* The screen's palette for the appearance STATE's flags name (KIT_DARK,
  * KIT_BLACK). */
 const uint32_t *ui_palette(const tray_state *state);

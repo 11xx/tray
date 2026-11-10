@@ -280,7 +280,6 @@ def test_android_inputs_are_offered_by_plain_names(phone):
         "Wired headset",
         "USB microphone",
     ]
-    p.press("Settings")
     hint_shown(p, "Records from the phone's own microphone")
     choose_mic(p, "bt")
     hint_shown(p, "Records from the headset, at call quality.")
@@ -325,7 +324,6 @@ def test_other_browsers_inputs_keep_their_names(phone):
         "MacBook Pro Microphone",
         "Yeti Stereo Microphone (046d:0ab7)",
     ]
-    p.press("Settings")
     choose_mic(p, "yeti")
     hint_shown(p, "Records from the input named above.")
 
@@ -430,24 +428,30 @@ def test_the_recorder_uses_the_bitrate_from_the_service(phone):
     p = phone(bitrate=16000)
     p.inject(RECORDER_BITRATES)
     p.open()
-    p.press("Settings")
     p.browser.wait_for(
-        f"{mirrored_text()}.includes('Bitrate 16 kbps')", what="the bitrate shown"
+        f"{mirrored_text()}.includes('Recording quality, 16 kbps')",
+        what="the bitrate shown",
     )
     p.record(0.5)
     assert p.browser.evaluate("window.__bitrates") == [16000]
 
 
 def test_the_settings_end_with_the_service_version(phone):
-    """Open Settings ends with one line naming the version GET /settings
-    gives, a build's commit cut to 12 hex digits, which the screen reader's
-    mirror holds as text and which fits the page's width. Rejects a version
-    left out of the settings, kept from the page's own build, drawn where a
-    screen reader cannot read it, or run past the screen's edge."""
+    """Settings end with a Version line naming the version GET /settings
+    gives, a build's commit cut to 7 hex digits, which the screen reader's
+    mirror holds as text, and which fits its row on a 412 px screen: the
+    word Version, the 16 px gap and the version, in the body type, within
+    the page's text column. Rejects a version left out of the settings,
+    kept from the page's own build, drawn where a screen reader cannot read
+    it, or too long for its row, which cuts it short."""
     p = phone()
+    p.browser.call(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": 412, "height": 915, "deviceScaleFactor": 1, "mobile": True},
+    )
     p.open()
-    p.press("Settings")
-    line = "tray " + re.sub(r"\+g([0-9a-f]{12})[0-9a-f]+", r"+g\1", version())
+    shown = re.sub(r"\+g([0-9a-f]{7})[0-9a-f]+", r"+g\1", version())
+    line = f"Version, {shown}"
     p.browser.wait_for(
         f"{mirrored_text()}.includes({json.dumps(line)})", what="the version shown"
     )
@@ -456,11 +460,12 @@ def test_the_settings_end_with_the_service_version(phone):
     width, room = p.browser.evaluate(
         f"""(() => {{
           const measure = new OffscreenCanvas(1, 1).getContext("2d");
-          measure.font = "400 14px Tray, sans-serif";
-          return [measure.measureText({json.dumps(line)}).width, innerWidth - 40];
+          measure.font = "400 17px Tray, sans-serif";
+          const used = measure.measureText("Version").width + 16;
+          return [used + measure.measureText({json.dumps(shown)}).width, innerWidth - 40];
         }})()"""
     )
-    assert width <= room
+    assert room == 372 and width <= room
 
 
 # Keeps every AudioContext the page makes.
@@ -529,6 +534,7 @@ INTERACTIVE = {
     "textbox",
     "combobox",
     "checkbox",
+    "radio",
     "link",
     "DisclosureTriangle",
 }
@@ -537,10 +543,10 @@ INTERACTIVE = {
 def test_every_control_has_an_accessible_name(phone):
     """Every control in the accessibility tree has a role and a name: each
     destination, the record control, the note field, Send, the failed
-    notice's Retry, a queue entry's Discard, the settings disclosure and the
-    microphone picker.
-    Rejects controls a screen reader cannot find or announce, such as one
-    drawn on the canvas alone."""
+    notice's Retry, a queue entry's Discard, the microphone picker and each
+    choice of Photos and Theme, with no control that shows or hides the
+    settings. Rejects controls a screen reader cannot find or announce,
+    such as one drawn on the canvas alone."""
     p = phone()
     p.open()
     p.browser.evaluate(
@@ -551,8 +557,6 @@ def test_every_control_has_an_accessible_name(phone):
            })"""
     )
     p.browser.wait_for(f"!!{control('Retry')}", what="the notice's Retry")
-    p.press("Settings")
-    p.browser.wait_for("!!document.querySelector('#tree [aria-expanded=true]')")
     p.browser.wait_for("!document.getElementById('mic-choice').hidden")
     nodes = p.browser.call("Accessibility.getFullAXTree")["nodes"]
     shown = [
@@ -572,17 +576,15 @@ def test_every_control_has_an_accessible_name(phone):
         ("button", "Send"),
         ("button", "Retry"),
         ("button", "Discard x"),
-        ("button", "Settings"),
         ("combobox", "Microphone"),
+        ("radio", "Smaller"),
+        ("radio", "Original"),
+        ("radio", "System"),
+        ("radio", "Light"),
+        ("radio", "Dark"),
     ]:
         assert expected in controls, (expected, controls)
-    [settings] = [
-        node for node in shown if node.get("name", {}).get("value") == "Settings"
-    ]
-    properties = {
-        prop["name"]: prop["value"]["value"] for prop in settings["properties"]
-    }
-    assert properties.get("expanded") is True
+    assert not [name for _, name in controls if name == "Settings"], controls
 
 
 @pytest.mark.parametrize("path", ["/", "/share?text=x"])
@@ -618,7 +620,6 @@ def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
         store_note(p.store, f"note number {n}", source="phone")
     p.open()
     p.browser.wait_for(f"{mirrored_text()}.filter(Boolean).length >= 12")
-    p.press("Settings")
     for scroll in (0, 400, 99999):
         p.browser.evaluate(f"document.getElementById('scroller').scrollTo(0, {scroll})")
         p.browser.evaluate(

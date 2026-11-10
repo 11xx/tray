@@ -244,8 +244,8 @@ function offerOf(item) {
 }
 
 // The service's version as Settings shows it: a build's commit by its first
-// 12 hex digits, so the line fits the narrowest screen.
-const shownVersion = (version) => version.replace(/\+g([0-9a-f]{12})[0-9a-f]+/, "+g$1");
+// 7 hex digits, so the version fits its row on the narrowest screen.
+const shownVersion = (version) => version.replace(/\+g([0-9a-f]{7})[0-9a-f]+/, "+g$1");
 
 function view() {
   const {destinations, bitrate} = app.settings;
@@ -282,7 +282,7 @@ function view() {
     destinations,
     status: app.status.text,
     statusError: app.status.error,
-    version: app.settings.version ? `tray ${shownVersion(app.settings.version)}` : "",
+    version: shownVersion(app.settings.version),
     label: app.settings.instance_label,
     openCount: app.openCount,
     queue: queued().map((entry) => {
@@ -1188,7 +1188,7 @@ async function act(action, first, held = 0) {
       viewPhoto(first + row, at);
       break;
     case ORIGINALS:
-      app.originals = !app.originals;
+      app.originals = row === 1;
       localStorage.setItem(ORIGINALS_KEY, String(app.originals));
       render();
       break;
