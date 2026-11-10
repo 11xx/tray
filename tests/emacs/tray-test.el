@@ -317,8 +317,8 @@ drift and UTC dates."
 (ert-deftest tray-test-read-view-shows-transcripts-and-photos ()
   "RET on a row opens the note's read view: its transcript in full and
 its photo, inline where images display and as a line naming the file
-where they do not; `f' on the photo visits its raw file and `e' the
-note's file.  Rejects a view without the transcript, a photo shown only
+where they do not; TAB moves from part to part, `f' on the photo visits its raw file and
+`e' the note's file.  Rejects a view without the transcript, a photo shown only
 as a path where Emacs can display it, and a raw file out of reach."
   (tray-test--with-stub nil
     (tray-list)
@@ -336,8 +336,8 @@ as a path where Emacs can display it, and a raw file out of reach."
       (unless (display-images-p)
         (should (string-search (format "[photo: %s]" photo) text)))
       (goto-char (point-min))
-      (tray-test--key "n")
-      (tray-test--key "n")
+      (tray-test--key "TAB")
+      (tray-test--key "TAB")
       (should (equal (alist-get 'kind (get-text-property (point) 'tray-part))
                      "image"))
       (let (visited)
@@ -591,6 +591,218 @@ by 600.  Rejects a rotation or flip added to a photo that needs none."
 Rejects the read view failing on the parser's `exif-error'."
   (should (equal (tray-test--photo-transform "photo-broken-exif.jpg")
                  '(nil nil 800 600))))
+
+;;;; Keys and playback
+
+(defconst tray-test--player
+  (expand-file-name "player/mpv" tray-test--dir)
+  "The stub player, which answers as mpv does on its socket.")
+
+(defmacro tray-test--with-player (player &rest body)
+  "Run BODY with `tray-audio-player' set to PLAYER, stopping playback after."
+  (declare (indent 1))
+  `(let ((tray-audio-player ,player))
+     (unwind-protect
+         (progn ,@body)
+       (tray-stop))))
+
+(defun tray-test--players ()
+  "Return the live player processes."
+  (seq-filter (lambda (process)
+                (and (process-live-p process)
+                     (string-prefix-p "tray-audio" (process-name process))))
+              (process-list)))
+
+(defun tray-test--player-line ()
+  "Return the player's line above the current buffer, or nil without one."
+  (and tab-line-format (tray-test--render tab-line-format)))
+
+(defun tray-test--wait-for-line (regexp)
+  "Wait until the player's line matches REGEXP; return non-nil if it does."
+  (tray-test--wait-until
+   (lambda ()
+     (when-let* ((line (tray-test--player-line)))
+       (string-match-p regexp line)))
+   5))
+
+(defun tray-test--commands ()
+  "Return the commands the stub player was sent, without the observations."
+  (seq-remove (lambda (command) (equal (car command) "observe_property"))
+              (mapcar (lambda (call) (cdr (alist-get 'argv call)))
+                      (tray-test--calls "command"))))
+
+(ert-deftest tray-test-moving-keys-only-move ()
+  "In the list and the read view `n', `p', `j' and `k' move point a line
+and start no player.  Rejects a movement key that plays a recording."
+  (tray-test--with-stub nil
+    (tray-test--with-player (list tray-test--player)
+      (tray-list)
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (dolist (keys '(("n" . "20261107T190205Z-e5f6")
+                      ("p" . "20261105T081500Z-c3d4")
+                      ("j" . "20261107T190205Z-e5f6")
+                      ("k" . "20261105T081500Z-c3d4")))
+        (tray-test--key (car keys))
+        (should (equal (tray-list--id-at (point)) (cdr keys))))
+      (tray-test--key "RET")
+      (goto-char (point-min))
+      (dolist (keys '(("n" . 2) ("j" . 3) ("p" . 2) ("k" . 1)))
+        (tray-test--key (car keys))
+        (should (= (line-number-at-pos) (cdr keys))))
+      (should-not (tray-test--players))
+      (should-not tray--playback))))
+
+(ert-deftest tray-test-one-recording-plays-with-its-line ()
+  "`P' plays the note's recording and a line above the buffer follows it:
+position, duration and the note.  `P' again pauses that player rather
+than starting another, `.' seeks, and `s' stops it and clears the line
+and the row's mark.  Rejects a second player for the same recording,
+playback with nothing showing it, and a player left running by `s'."
+  (tray-test--with-stub nil
+    (tray-test--with-player (list tray-test--player "--no-video")
+      (tray-list)
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (should-not (tray-test--player-line))
+      (tray-test--key "P")
+      (should (tray-test--wait-for-line "▶ 0:05 .* 0:42  (transcribing) .*pause"))
+      (should (equal (aref (tabulated-list-get-entry) 3) "▶ voice 0:42"))
+      (should (equal (tray-list--id-at (point)) "20261105T081500Z-c3d4"))
+      (let ((argv (alist-get 'argv (car (tray-test--calls "play")))))
+        (should (equal (nth 1 argv) "--no-video"))
+        (should (equal (car (last argv))
+                       (concat "/srv/tray/blobs/" (make-string 64 ?a) ".webm"))))
+      (tray-test--key "P")
+      (should (tray-test--wait-for-line "resume"))
+      (should-not (string-search "▶" (tray-test--player-line)))
+      (tray-test--key ".")
+      (should (tray-test--wait-for-line " 0:10 "))
+      (tray-test--key ",")
+      (should (tray-test--wait-for-line " 0:05 "))
+      (should (equal (tray-test--commands)
+                     '(("cycle" "pause")
+                       ("seek" "5" "relative")
+                       ("seek" "-5" "relative"))))
+      (should (= (length (tray-test--calls "play")) 1))
+      (should (= (length (tray-test--players)) 1))
+      (tray-test--key "s")
+      (should-not (tray-test--players))
+      (should-not (tray-test--player-line))
+      (should (equal (aref (tabulated-list-get-entry) 3) "voice 0:42")))))
+
+(ert-deftest tray-test-playing-another-recording-replaces-the-first ()
+  "`P' on a second note stops the first recording and plays that note's,
+and the read view shows the same line.  Rejects two recordings playing
+at once."
+  (let ((listing (make-temp-file "tray-list" nil ".json")))
+    (unwind-protect
+        (tray-test--with-stub (list (concat "TRAY_STUB_LIST=" listing))
+          (with-temp-file listing
+            (insert-file-contents
+             (expand-file-name "fixtures/list.json" tray-test--dir))
+            (search-forward "\"parts\":[]")
+            (replace-match
+             (concat "\"parts\":[{\"kind\":\"audio\",\"duration\":7,"
+                     "\"transcript\":\"done\",\"path\":\"/srv/tray/blobs/other.webm\"}]")
+             t t))
+          (tray-test--with-player (list tray-test--player)
+            (tray-list)
+            (tray-test--goto-item "20261105T081500Z-c3d4")
+            (tray-test--key "P")
+            (should (tray-test--wait-for-line "0:05 .*(transcribing)"))
+            (tray-test--goto-item "20261103T231620Z-a1b2")
+            (tray-test--key "P")
+            (should (tray-test--wait-for-line "0:05 .*Buy more coffee filters"))
+            (should (= (length (tray-test--players)) 1))
+            (should (equal (mapcar (lambda (call)
+                                     (car (last (alist-get 'argv call))))
+                                   (tray-test--calls "play"))
+                           (list (concat "/srv/tray/blobs/" (make-string 64 ?a)
+                                         ".webm")
+                                 "/srv/tray/blobs/other.webm")))
+            (should (equal (mapcar (lambda (row) (aref row 3)) (tray-test--rows))
+                           '("▶ voice 0:07" "voice 0:42" "")))
+            (tray-test--key "RET")
+            (should (eq major-mode 'tray-view-mode))
+            (should (string-search "Buy more coffee filters"
+                                   (tray-test--player-line)))))
+      (delete-file listing))))
+
+(ert-deftest tray-test-finished-recording-clears-its-line ()
+  "When the player exits by itself the line goes and its socket's
+directory with it.  Rejects a line that outlives its player."
+  (tray-test--with-stub nil
+    (tray-test--with-player (list tray-test--player)
+      (tray-list)
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (tray-test--key "P")
+      (should (tray-test--wait-for-line "0:05"))
+      (let ((directory (file-name-directory
+                        (tray--playback-socket tray--playback))))
+        (should (file-directory-p directory))
+        (tray-seek-forward 100)
+        (should (tray-test--wait-until (lambda () (not tray--playback)) 5))
+        (should-not (tray-test--player-line))
+        (should-not (file-exists-p directory))))))
+
+(ert-deftest tray-test-other-player-only-starts-and-stops ()
+  "A player that is not mpv plays and stops, shows the recording's
+length, and refuses to pause without starting a second player.  Rejects
+a pause that spawns the recording again."
+  (tray-test--with-stub nil
+    (tray-test--with-player (list "python3" tray-test--player)
+      (tray-list)
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (tray-test--key "P")
+      (let ((line (tray-test--player-line)))
+        (should (string-match-p "▶ 0:42  (transcribing) +s stop" line))
+        (should-not (string-search "pause" line)))
+      (should-error (tray-test--key "P") :type 'user-error)
+      (should-error (tray-test--key ".") :type 'user-error)
+      (should (= (length (tray-test--players)) 1))
+      (tray-test--key "s")
+      (should-not (tray-test--players)))))
+
+(ert-deftest tray-test-playback-stops-with-the-last-tray-buffer ()
+  "Killing a tray buffer leaves the recording playing while another tray
+buffer remains, and killing the last one stops it.  Rejects a player
+running with no buffer left to show or stop it."
+  (tray-test--with-stub nil
+    (tray-test--with-player (list tray-test--player)
+      (tray-list)
+      (tray-test--goto-item "20261105T081500Z-c3d4")
+      (tray-test--key "P")
+      (tray-test--key "RET")
+      (should (eq major-mode 'tray-view-mode))
+      (kill-buffer)
+      (should (= (length (tray-test--players)) 1))
+      (kill-buffer tray-list-buffer-name)
+      (should-not (tray-test--players))
+      (should-not tray--playback))))
+
+(ert-deftest tray-test-q-kills-buffer-and-window ()
+  "`q' kills the buffer and deletes its window, keeping a frame's only
+window, and `C-c C-k' kills the buffer and keeps the window.  Rejects a
+`q' that buries the buffer or leaves its window behind."
+  (tray-test--with-stub nil
+    (save-window-excursion
+      (delete-other-windows)
+      (tray-list)
+      (tray-test--key "q")
+      (should-not (get-buffer tray-list-buffer-name))
+      (should (one-window-p))
+      (select-window (split-window))
+      (tray-list)
+      (tray-test--key "q")
+      (should-not (get-buffer tray-list-buffer-name))
+      (should (one-window-p))
+      (select-window (split-window))
+      (tray-list)
+      (tray-test--key "RET")
+      (tray-test--key "C-c C-k")
+      (should-not (seq-some (lambda (buffer)
+                              (string-prefix-p "*tray: " (buffer-name buffer)))
+                            (buffer-list)))
+      (should (= (count-windows) 2)))))
 
 (provide 'tray-test)
 ;;; tray-test.el ends here

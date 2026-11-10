@@ -668,8 +668,7 @@ header line lists them and names what is attached. A note of attached files alon
 text.
 
 `tray-list` lists the notes with what each holds: `RET` opens a note's read view, `e` its
-file, `p` plays its first recording, `a` opens its arc target, `d` discards it, `g`
-refreshes and `/` filters. An open list refreshes itself half a second after the items directory changes, whoever changed it,
+file, `a` opens its arc target, `d` discards it, `g` refreshes and `/` filters. An open list refreshes itself half a second after the items directory changes, whoever changed it,
 and keeps point on its note; this needs Emacs with file notification, and without it the
 list refreshes on `g` alone.
 
@@ -679,9 +678,24 @@ the ID, as it does for the commands.
 The read view shows the note's text, each recording with its whole transcript, and each
 photo, inline where Emacs can display it and as its file name elsewhere. An inline JPEG
 stands as its Exif orientation says, turned and mirrored, and fits 800 by 600 as shown; a
-photo without the tag, or whose Exif Emacs cannot read, shows as stored. `n` moves to the
-next part, `RET` or `f` on a part visits its raw file, `p` plays a recording, `a` opens the
-note's arc target, `e` visits the note's file, `g` refreshes and `q` quits.
+photo without the tag, or whose Exif Emacs cannot read, shows as stored. `TAB` moves to the
+next part and `S-TAB` to the previous one, `RET` or `f` on a part visits its raw file, `a`
+opens the note's arc target, `e` visits the note's file and `g` refreshes.
+
+In the list and the read view `n`, `p`, `j`, `k` and the arrows only move point. `q` kills
+the buffer and deletes its window, unless that is the frame's only window; `C-c C-k` kills
+the buffer and keeps the window.
+
+One recording plays at a time. `P` plays the recording at point, which in the list is the
+note's first and in the read view the one point is in, else the note's first. On the
+recording that is playing, `P` pauses and resumes it; on another, it stops the first and
+plays that one. `s` stops, and `,` and `.` seek back and forward by `tray-seek-seconds`,
+5 by default. While a recording plays or is paused, a line above every tray buffer shows
+its position on a bar, its length, the note it belongs to and these keys, and the list
+marks the note's row. Playback stops when the recording ends or the last tray buffer is
+killed. The player is `tray-audio-player`, by default `mpv --no-video`; tray pauses, seeks
+and follows the position of mpv alone, over its IPC socket, and only starts and stops any
+other player, showing the recording's length without a position.
 
 An arc target opens with `arc journal show <address>` (`tray-arc-program`, default `arc`) in a
 read-only buffer; with several, `a` asks which.

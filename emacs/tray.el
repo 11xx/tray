@@ -19,17 +19,26 @@
 ;;   emacsclient -c -F '((name . "tray-capture"))' -e '(tray-capture)'
 ;;
 ;; `tray-list' shows the notes in a tabulated list with what each holds:
-;; `RET' opens a note's read view, `e' its file, `p' plays its first
-;; recording, `a' opens its arc target, `d' discards it, `g' refreshes
-;; and `/' filters.  While the
-;; list is open it refreshes itself whenever the items directory changes,
-;; where Emacs has file notification.
+;; `RET' opens a note's read view, `e' its file, `a' its arc target,
+;; `d' discards it, `g' refreshes and `/' filters.  While the list is
+;; open it refreshes itself whenever the items directory changes, where
+;; Emacs has file notification.
 ;;
 ;; The read view shows a note's text, each recording with its transcript
 ;; and each photo, inline where Emacs can display it, a JPEG turned as
-;; its Exif orientation says.  `RET' or `f' on a
-;; part visits its raw file, `p' plays a recording, `a' opens the note's
-;; arc target, `e' visits the note's file, `g' refreshes and `q' quits.
+;; its Exif orientation says.  `TAB' and `S-TAB' move between parts,
+;; `RET' or `f' on a part visits its raw file, `a' opens the note's arc
+;; target, `e' visits the note's file and `g' refreshes.
+;;
+;; In both, `n', `p', `j', `k' and the arrows only move point, `q' kills
+;; the buffer with its window and `C-c C-k' kills the buffer alone.
+;;
+;; One recording plays at a time, through `tray-audio-player'.  `P' plays
+;; the recording at point, which in the list is the note's first, and
+;; pauses or resumes it when it is the one playing; `s' stops it, and `,'
+;; and `.' seek.  While it plays, a line above every tray buffer shows
+;; its position, and the list marks its note.  Playback stops when the
+;; last tray buffer is killed.
 ;;
 ;; An arc target opens with `arc journal show ADDRESS' in a read-only
 ;; buffer, through `tray-arc-program'.
@@ -41,6 +50,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'filenotify)
 (require 'seq)
 (require 'subr-x)
@@ -63,8 +73,62 @@
   :type 'string)
 
 (defcustom tray-audio-player '("mpv" "--no-video")
-  "Command and arguments that play an audio file given as the last argument."
+  "Command and arguments that play an audio file given as the last argument.
+When the program is mpv, tray also pauses and seeks it and follows its
+position.  Any other player is only started and stopped."
   :type '(repeat string))
+
+(defcustom tray-seek-seconds 5
+  "Seconds one seek moves the recording that is playing."
+  :type 'number)
+
+(defface tray-date '((t :inherit shadow))
+  "Face for a note's date.")
+
+(defface tray-source '((t :inherit font-lock-keyword-face))
+  "Face for where a note came from.")
+
+(defface tray-state-open '((t :inherit bold))
+  "Face for the state of a note waiting for triage.")
+
+(defface tray-state-triaged '((t :inherit success))
+  "Face for the state of a triaged note.")
+
+(defface tray-state-discarded '((t :inherit shadow))
+  "Face for the state of a discarded note.")
+
+(defface tray-holds '((t :inherit font-lock-constant-face))
+  "Face for what a note holds: its recordings and photos.")
+
+(defface tray-hint '((t :inherit font-lock-type-face))
+  "Face for a note's hint.")
+
+(defface tray-placeholder '((t :inherit shadow :slant italic))
+  "Face for words standing in for text a note lacks.")
+
+(defface tray-failed '((t :inherit warning :slant italic))
+  "Face for a transcription that failed.")
+
+(defface tray-heading '((t :inherit font-lock-function-name-face :weight bold))
+  "Face for a heading of the read view.")
+
+(defface tray-label '((t :inherit shadow))
+  "Face for a field's label in the read view.")
+
+(defface tray-rule '((t :inherit shadow :strike-through t))
+  "Face for the rule above each part of the read view.")
+
+(defface tray-playing '((t :inherit success :weight bold))
+  "Face for the mark of the recording that is playing.")
+
+(defface tray-player-elapsed '((t :inherit success))
+  "Face for the played length of the player's bar.")
+
+(defface tray-player-remaining '((t :inherit shadow))
+  "Face for the length of the player's bar still to play.")
+
+(defface tray-player-key '((t :inherit help-key-binding))
+  "Face for a key named on the player's line.")
 
 ;;;; Calling the program
 
@@ -265,13 +329,29 @@ Any text is accepted; an empty HINT clears it."
 (defvar-local tray-list--timer nil
   "The pending refresh after a change in the items directory, or nil.")
 
+(defvar-local tray-list--items nil
+  "The items the list shows, as `tray list --json' gives them.")
+
+(defvar-keymap tray-common-map
+  :doc "Keys the list and the read view share.
+Moving point is all that `n', `p', `j' and `k' do."
+  "n" #'next-line
+  "p" #'previous-line
+  "j" #'next-line
+  "k" #'previous-line
+  "P" #'tray-play
+  "s" #'tray-stop
+  "," #'tray-seek-backward
+  "." #'tray-seek-forward
+  "q" #'tray-quit
+  "C-c C-k" #'tray-kill-buffer)
+
 (defvar-keymap tray-list-mode-map
   :doc "Keymap for `tray-list-mode'."
-  :parent tabulated-list-mode-map
+  :parent (make-composed-keymap tray-common-map tabulated-list-mode-map)
   "RET" #'tray-list-open
   "a" #'tray-list-arc
   "e" #'tray-list-edit
-  "p" #'tray-list-play
   "d" #'tray-list-discard
   "/" #'tray-list-filter)
 
@@ -299,7 +379,7 @@ Any text is accepted; an empty HINT clears it."
 
 (defun tray-list--holds (item)
   "Return what ITEM holds: its recordings with the first one's duration,
-and its photos."
+and its photos.  A mark leads it while one of the recordings plays."
   (let* ((audio (tray--parts-of item "audio"))
          (images (length (tray--parts-of item "image")))
          (duration (and audio (alist-get 'duration (car audio))))
@@ -310,7 +390,10 @@ and its photos."
             words))
     (when (> images 0)
       (push (tray--count images "photo" "photos") words))
-    (string-join (nreverse words) ", ")))
+    (concat (and (seq-some #'tray--playing-p audio)
+                 (propertize "▶ " 'face 'tray-playing))
+            (propertize (string-join (nreverse words) ", ")
+                        'face 'tray-holds))))
 
 (defun tray-list--text (item)
   "Return the text column for ITEM: its first line, else the bracketed
@@ -320,18 +403,32 @@ hint, else what stands in for a first line."
         (states (mapcar (lambda (part) (alist-get 'transcript part))
                         (tray--parts-of item "audio"))))
     (cond ((and first-line (not (string-empty-p first-line))) first-line)
-          ((and hint (not (string-empty-p hint))) (format "[%s]" hint))
-          ((member "pending" states) "(transcribing)")
-          ((member "failed" states) "(transcription failed)")
-          ((tray--parts-of item "image") "(photo)")
+          ((and hint (not (string-empty-p hint)))
+           (propertize (format "[%s]" hint) 'face 'tray-hint))
+          ((member "pending" states)
+           (propertize "(transcribing)" 'face 'tray-placeholder))
+          ((member "failed" states)
+           (propertize "(transcription failed)" 'face 'tray-failed))
+          ((tray--parts-of item "image")
+           (propertize "(photo)" 'face 'tray-placeholder))
           (t ""))))
+
+(defun tray--state (state)
+  "Return the note state STATE in its face."
+  (propertize (or state "")
+              'face (pcase state
+                      ("open" 'tray-state-open)
+                      ("discarded" 'tray-state-discarded)
+                      (_ 'tray-state-triaged))))
 
 (defun tray-list--entry (item)
   "Return the tabulated list entry for ITEM."
   (list item
-        (vector (tray-list--date (alist-get 'created item))
-                (or (alist-get 'source item) "")
-                (or (alist-get 'state item) "")
+        (vector (propertize (tray-list--date (alist-get 'created item))
+                            'face 'tray-date)
+                (propertize (or (alist-get 'source item) "")
+                            'face 'tray-source)
+                (tray--state (alist-get 'state item))
                 (tray-list--holds item)
                 (tray-list--text item))))
 
@@ -346,17 +443,19 @@ The comparison ignores case."
                     (alist-get 'source item)
                     (alist-get 'state item)))))
 
+(defun tray-list--entries ()
+  "Return the tabulated list entries of the items the list shows."
+  (mapcar #'tray-list--entry tray-list--items))
+
 (defun tray-list--refresh ()
-  "Fetch the items and rebuild `tabulated-list-entries'."
+  "Fetch the items the list shows, those the filter keeps."
   (let ((items (alist-get 'items (tray--call-json '("list" "--json"))))
         (filter tray-list--filter))
-    (setq tabulated-list-entries
-          (mapcar #'tray-list--entry
-                  (if filter
-                      (seq-filter (lambda (item)
-                                    (tray-list--matches item filter))
-                                  items)
-                    items)))
+    (setq tray-list--items
+          (if filter
+              (seq-filter (lambda (item) (tray-list--matches item filter))
+                          items)
+            items))
     (setq mode-line-process
           (and filter (list " filter: " (string-replace "%" "%%" filter))))))
 
@@ -375,27 +474,34 @@ The comparison ignores case."
     (when found
       (goto-char found))))
 
+(defun tray-list--redraw (redraw)
+  "Call REDRAW in the list buffer, keeping point and each window's point
+on the item they were on."
+  (let ((id (tray-list--id-at (point)))
+        (windows (mapcar (lambda (window)
+                           (cons window (tray-list--id-at
+                                         (window-point window))))
+                         (get-buffer-window-list nil nil t))))
+    (funcall redraw)
+    (when id
+      (tray-list--goto-id id))
+    (dolist (entry windows)
+      (when (cdr entry)
+        (save-excursion
+          (when (tray-list--goto-id (cdr entry))
+            (set-window-point (car entry) (point))))))))
+
 (defun tray-list--auto-refresh (buffer)
   "Refresh the list in BUFFER, keeping point and each window's point on
 the item they were on."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
       (setq tray-list--timer nil)
-      (let ((id (tray-list--id-at (point)))
-            (windows (mapcar (lambda (window)
-                               (cons window (tray-list--id-at
-                                             (window-point window))))
-                             (get-buffer-window-list buffer nil t))))
-        (condition-case error
-            (revert-buffer)
-          (user-error (message "Tray: %s" (error-message-string error))))
-        (when id
-          (tray-list--goto-id id))
-        (dolist (entry windows)
-          (when (cdr entry)
-            (save-excursion
-              (when (tray-list--goto-id (cdr entry))
-                (set-window-point (car entry) (point))))))))))
+      (tray-list--redraw
+       (lambda ()
+         (condition-case error
+             (revert-buffer)
+           (user-error (message "Tray: %s" (error-message-string error)))))))))
 
 (defun tray-list--changed (buffer)
   "Refresh BUFFER once the items directory has been quiet for
@@ -440,11 +546,15 @@ directory does not exist."
         [("Date" 16 t)
          ("Source" 11 t)
          ("State" 10 t)
-         ("Holds" 18 nil)
+         ("Holds" 20 nil)
          ("Text" 0 nil)])
   (setq tabulated-list-padding 1)
+  (setq tabulated-list-entries #'tray-list--entries)
   (add-hook 'tabulated-list-revert-hook #'tray-list--refresh nil t)
-  (tabulated-list-init-header))
+  (tabulated-list-init-header)
+  (hl-line-mode 1)
+  (add-hook 'kill-buffer-hook #'tray--stop-with-last-buffer nil t)
+  (tray--player-attach))
 
 ;;;###autoload
 (defun tray-list ()
@@ -473,23 +583,298 @@ directory does not exist."
   (interactive)
   (find-file (alist-get 'path (tray-list--item))))
 
-(defun tray--play (part)
-  "Play the recording PART with `tray-audio-player'."
-  (let ((file (alist-get 'path part)))
-    (if (not file)
-        (message "Tray: this recording has been purged")
-      (make-process :name "tray-audio"
-                    :command (append tray-audio-player (list file))
-                    :noquery t)
-      (message "Tray: playing %s" (file-name-nondirectory file)))))
+;;;; Playback
 
-(defun tray-list-play ()
-  "Play the first recording of the item at point."
+(cl-defstruct (tray--playback (:constructor tray--playback-create)
+                              (:copier nil))
+  "One recording being played."
+  file label duration position paused process connection socket ended)
+
+(defvar tray-view--item)
+
+(defvar tray--playback nil
+  "The recording that is playing or paused, a `tray--playback', or nil.")
+
+(defun tray--playing-p (part)
+  "Return non-nil when the recording PART is the one playing or paused."
+  (and tray--playback
+       (alist-get 'path part)
+       (equal (alist-get 'path part) (tray--playback-file tray--playback))))
+
+(defun tray--tray-buffers ()
+  "Return the live list and read view buffers."
+  (seq-filter (lambda (buffer)
+                (with-current-buffer buffer
+                  (derived-mode-p 'tray-list-mode 'tray-view-mode)))
+              (buffer-list)))
+
+(defun tray--player-bar (position duration)
+  "Return a bar filled as far as POSITION of DURATION, both in seconds."
+  (let* ((width 24)
+         (filled (min width (max 0 (round (* width (/ (float position)
+                                                      (max duration 1))))))))
+    (concat (propertize (make-string filled ?━) 'face 'tray-player-elapsed)
+            (propertize (make-string (- width filled) ?─)
+                        'face 'tray-player-remaining))))
+
+(defun tray--player-keys (&rest keys)
+  "Return the player's KEYS, alternating a key and what it does, as a hint."
+  (mapconcat (pcase-lambda (`(,key ,does))
+               (concat (propertize key 'face 'tray-player-key) " " does))
+             (seq-partition keys 2) "  "))
+
+(defun tray--player-line ()
+  "Return the line describing the recording that is playing, or nil."
+  (when-let* ((playback tray--playback))
+    (let ((position (tray--playback-position playback))
+          (duration (tray--playback-duration playback))
+          (paused (tray--playback-paused playback))
+          (controlled (tray--playback-socket playback)))
+      (string-replace
+       "%" "%%"
+       (concat
+        " "
+        (propertize (cond ((not paused) "▶")
+                          ((char-displayable-p ?⏸) "⏸")
+                          (t "||"))
+                    'face 'tray-playing)
+        " "
+        (cond ((and position duration)
+               (format "%s %s %s"
+                       (tray--duration position)
+                       (tray--player-bar position duration)
+                       (tray--duration duration)))
+              (duration (tray--duration duration))
+              (t "playing"))
+        "  "
+        (tray--playback-label playback)
+        "   "
+        (if controlled
+            (tray--player-keys "P" (if paused "resume" "pause")
+                               "s" "stop" ", ." "seek")
+          (tray--player-keys "s" "stop")))))))
+
+(defun tray--player-attach ()
+  "Show the player's line above the current buffer while a recording plays."
+  (if tray--playback
+      (setq-local tab-line-format '(:eval (tray--player-line)))
+    (kill-local-variable 'tab-line-format)))
+
+(defun tray--player-show (&optional marks)
+  "Show the player's state in every tray buffer.
+With MARKS, also redraw each list, so its rows mark what plays."
+  (dolist (buffer (tray--tray-buffers))
+    (with-current-buffer buffer
+      (tray--player-attach)
+      (when (and marks (derived-mode-p 'tray-list-mode))
+        (tray-list--redraw #'tabulated-list-print))))
+  (force-mode-line-update t))
+
+(defun tray--player-end (playback)
+  "Release PLAYBACK's player, connection and socket, and forget it."
+  (unless (tray--playback-ended playback)
+    (setf (tray--playback-ended playback) t)
+    (let ((process (tray--playback-process playback))
+          (connection (tray--playback-connection playback))
+          (socket (tray--playback-socket playback)))
+      (when (process-live-p process)
+        (delete-process process))
+      (when (process-live-p connection)
+        (delete-process connection))
+      (when socket
+        (delete-directory (file-name-directory socket) t)))
+    (when (eq playback tray--playback)
+      (setq tray--playback nil)
+      (tray--player-show t))))
+
+(defun tray--player-observe (playback name value)
+  "Record that PLAYBACK's player reports its property NAME as VALUE."
+  (let ((before (list (tray--playback-position playback)
+                      (tray--playback-duration playback)
+                      (tray--playback-paused playback))))
+    (pcase name
+      ("time-pos" (when (numberp value)
+                    (setf (tray--playback-position playback)
+                          (max 0 (floor value)))))
+      ("duration" (when (numberp value)
+                    (setf (tray--playback-duration playback) (round value))))
+      ("pause" (setf (tray--playback-paused playback) (and value t))))
+    (unless (equal before (list (tray--playback-position playback)
+                                (tray--playback-duration playback)
+                                (tray--playback-paused playback)))
+      (tray--player-show))))
+
+(defun tray--player-filter (playback)
+  "Return a process filter recording what PLAYBACK's player reports.
+The player writes one JSON object a line."
+  (lambda (connection output)
+    (let ((lines (split-string (concat (process-get connection 'pending) output)
+                               "\n")))
+      (process-put connection 'pending (car (last lines)))
+      (dolist (line (butlast lines))
+        (when-let* ((event (ignore-errors
+                             (json-parse-string line
+                                                :object-type 'alist
+                                                :null-object nil
+                                                :false-object nil)))
+                    ((equal (alist-get 'event event) "property-change")))
+          (tray--player-observe playback
+                                (alist-get 'name event)
+                                (alist-get 'data event)))))))
+
+(defun tray--player-send (playback &rest command)
+  "Send COMMAND, a command name and its arguments, to PLAYBACK's player."
+  (process-send-string
+   (tray--playback-connection playback)
+   (concat (json-serialize `((command . ,(vconcat command)))) "\n")))
+
+(defun tray--player-connect (playback attempts)
+  "Connect to the socket of PLAYBACK's player and observe its state.
+The player creates the socket once it has started, so a refused
+connection is tried again, ATTEMPTS times in all."
+  (when (and (not (tray--playback-ended playback)) (> attempts 0))
+    (let* ((socket (tray--playback-socket playback))
+           (connection
+            (and (file-exists-p socket)
+                 (ignore-error file-error
+                   (make-network-process
+                    :name "tray-player"
+                    :family 'local
+                    :service socket
+                    :coding 'utf-8-unix
+                    :noquery t
+                    :filter (tray--player-filter playback)
+                    :sentinel #'ignore)))))
+      (if (not connection)
+          (run-with-timer 0.05 nil #'tray--player-connect
+                          playback (1- attempts))
+        (setf (tray--playback-connection playback) connection)
+        (seq-do-indexed
+         (lambda (property index)
+           (tray--player-send playback "observe_property" (1+ index) property))
+         '("time-pos" "duration" "pause"))))))
+
+(defun tray--player-start (file label duration)
+  "Play FILE, described by LABEL and lasting DURATION seconds if known."
+  (let* ((socket (and (equal (file-name-base (car tray-audio-player)) "mpv")
+                      (expand-file-name "mpv"
+                                        (make-temp-file "tray-player" t))))
+         (playback (tray--playback-create :file file :label label
+                                          :duration duration :socket socket)))
+    (condition-case error
+        (setf (tray--playback-process playback)
+              (make-process
+               :name "tray-audio"
+               :command (append tray-audio-player
+                                (and socket
+                                     (list (concat "--input-ipc-server="
+                                                   socket)))
+                                (list file))
+               :connection-type 'pipe
+               :noquery t
+               :sentinel (lambda (process _event)
+                           (unless (process-live-p process)
+                             (tray--player-end playback)))))
+      (file-error
+       (tray--player-end playback)
+       (user-error "Cannot run %s: %s" (car tray-audio-player)
+                   (error-message-string error))))
+    (setq tray--playback playback)
+    (when socket
+      (tray--player-connect playback 100))
+    (tray--player-show t)))
+
+(defun tray--label (item part)
+  "Return a short description of ITEM's recording PART for the player."
+  (let* ((audio (tray--parts-of item "audio"))
+         (text (string-trim (substring-no-properties (tray-list--text item))))
+         (name (if (string-empty-p text)
+                   (tray-list--date (alist-get 'created item))
+                 (truncate-string-to-width text 48 nil nil t))))
+    (if (cdr audio)
+        (format "%s (recording %d of %d)" name
+                (1+ (seq-position audio part)) (length audio))
+      name)))
+
+(defun tray--controlled-playback ()
+  "Return the playback whose player takes commands, or signal a `user-error'."
+  (cond ((not tray--playback) (user-error "Nothing is playing"))
+        ((not (tray--playback-socket tray--playback))
+         (user-error "Only mpv pauses and seeks; `s' stops"))
+        ((not (process-live-p (tray--playback-connection tray--playback)))
+         (user-error "The player is still starting"))
+        (t tray--playback)))
+
+(defun tray--recording-at-point ()
+  "Return the item at point and the recording `tray-play' means, as a cons.
+In the list that is the note's first recording, in the read view the
+recording at point or else the note's first."
+  (let* ((item (if (derived-mode-p 'tray-view-mode)
+                   tray-view--item
+                 (tray-list--item)))
+         (part (and (derived-mode-p 'tray-view-mode)
+                    (get-text-property (point) 'tray-part))))
+    (cons item
+          (if (equal (alist-get 'kind part) "audio")
+              part
+            (car (tray--parts-of item "audio"))))))
+
+(defun tray-play ()
+  "Play the recording at point, alone.
+When it is the one playing, pause or resume it instead.  Another
+recording that was playing stops."
   (interactive)
-  (let ((audio (car (tray--parts-of (tray-list--item) "audio"))))
-    (if audio
-        (tray--play audio)
-      (message "Tray: this item has no recording"))))
+  (pcase-let ((`(,item . ,part) (tray--recording-at-point)))
+    (cond ((not part) (user-error "No recording here"))
+          ((not (alist-get 'path part))
+           (user-error "This recording has been purged"))
+          ((tray--playing-p part) (tray-pause))
+          (t (tray-stop)
+             (tray--player-start (alist-get 'path part)
+                                 (tray--label item part)
+                                 (alist-get 'duration part))))))
+
+(defun tray-pause ()
+  "Pause the recording that is playing, or resume it."
+  (interactive)
+  (tray--player-send (tray--controlled-playback) "cycle" "pause"))
+
+(defun tray-stop ()
+  "Stop the recording that is playing."
+  (interactive)
+  (when tray--playback
+    (tray--player-end tray--playback)))
+
+(defun tray-seek-forward (&optional seconds)
+  "Move the recording that is playing SECONDS on, `tray-seek-seconds' if nil."
+  (interactive)
+  (tray--player-send (tray--controlled-playback)
+                     "seek" (or seconds tray-seek-seconds) "relative"))
+
+(defun tray-seek-backward ()
+  "Move the recording that is playing `tray-seek-seconds' back."
+  (interactive)
+  (tray-seek-forward (- tray-seek-seconds)))
+
+;;;; Leaving a buffer
+
+(defun tray--stop-with-last-buffer ()
+  "Stop playback when the buffer being killed is the last tray buffer."
+  (unless (remq (current-buffer) (tray--tray-buffers))
+    (tray-stop)))
+
+(defun tray-quit ()
+  "Kill the buffer and delete its window.
+The only window of its frame stays, showing another buffer."
+  (interactive)
+  (if (eq (window-deletable-p) t)
+      (kill-buffer-and-window)
+    (kill-buffer)))
+
+(defun tray-kill-buffer ()
+  "Kill the buffer and keep its window."
+  (interactive)
+  (kill-buffer))
 
 (defun tray--arc-addresses (item)
   "Return the arc addresses of ITEM's targets: each `arc:' target without
@@ -545,14 +930,13 @@ The match ignores case.  An empty FILTER shows every row."
 
 (defvar-keymap tray-view-mode-map
   :doc "Keymap for `tray-view-mode'."
-  :parent special-mode-map
+  :parent (make-composed-keymap tray-common-map special-mode-map)
   "RET" #'tray-view-open-part
   "f" #'tray-view-open-part
-  "p" #'tray-view-play
   "a" #'tray-view-arc
   "e" #'tray-view-edit
-  "n" #'tray-view-next-part
-  "TAB" #'tray-view-next-part)
+  "TAB" #'tray-view-next-part
+  "<backtab>" #'tray-view-previous-part)
 
 (define-derived-mode tray-view-mode special-mode "Tray-View"
   "Major mode reading one tray item: its text, transcripts and photos.
@@ -560,11 +944,23 @@ The match ignores case.  An empty FILTER shows every row."
 \\{tray-view-mode-map}"
   (setq-local revert-buffer-function #'tray-view--revert)
   (setq-local truncate-lines nil)
-  (visual-line-mode 1))
+  (visual-line-mode 1)
+  (add-hook 'kill-buffer-hook #'tray--stop-with-last-buffer nil t)
+  (tray--player-attach))
 
 (defun tray-view--heading (text)
   "Insert TEXT as a heading line."
-  (insert (propertize text 'face 'bold) "\n"))
+  (insert (propertize text 'face 'tray-heading) "\n"))
+
+(defun tray-view--field (label value)
+  "Insert a line giving the field LABEL its VALUE."
+  (insert (propertize (concat label ":") 'face 'tray-label) " " value "\n"))
+
+(defun tray-view--rule ()
+  "Insert a rule across the window."
+  (insert (propertize " " 'face 'tray-rule
+                      'display '(space :align-to right))
+          "\n"))
 
 (defconst tray--exif-orientations
   '((2 0 t) (3 180 nil) (4 180 t) (5 90 t) (6 90 nil) (7 270 t) (8 270 nil))
@@ -614,6 +1010,7 @@ naming its file."
         (width (alist-get 'width part))
         (height (alist-get 'height part)))
     (insert "\n")
+    (tray-view--rule)
     (tray-view--heading
      (string-join
       (delq nil
@@ -629,7 +1026,7 @@ naming its file."
       (let ((text (alist-get 'transcript_text part)))
         (insert (if (and text (not (string-empty-p (string-trim text))))
                     (string-trim-right text)
-                  "(no transcript)")
+                  (propertize "(no transcript)" 'face 'tray-placeholder))
                 "\n")))
     (put-text-property start (point) 'tray-part part)))
 
@@ -638,16 +1035,21 @@ naming its file."
   (let ((targets (alist-get 'targets item))
         (note (alist-get 'note item))
         (hint (alist-get 'hint item)))
-    (tray-view--heading (format "%s  %s  %s"
-                                (tray-list--date (alist-get 'created item))
-                                (alist-get 'source item)
-                                (alist-get 'state item)))
-    (when hint (insert "Hint: " hint "\n"))
-    (when targets (insert "Targets: " (string-join targets " ") "\n"))
-    (when note (insert "Note: " note "\n"))
+    (insert (propertize (tray-list--date (alist-get 'created item))
+                        'face 'tray-heading)
+            "  "
+            (propertize (or (alist-get 'source item) "") 'face 'tray-source)
+            "  "
+            (tray--state (alist-get 'state item))
+            "\n")
+    (when hint (tray-view--field "Hint" (propertize hint 'face 'tray-hint)))
+    (when targets (tray-view--field "Targets" (string-join targets " ")))
+    (when note (tray-view--field "Note" note))
     (insert "\n")
     (let ((text (alist-get 'text item)))
-      (insert (if (string-empty-p (string-trim (or text ""))) "(no text)" text))
+      (insert (if (string-empty-p (string-trim (or text "")))
+                  (propertize "(no text)" 'face 'tray-placeholder)
+                text))
       (unless (bolp) (insert "\n")))
     (seq-do-indexed (lambda (part index) (tray-view--part part (1+ index)))
                     (alist-get 'parts item))))
@@ -694,15 +1096,6 @@ into the note's buffer, named by its full ID."
         (find-file file)
       (user-error "This part has been purged"))))
 
-(defun tray-view-play ()
-  "Play the recording at point, or the item's first recording."
-  (interactive)
-  (let ((part (or (get-text-property (point) 'tray-part)
-                  (car (tray--parts-of tray-view--item "audio")))))
-    (if (and part (equal (alist-get 'kind part) "audio"))
-        (tray--play part)
-      (message "Tray: no recording here"))))
-
 (defun tray-view-arc ()
   "Show the arc target of the item in view."
   (interactive)
@@ -713,15 +1106,27 @@ into the note's buffer, named by its full ID."
   (interactive)
   (find-file (alist-get 'path tray-view--item)))
 
+(defun tray-view--move-part (search)
+  "Move to the part SEARCH finds from point, else from the end it starts at.
+SEARCH is `text-property-search-forward' or its backward twin."
+  (let* ((forward (eq search #'text-property-search-forward))
+         (find (lambda () (funcall search 'tray-part nil nil t)))
+         (found (or (funcall find)
+                    (progn (goto-char (if forward (point-min) (point-max)))
+                           (funcall find)))))
+    (if found
+        (goto-char (prop-match-beginning found))
+      (message "Tray: this item has no parts"))))
+
 (defun tray-view-next-part ()
   "Move to the next part, wrapping to the first."
   (interactive)
-  (let ((next (or (text-property-search-forward 'tray-part nil nil t)
-                  (progn (goto-char (point-min))
-                         (text-property-search-forward 'tray-part nil nil t)))))
-    (if next
-        (goto-char (prop-match-beginning next))
-      (message "Tray: this item has no parts"))))
+  (tray-view--move-part #'text-property-search-forward))
+
+(defun tray-view-previous-part ()
+  "Move to the previous part, wrapping to the last."
+  (interactive)
+  (tray-view--move-part #'text-property-search-backward))
 
 ;;;; Version
 

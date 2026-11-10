@@ -4,6 +4,13 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- In Emacs, one recording plays at a time and shows while it does. `P` plays the recording
+  at point and pauses or resumes it, `s` stops it, and `,` and `.` seek. A line above the
+  list and the read view shows its position, its length and its note, and the list marks
+  the row. `p` no longer plays: `n`, `p`, `j` and `k` only move, and in the read view `TAB`
+  and `S-TAB` move between parts. `q` kills the buffer with its window and `C-c C-k` the
+  buffer alone, and playback stops with the last tray buffer. The list and the read view
+  are colored by what each field is.
 - A copy of the service with `instance_label` set installs on the phone under a name of its
   own, "Tray" with the label after it, such as "Tray dev", so the launcher and the app
   switcher tell it from the copy used day to day.
