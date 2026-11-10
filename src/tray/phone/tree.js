@@ -1,9 +1,9 @@
-// The module's accessibility tree (phone/kit/kit.h) as DOM nodes under the
-// canvases, which take no taps: one element per node, nested as the nodes
-// are, placed where a canvas draws it, with a real role and its name as its
-// own text, and invisible. The dock's node is fixed to the bottom of the
-// viewport, over the content's nodes and under the dock's canvas, with the
-// dock's controls inside it. app.css stacks the layers. Controls
+// The module's accessibility tree (phone/kit/kit.h) as DOM nodes beside
+// the canvases, which take no taps: one element per node, nested as the
+// nodes are, placed where a canvas draws it, with a real role and its name
+// as its own text, and invisible. The dock's node is fixed to the bottom of
+// the viewport, over the content's nodes and the dock's drawing, with the
+// dock's controls and the note field inside it. app.css stacks the layers. Controls
 // are <button>s, a radio one with the radio role in its radiogroup, so
 // focus, Enter, Space and a screen reader's activation are the browser's
 // own, and each click activates its node. A radiogroup is one stop in the

@@ -111,7 +111,7 @@ def test_a_failed_worker_leaves_the_page_drawing_on_its_own(phone, fault):
     )
     assert not p.browser.evaluate("document.getElementById('text').hidden")
     p.browser.wait_for(
-        "document.getElementById('dock').width > 0 &&"
+        "document.querySelector('#dock canvas')?.width > 0 &&"
         " [...document.querySelectorAll('#tiles canvas')].some((c) => c.width > 0)",
         what="the content and the dock drawn",
     )

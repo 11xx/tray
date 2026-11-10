@@ -19,10 +19,13 @@
 // however long the content is. A tile is drawn again only when the
 // commands it shows change.
 //
-// The dock is drawn on a canvas of its own, fixed to the bottom of the
+// The dock is drawn in a layer of its own, fixed to the bottom of the
 // viewport over the content, under the dock's mirror node, which takes its
-// taps and holds the note field over the drawing. While a recording runs it
-// alone redraws, at most once a display frame. Its destinations' row
+// taps and holds the note field over the drawing. The layer is a stack of
+// canvases about STRIP pixels tall from its foot up, and a change shows in the
+// strips it lies in alone, so a destination picked or a recording's timer,
+// which redraws at most once a display frame, hands over a strip or two
+// however tall the note box has grown. Its destinations' row
 // scrolls sideways as its mirror group does, natively: a scroll draws the
 // dock again from its last layout, the row moved by the scroll, and lays
 // nothing out. While the software keyboard is up for the note field the
@@ -82,7 +85,7 @@
 // field's content changes its height, the note field takes or loses the
 // focus, or the keyboard comes or goes.
 
-import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
+import {copyCommands, eachTile, painting, readHashes, readHeader, same, stripRows} from "./draw.js";
 import {FLAGS, RECENT, ROW_MARKS, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
@@ -127,7 +130,7 @@ async function loadFont() {
 }
 
 /** Starts the host. ELEMENTS: {tiles, the content's tile layer; dock, the
- *  dock's canvas; scroller; content, the scroller's content; tree, the
+ *  dock's layer; scroller; content, the scroller's content; tree, the
  *  mirror's root; fields: [the note textarea, the microphone select]}.
  *  ON_ACTION(action, first, held) carries out what an activation names,
  *  FIRST the recent list's row its window starts at and HELD how long a
@@ -203,7 +206,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
               keys: [], blank: ""};
   const live = new Map(); // tile index -> {canvas, renderer, key}
   const spare = []; // tiles gone far, hidden, for the next tile to come near
-  let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows, or is to
+  let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's strips show, or are to
   let dockScroll = 0; // how far the dock's destinations' row is scrolled
   // The request being assembled, and the one the worker is drawing:
   // {id, content, tiles, dock, shown: what to change in the page with its
@@ -226,7 +229,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       if (waiting[i].update <= showing) waiting.splice(i, 1)[0].done();
     }
   };
-  const dockRenderer = dock.getContext("bitmaprenderer");
+  const strips = []; // the dock's strips, from its foot up: {canvas, renderer}
+  let snapped = null; // how far the dock's layer is moved down (snapDock)
   const images = new Map(); // handle -> the bitmap, while the page draws on its own
   const handed = new Set(); // the handles the worker holds
   let pressing = null; // the timer that draws a control pressed
@@ -517,6 +521,24 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     tile.key = key;
   }
 
+  // Shows the dock's strip I, BITMAP, drawn at DENSITY.
+  function showStrip(i, bitmap, density) {
+    let strip = strips[i];
+    if (strip === undefined) {
+      const canvas = document.createElement("canvas");
+      dock.append(canvas);
+      strip = strips[i] = {canvas, renderer: canvas.getContext("bitmaprenderer")};
+    }
+    const bottom = `${(i * stripRows(density)) / density}px`, tall = `${bitmap.height / density}px`;
+    if (strip.canvas.style.bottom !== bottom) strip.canvas.style.bottom = bottom;
+    if (strip.canvas.style.height !== tall) strip.canvas.style.height = tall;
+    if (strip.canvas.width !== bitmap.width || strip.canvas.height !== bitmap.height) {
+      strip.canvas.width = bitmap.width;
+      strip.canvas.height = bitmap.height;
+    }
+    strip.renderer.transferFromImageBitmap(bitmap);
+  }
+
   function layout() {
     const header = readHeader(memory, kit.kit_layout(width()));
     // Rows taller or shorter than the window was placed by: place it again.
@@ -669,7 +691,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const request = inFlight;
     if (request === null || data.id !== request.id) {
       for (const {bitmap} of data.tiles) bitmap.close();
-      data.dock?.close();
+      for (const {bitmap} of data.dock ?? []) bitmap.close();
       return;
     }
     inFlight = null;
@@ -678,11 +700,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (data.dock) {
       const height = `${request.dock.height}px`;
       if (dock.style.height !== height) dock.style.height = height;
-      if (dock.width !== data.dock.width || dock.height !== data.dock.height) {
-        dock.width = data.dock.width;
-        dock.height = data.dock.height;
-      }
-      dockRenderer.transferFromImageBitmap(data.dock);
+      if (snapped === null) snapDock();
+      const {height: tall, density} = request.dock;
+      for (const {index, bitmap} of data.dock) showStrip(index, bitmap, density);
+      const count = Math.ceil(Math.round(tall * density) / stripRows(density));
+      strips.forEach((strip, i) => {
+        strip.canvas.hidden = i >= count;
+      });
     }
     request.shown.forEach((show) => show());
     // A field shown, or given another width, is measured at its place.
@@ -766,7 +790,20 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (wanted !== 0 || viewed) raf ??= requestAnimationFrame(frame);
   }
 
+  // Moves the dock's layer down from the viewport's foot to the next whole
+  // device pixel, if it falls between two, so its strips meet on device
+  // pixels and none shows the page through its edge.
+  function snapDock() {
+    const ratio = window.devicePixelRatio;
+    const foot = (dock.getBoundingClientRect().bottom - (snapped ?? 0)) * ratio;
+    const down = (Math.ceil(foot - 0.01) - foot) / ratio;
+    if (down === snapped) return;
+    snapped = down;
+    dock.style.transform = down > 0 ? `translateY(${down}px)` : "";
+  }
+
   function resized() {
+    snapDock();
     viewport = {width: document.documentElement.clientWidth, height: scroller.clientHeight};
     scrolled = scroller.scrollTop;
     checkKeyboard();

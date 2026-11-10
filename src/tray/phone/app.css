@@ -66,7 +66,7 @@ html {
 }
 
 /* The layers, bottom to top: the mirror's content nodes, the content's
-   tiles, the content's native fields, the dock's canvas, the dock's mirror
+   tiles, the content's native fields, the dock's strips, the dock's mirror
    node with the note field in it. The content's mirror is invisible, so it
    lies under the tiles, which then cover no element the compositor would
    have to lift over them; the canvases take no taps, so the mirror's nodes
@@ -85,11 +85,15 @@ html {
   z-index: 2;
 }
 
-#tiles canvas {
+#tiles canvas, #dock canvas {
   position: absolute;
   left: 0;
   width: 100%;
   display: block;
+}
+
+#dock canvas[hidden] {
+  display: none;
 }
 
 /* The dock's layer stays at the bottom of the viewport, over the content

@@ -9,6 +9,7 @@ import pytest
 from conftest import control
 from test_composer import LINK, PRESSED, type_note
 from test_frames import (
+    DENSITY,
     HEIGHT,
     KEYBOARD_HEIGHT,
     SCROLLER,
@@ -134,7 +135,8 @@ def test_the_dock_rides_on_the_keyboard_until_the_viewport_grows_back(phone):
     keyboard, 8 px shorter, the foot's padding left without the system bar;
     focus leaving the field while the viewport is still short keeps it so;
     the viewport growing back sets it on the screen's foot again, at its
-    height. Rejects a dock hidden while typing, one left under the keyboard,
+    height, within the device pixel the drawing moves down to land on whole
+    pixels. Rejects a dock hidden while typing, one left under the keyboard,
     and one that changes under a tap that took the focus."""
     p = open_phone(phone)
     rest = p.browser.evaluate(f"{DOCK}.height")
@@ -155,4 +157,4 @@ def test_the_dock_rides_on_the_keyboard_until_the_viewport_grows_back(phone):
     dock = p.browser.evaluate(
         f"(() => {{ const r = {DOCK}; return [r.bottom, r.height]; }})()"
     )
-    assert dock == [HEIGHT, rest + 2 * 24], dock
+    assert dock == [pytest.approx(HEIGHT, abs=1 / DENSITY), rest + 2 * 24], dock

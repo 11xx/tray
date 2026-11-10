@@ -410,16 +410,23 @@ export function drawer(family, images = new Map()) {
   };
 }
 
+/** The dock is handed over in strips about STRIP pixels tall, whole device
+ *  pixels at DENSITY (stripRows), counted up from its foot, the topmost
+ *  holding what is left. */
+export const STRIP = 64;
+export const stripRows = (density) => Math.round(STRIP * density);
+
 /** The drawing of the host's requests (paint.js tells their shape), in the
  *  font family FAMILY, on whichever thread runs it: the worker's, or the
  *  page's once the worker has failed. Its ANSWER(request) draws what the
  *  request asks for and returns {id, tiles: [{index, key, bitmap}], dock,
- *  error}: DOCK the dock's bitmap or null, ERROR the message of what failed,
- *  or null, the tiles drawn before it kept. A tile is drawn on one scratch
- *  canvas and handed over whole. The dock keeps a canvas of its own, so a
- *  request that changes part of it, as a recording's timer and meter do,
- *  draws that part alone and hands over a copy. IMAGES are the bitmaps
- *  the image commands name, by handle. */
+ *  error}: DOCK the dock's strips drawn, [{index, bitmap}], or null, ERROR
+ *  the message of what failed, or null, the tiles drawn before it kept. A
+ *  tile is drawn on one scratch canvas and handed over whole. The dock
+ *  keeps a canvas of its own, so a request that changes part of it, as a
+ *  recording's timer and meter or a destination picked do, draws that part
+ *  alone and hands over copies of the strips it lies in. IMAGES are the
+ *  bitmaps the image commands name, by handle. */
 export function painting(family, images = new Map()) {
   const draw = drawer(family, images);
   let content = null; // the content's commands, as the last request that sent them
@@ -476,13 +483,23 @@ export function painting(family, images = new Map()) {
     dock.look = "";
     draw(dock.canvas, commands, sent.background, 0, sent.width, sent.height, sent.density, dirty, sent.scroll ?? 0);
     Object.assign(dock, {look, hashes, commands});
-    if (dock.out.width !== w || dock.out.height !== h) {
-      dock.out.width = w;
-      dock.out.height = h;
+    const strips = [];
+    if (w === 0 || h === 0) return strips;
+    const tall = stripRows(sent.density);
+    const from = dirty === null ? 0 : Math.floor(dirty.y * sent.density);
+    const to = dirty === null ? h : Math.ceil((dirty.y + dirty.h) * sent.density);
+    const out = dock.out.getContext("2d", {alpha: false});
+    for (let index = 0, foot = h; foot > 0; index++, foot -= tall) {
+      const top = Math.max(0, foot - tall);
+      if (to <= top || from >= foot) continue;
+      if (dock.out.width !== w || dock.out.height !== foot - top) {
+        dock.out.width = w;
+        dock.out.height = foot - top;
+      }
+      out.drawImage(dock.canvas, 0, top, w, foot - top, 0, 0, w, foot - top);
+      strips.push({index, bitmap: dock.out.transferToImageBitmap()});
     }
-    if (w === 0 || h === 0) return null;
-    dock.out.getContext("2d", {alpha: false}).drawImage(dock.canvas, 0, 0);
-    return dock.out.transferToImageBitmap();
+    return strips;
   };
 
   return {

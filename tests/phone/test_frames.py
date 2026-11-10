@@ -47,7 +47,10 @@ PROBE = r"""
   // A canvas the page shows is drawn when a bitmap is handed to it.
   const show = ImageBitmapRenderingContext.prototype.transferFromImageBitmap;
   ImageBitmapRenderingContext.prototype.transferFromImageBitmap = function (bitmap) {
-    if (bitmap) probe.drawn.push(this.canvas.id || `tile ${this.canvas.style.top}`);
+    if (bitmap) {
+      const dock = this.canvas.id === "dock" || this.canvas.parentElement.id === "dock";
+      probe.drawn.push(dock ? `dock ${this.canvas.style.bottom}` : `tile ${this.canvas.style.top}`);
+    }
     return show.call(this, bitmap);
   };
   // The drawing in a worker is counted there, before the worker's own
@@ -258,7 +261,7 @@ def test_the_drawing_moves_with_a_field_in_the_content(phone):
 def test_at_rest_nothing_draws_and_recording_draws_only_the_dock(phone):
     """At rest a second passes with no call into the module and no canvas
     drawing. While recording, the content is not laid out again and only
-    the dock's canvas is drawn, at most once a display frame. Rejects a busy
+    the dock is drawn, at most once a display frame. Rejects a busy
     loop at rest and the whole screen redrawn while recording."""
     p = open_phone(phone, items=8)
     p.browser.evaluate(RESET)
@@ -279,8 +282,8 @@ def test_at_rest_nothing_draws_and_recording_draws_only_the_dock(phone):
     p.press("Stop recording")
     assert not [name for name in seen["calls"] if name in LAYOUT]
     drawn = seen["drawn"]
-    assert drawn and set(drawn) == {"dock"}, set(drawn)
-    assert len(drawn) <= count + 1
+    assert drawn and all(where.startswith("dock ") for where in drawn), set(drawn)
+    assert len(drawn) <= (count + 1) * len(set(drawn))
 
 
 def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
@@ -295,12 +298,54 @@ def test_a_recording_frame_draws_only_the_part_of_the_dock_that_changed(phone):
     p.browser.evaluate(RESET)
     time.sleep(1)
     texts = p.browser.evaluate(
-        """window.__probe.texts.filter((t) => t.height === document.getElementById('dock').height)
-             .map((t) => t.text)"""
+        """(() => {
+             const dock = document.getElementById('dock').getBoundingClientRect().height;
+             const tall = Math.round(dock * devicePixelRatio);
+             return window.__probe.texts.filter((t) => t.height === tall).map((t) => t.text);
+           })()"""
     )
     p.press("Stop recording")
     assert texts, "the timer is drawn as it changes"
     assert not {"arc", "karst", "garden"} & set(texts), texts
+
+
+def test_a_destination_picked_hands_over_only_the_dock_strips_it_lies_in(phone):
+    """With the note box grown to six lines, picking a destination hands the
+    page only the strips of the dock's drawing the destinations' row lies
+    in, none of them the note box's top. Rejects the whole dock handed over
+    for a change to one row, which grows with the box."""
+    p = open_phone(phone, items=2, destinations=["arc", "karst", "garden"])
+    p.browser.evaluate(
+        """(() => { const field = document.getElementById('text');
+             field.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix';
+             field.dispatchEvent(new Event('input', {bubbles: true})); })()"""
+    )
+    p.browser.wait_for(
+        "document.getElementById('text').getBoundingClientRect().height > 150",
+        what="the box grown",
+    )
+    frames(p, 4)
+    p.browser.evaluate(RESET)
+    p.press("arc")
+    p.browser.wait_for(f"{control('arc')}.getAttribute('aria-pressed') === 'true'")
+    frames(p, 4)
+    drawn, row, box = p.browser.evaluate(
+        """(() => {
+             const row = document.querySelector('#tree [aria-label=Destination]');
+             const r = row.getBoundingClientRect();
+             return [window.__probe.drawn, [r.top, r.bottom],
+                     document.getElementById('text').getBoundingClientRect().top];
+           })()"""
+    )
+    assert drawn and all(where.startswith("dock ") for where in drawn), drawn
+    for where in set(drawn):
+        canvas = p.browser.evaluate(
+            f"""(() => {{ const c = [...document.querySelectorAll('canvas#dock, #dock canvas')]
+                   .find((c) => c.style.bottom === {where.removeprefix("dock ")!r});
+                 const r = c.getBoundingClientRect(); return [r.top, r.bottom]; }})()"""
+        )
+        assert canvas[0] < row[1] and canvas[1] > row[0], (where, canvas, row)
+        assert canvas[0] > box, (where, canvas, box)
 
 
 def test_show_older_items_adds_a_few_rows_a_frame(phone):
@@ -375,7 +420,7 @@ def test_the_tiles_hold_a_bounded_number_of_pixels(phone):
 
 
 def dock_shown(phone):
-    """Whether the dock's canvas and its controls are rendered, and the
+    """Whether the dock's drawing and its controls are rendered, and the
     names of the buttons in the accessibility tree."""
     shown = phone.browser.evaluate(
         f"""[document.getElementById('dock').checkVisibility(),
@@ -467,7 +512,7 @@ def painted_over(phone, element):
 def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
     """Hit-tested past what takes no taps, a recent row lies under the
     content's tiles, while the dock's mirror node, a layer fixed to the
-    viewport of its own, lies over the dock's canvas, with the note field in
+    viewport of its own, lies over the dock's drawing, with the note field in
     it; a row with keyboard focus shows over the tiles, and a dock control
     over the dock, and so does its ring. Rejects content nodes over the
     tiles, which the compositor lifts into layers of their own, a note field

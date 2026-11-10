@@ -16,8 +16,8 @@
 //     hashes, background, height, width, density, scroll}, SCROLL how far
 //     the destinations' row is scrolled).
 // It answers each request, whatever fails, with {id, tiles: [{index, key,
-// bitmap}], dock, error} (draw.js's painting): DOCK the dock's bitmap or
-// null, ERROR what failed, or null.
+// bitmap}], dock, error} (draw.js's painting): DOCK the dock's strips drawn,
+// [{index, bitmap}], or null, ERROR what failed, or null.
 
 import {painting} from "./draw.js";
 
@@ -54,7 +54,7 @@ self.onmessage = async ({data}) => {
   }
   const answer = paint.answer(data);
   const moved = answer.tiles.map((t) => t.bitmap);
-  if (answer.dock) moved.push(answer.dock);
+  for (const strip of answer.dock ?? []) moved.push(strip.bitmap);
   try {
     self.postMessage(answer, moved);
   } catch (failure) {
