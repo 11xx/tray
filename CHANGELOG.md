@@ -4,6 +4,12 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone's camera offers the phone's own lenses where its browser reaches them, such
+  as the ultrawide beside the main lens: a chip for each above Switch cameras, "0.5x" and
+  "1x", the one showing filled with the zoom it holds. A tap opens that lens, and pinching
+  in past 1x opens the ultrawide, out again the main lens. The first time each side of the
+  phone shows, the camera takes a moment to find its lenses, and says so; the phone
+  remembers them after that.
 - The phone's camera shows its whole picture at its own shape, on a dark field above a dock
   like the app's: "Take photo" where Record is, and above it Switch cameras, the photos
   taken so far, how many, and Done. Pinching the picture zooms the camera itself, with the

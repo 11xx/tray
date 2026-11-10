@@ -469,14 +469,32 @@ dark field: ink in light, the page's dark in dark and black. The dock is the app
 with **Take photo** at Record's place and size. Above it, a row holds **Switch cameras**
 on a phone with two, the newest photos taken this time, how many ("2 taken"), and
 **Done**, which closes the viewfinder, as Back and Escape do. Above that row is the lens
-row, which holds the camera's zoom factor. The screen stays portrait, and the page itself
-never zooms; Chrome's accessibility setting "Force enable zoom" still can. Everything the
-viewfinder offers is the camera's own, as the browser reaches it:
+row, which holds the phone's lenses and the camera's zoom factor. The screen stays
+portrait, and the page itself never zooms; Chrome's accessibility setting "Force enable
+zoom" still can. Everything the viewfinder offers is the camera's own, as the browser
+reaches it:
 
 - **Zoom.** Pinching the picture moves the camera's own zoom, the video track's `zoom`,
   within its range and step, such as 1.0x to 8.0x; the factor is filled while it moves and
   quiet after, and the photo is taken at it by the camera. The picture is never scaled, so
   a camera without zoom shows no factor and a pinch does nothing.
+- **Lenses.** Where a side of the phone has two lenses or more that the browser reaches as
+  cameras of their own, such as an ultrawide beside the main lens, the lens row shows a
+  chip for each, in order: "0.5x", "1x", "2x". The camera a side opens by default is 1x,
+  and each other lens's factor is its 35 mm equivalent over that one's, read from the
+  focal lengths a still of it records in its EXIF, as no label or capability names them.
+  Inputs of one physical focal length, a sensor listed whole and cropped, are one lens.
+  The first time a side shows, the app takes one small still with each of its cameras,
+  about a second each, before the picture opens, and the lens row says "Finding the back
+  camera's lenses"; Take photo waits for it. The phone keeps what it found, and searches
+  again only when the browser lists a camera it does not know. The chip of the lens
+  showing is filled and shows the factor the camera holds, such as "1.4x"; a tap on a
+  chip opens that lens at its own factor. Pinching moves the factor across lenses: 10%
+  below a lens's own factor the next shorter lens opens at the same factor, and at a
+  longer lens's factor that lens opens, so a hand held at a crossing stays on one lens.
+  The picture pauses while a lens opens, the frame held in place. Where a still records
+  no 35 mm equivalent for the 1x lens, or a side has one lens, no chip shows and the lens
+  row holds the zoom factor alone. The viewfinder opens on 1x.
 - **Held sideways.** The viewfinder follows how the phone is held through its motion
   sensor, even with the system's auto-rotate off: its glyphs and labels turn a quarter at a
   time ("Take photo" shows its ring alone on its side), and each photo is stored upright.
