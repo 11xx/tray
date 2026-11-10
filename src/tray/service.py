@@ -13,6 +13,12 @@ login may name any device.
 The hint labels are one list for every client, kept in the store: GET
 /settings serves it, and POST /hints/add and /hints/remove edit it.
 
+The service names its version, the build it runs, to the phone app: in GET
+/settings, in every /events message, and on every file of the app it serves,
+in the Tray-Version header. It writes the version into the app's page and
+its service worker as it serves them, so each build's worker differs from
+every other's, and the browser installs it as an update.
+
 A 4xx refuses the request: what it sends, or who sends it. A fault of the
 service's own is a 5xx: 503 while the store cannot be used, 500 for any
 other, its cause logged and kept out of the answer.
@@ -34,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
-from ._version import version
+from ._version import version as tray_version
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
 from .item import DEVICE, STATES, id_time, iso_time, valid_id
@@ -65,7 +71,7 @@ STOP_GRACE = 10
 HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
-EVENTS_SCHEMA = "tray-events/1"
+EVENTS_SCHEMA = "tray-events/2"
 RECENT_SCHEMA = "tray-recent/5"
 SETTINGS_SCHEMA = "tray-phone-settings/5"
 DEVICE_SCHEMA = "tray-device/1"
@@ -95,6 +101,11 @@ COMPRESSED = frozenset(
     {".html", ".js", ".mjs", ".css", ".webmanifest", ".svg", ".wasm", ".txt", ".json"}
 )
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}
+# The header that names the version a file of the app belongs to.
+VERSION_HEADER = "Tray-Version"
+# The files the service writes its version into, in place of VERSION_MARK.
+STAMPED = frozenset({"/index.html", "/sw.js"})
+VERSION_MARK = b"__TRAY_VERSION__"
 API_CACHE = "no-store"
 # A blob's bytes never change under its digest.
 BLOB_CACHE = "private, max-age=31536000, immutable"
@@ -485,10 +496,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, store.describe(item, local=False))
 
     def events(self):
-        """A text/event-stream of the store's generation, once on connect
-        and again each time it moves, with a comment line as a heartbeat
-        while it does not. It ends when the client leaves or the server
-        stops."""
+        """A text/event-stream of the store's generation and the service's
+        version, once on connect and again each time the generation moves,
+        with a comment line as a heartbeat while it does not. It ends when
+        the client leaves or the server stops."""
         changes = self.server.changes
         self.close_connection = True
         self.send_response(200)
@@ -505,7 +516,11 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 try:
                     if generation != seen:
-                        data = {"schema": EVENTS_SCHEMA, "generation": generation}
+                        data = {
+                            "schema": EVENTS_SCHEMA,
+                            "generation": generation,
+                            "version": self.server.version,
+                        }
                         self.wfile.write(f"data: {json.dumps(data)}\n\n".encode())
                         seen = generation
                         beat = time.monotonic() + self.server.heartbeat
@@ -540,9 +555,11 @@ class Handler(BaseHTTPRequestHandler):
         """Serve a regular file under the static directory. Dot segments,
         hidden names and symlinks anywhere below the directory are refused.
         Text and the screen module go gzipped to a client that takes it.
-        Each answer carries an ETag of the file's version and encoding, and
-        a request naming it gets 304 Not Modified, so a cached copy is
-        checked for the price of a round trip."""
+        Each answer names the service's version in VERSION_HEADER, and the
+        STAMPED files hold it in place of VERSION_MARK. Each carries an ETag
+        of the service's version, the file's and its encoding, and a request
+        naming it gets 304 Not Modified, so a cached copy is checked for the
+        price of a round trip."""
         try:
             path = urllib.parse.unquote(STATIC_ALIASES.get(path, path), errors="strict")
         except UnicodeDecodeError:
@@ -562,10 +579,18 @@ class Handler(BaseHTTPRequestHandler):
             data = target.read_bytes()
         except OSError:
             raise HTTPError(404, "not found") from None
+        version = self.server.version
+        if path in STAMPED:
+            data = data.replace(VERSION_MARK, version.encode())
         media = STATIC_TYPES.get(target.suffix, "application/octet-stream")
         compress = target.suffix in COMPRESSED and self.takes_gzip()
-        tag = f'"{stat.st_mtime_ns:x}-{len(data):x}{"-gzip" if compress else ""}"'
-        headers = [("ETag", tag), ("Vary", "Accept-Encoding")]
+        coding = "-gzip" if compress else ""
+        tag = f'"{version}-{stat.st_mtime_ns:x}-{len(data):x}{coding}"'
+        headers = [
+            ("ETag", tag),
+            ("Vary", "Accept-Encoding"),
+            (VERSION_HEADER, version),
+        ]
         known = (self.headers.get("If-None-Match") or "").replace(" ", "").split(",")
         if tag in known:
             self.send_response(304)
@@ -594,12 +619,14 @@ class Server(ThreadingHTTPServer):
         config=None,
         watch_period=WATCH_PERIOD,
         heartbeat=HEARTBEAT,
+        version=None,
     ):
         """config supplies what the phone app reads from GET /settings, with
         the service's version and, when set, the instance's label, and the
         hint labels that stand for the store's list until it has one. The
-        generation's watcher runs while the server serves; heartbeat is the
-        seconds between an idle event stream's comment lines."""
+        version is tray's own unless given. The generation's watcher runs
+        while the server serves; heartbeat is the seconds between an idle
+        event stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.store = store
         self.allowed_logins = frozenset(allowed_logins)
@@ -610,8 +637,8 @@ class Server(ThreadingHTTPServer):
             "bitrate": config["bitrate"],
             "undo_seconds": config["undo_seconds"],
             "discard_hold_ms": config["discard_hold_ms"],
-            "version": version(),
         }
+        self.version = version or tray_version()
         if config.get("instance_label") is not None:
             self.phone_settings["instance_label"] = config["instance_label"]
         self.static_dir = Path(static_dir or default_static_dir())
@@ -627,7 +654,12 @@ class Server(ThreadingHTTPServer):
         as hints and, for a copy of the app that reads them by that name,
         destinations."""
         labels = self.store.hints(self.hint_seed)
-        return {**self.phone_settings, "hints": labels, "destinations": labels}
+        return {
+            **self.phone_settings,
+            "version": self.version,
+            "hints": labels,
+            "destinations": labels,
+        }
 
     def serve_forever(self, poll_interval=0.5):
         self.changes.start()

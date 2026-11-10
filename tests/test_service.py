@@ -630,6 +630,60 @@ def test_the_screen_module_font_and_licence_get_their_types(
     assert data == (app / name).read_bytes()
 
 
+def test_every_app_file_names_the_version_and_the_page_and_worker_hold_it(
+    service, tmp_path
+):
+    """Every file of the app is served with the service's version in
+    Tray-Version, 304s included; index.html and sw.js hold it in place of
+    their mark, so the worker's bytes differ from one build to the next;
+    and an ETag of one build is not another's. Rejects a worker the
+    browser sees as unchanged across a deploy, and a cached copy of an old
+    build revalidated as current."""
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text(
+        '<meta name="tray-version" content="__TRAY_VERSION__">'
+    )
+    (static / "sw.js").write_text('const VERSION = "__TRAY_VERSION__";')
+    (static / "app.js").write_text('"__TRAY_VERSION__" stays as it is')
+    builds = ["2026.11.10a0.dev3+g" + "a" * 40, "2026.11.10a0.dev4+g" + "b" * 40]
+    config = {**defaults(), "hints": []}
+    tags = {}
+    for build in builds:
+        store = Store(tmp_path / build)
+        server = Server(
+            ("127.0.0.1", 0),
+            store,
+            [LOGIN],
+            static_dir=static,
+            log=lambda line: None,
+            config=config,
+            version=build,
+        )
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server_address[1]
+            for path, body in (
+                ("/", f'<meta name="tray-version" content="{build}">'),
+                ("/sw.js", f'const VERSION = "{build}";'),
+                ("/app.js", '"__TRAY_VERSION__" stays as it is'),
+            ):
+                status, response, data = request(port, "GET", path)
+                assert (status, data.decode()) == (200, body), path
+                assert response["Tray-Version"] == build
+                tags[build, path] = response["ETag"]
+                known = [("If-None-Match", response["ETag"])]
+                status, again, _ = request(port, "GET", path, headers=known)
+                assert (status, again["Tray-Version"]) == (304, build)
+            settings = json.loads(request(port, "GET", "/settings")[2])
+            assert settings["version"] == build
+        finally:
+            server.shutdown()
+            server.server_close()
+    for path in ("/", "/sw.js", "/app.js"):
+        assert tags[builds[0], path] != tags[builds[1], path], path
+
+
 def test_static_paths_cannot_escape_or_follow_symlinks(service, tmp_path):
     """Dot segments, plain or percent-encoded, and symlinks inside the static
     directory are refused. Rejects serving files outside it."""
@@ -721,7 +775,8 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
             == "Remember to file the tray note. It goes to the arc journal."
         )
         app = files("tray").joinpath("phone", "index.html").read_bytes()
-        assert request(port, "GET", "/")[::2] == (200, app)
+        stamped = app.replace(b"__TRAY_VERSION__", version().encode())
+        assert request(port, "GET", "/")[::2] == (200, stamped)
         settings = json.loads(request(port, "GET", "/settings")[2])
         assert (settings["bitrate"], settings["hints"]) == (
             24000,

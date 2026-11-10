@@ -119,8 +119,8 @@ def test_the_stream_moves_with_the_services_own_writes(server, make_stub):
     assert stream.headers["Content-Type"] == "text/event-stream"
     assert stream.headers["Cache-Control"] == "no-store"
     hello = stream.next(5)
-    assert list(hello) == ["schema", "generation"]
-    assert hello["schema"] == "tray-events/1"
+    assert list(hello) == ["schema", "generation", "version"]
+    assert hello["schema"] == "tray-events/2"
 
     assert put(port_of(s), ID, "buy oat milk")[0] == 201
     after_put = stream.generation_after(hello["generation"], 2)
@@ -155,6 +155,26 @@ def test_the_stream_moves_with_other_processes_writes(server, tmp_path, tray, en
     stream.generation_after(first, 0.5 + 1.5)
     assert time.monotonic() - done < 2.0
     stream.close()
+
+
+def test_every_event_names_the_services_version(server):
+    """The hello on connect and each event after it name the version the
+    service runs, so a page open across a deploy learns of the new build as
+    its stream reconnects. Rejects a stream that names no build, which
+    leaves an open page on the old one until it is opened again."""
+    running = "2026.11.10a0.dev3+g" + "a" * 40
+    s = server(watch_period=NEVER, version=running)
+    stream = Stream(port_of(s))
+    try:
+        hello = stream.next(5)
+        assert hello["version"] == running
+        assert put(port_of(s), ID, "buy oat milk")[0] == 201
+        event = stream.next(5)
+        while event.get("generation", hello["generation"]) == hello["generation"]:
+            event = stream.next(5)
+        assert event["version"] == running
+    finally:
+        stream.close()
 
 
 def test_the_stream_needs_a_login(server):
