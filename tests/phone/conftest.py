@@ -17,6 +17,7 @@ import queue
 import shutil
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import wave
@@ -260,7 +261,11 @@ class Browser:
     """The node DevTools bridge (browser.mjs) and the tab it drives."""
 
     def __init__(self, node, browser, profile, flags, log):
-        env = {**os.environ, "TMPDIR": str(profile.parent)}
+        # The browser's temporary files, its singleton socket among them, in
+        # a short folder of their own: a socket's path holds at most 107
+        # bytes, which a test's tmp_path can leave too little of.
+        self.scratch = tempfile.mkdtemp(prefix="tray-browser-")
+        env = {**os.environ, "TMPDIR": self.scratch}
         (profile / "Default").mkdir(parents=True)
         preferences = {
             "extensions": {
@@ -361,6 +366,7 @@ class Browser:
         except subprocess.TimeoutExpired:
             self.process.kill()
         self.log.close()
+        shutil.rmtree(self.scratch, ignore_errors=True)
 
 
 def control(name):
