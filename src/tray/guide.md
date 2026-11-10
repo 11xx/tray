@@ -21,6 +21,11 @@ file name arc prints when it files, `.md` included, or `<project>::<entry-id>`, 
 `evd-` ID of evidence appended to an entry; `arc journal show <address>` opens it from any
 directory. A Karst address is whatever Karst prints.
 
+A note's ID is its capture time in UTC to the second, a hyphen, and four characters, such as
+`20261110T175956Z-7f3k`. The four are minted from `0123456789abcdefghjkmnpqrstvwxyz`,
+lowercase Crockford base32, which leaves out `i`, `l`, `o` and `u` so they are not read as
+`1`, `1`, `0` and `v`; any four of `[0-9a-z]` are accepted.
+
 A note is one file under `<data_dir>/items/`, Markdown with front matter or Org with a
 property drawer. The file's body is the person's text, and machines never write it: a
 recording's transcript lives beside the recording. Edit your own note's text freely until it

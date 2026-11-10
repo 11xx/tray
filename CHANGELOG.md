@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- A new note's ID ends in four characters without `i`, `l`, `o` or `u`, so a tail read
+  aloud or copied by eye is not taken for `1`, `0` or `v`. IDs made before keep working
+  as they are.
 - The phone's camera calls the main lens 1x, as the phone's own camera app does, and opens
   on it, even on a phone whose browser opens the ultrawide first: there the chips read
   "0.5x" and "1x" for the ultrawide and the main lens.
