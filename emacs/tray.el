@@ -20,9 +20,13 @@
 ;;
 ;; `tray-list' shows the notes in a tabulated list with what each holds:
 ;; `RET' opens a note's read view, `e' its file, `a' its arc target,
-;; `d' discards it, `g' refreshes and `/' filters.  While the list is
-;; open it refreshes itself whenever the items directory changes, where
-;; Emacs has file notification.
+;; `d' discards it, `g' refreshes and `/' filters.  The rows sort by
+;; state, open notes first; `o' sorts by the next column and `r' reverses
+;; the order, and the list opens sorted as it last was, in a later Emacs
+;; too.
+;;
+;; The list and each read view refresh themselves whenever the items
+;; directory changes, where Emacs has file notification.
 ;;
 ;; The read view shows a note's text, each recording with its transcript
 ;; and each photo, inline where Emacs can display it, a JPEG turned as
@@ -31,7 +35,11 @@
 ;; target, `e' visits the note's file and `g' refreshes.
 ;;
 ;; In both, `n', `p', `j', `k' and the arrows only move point, `q' kills
-;; the buffer with its window and `C-c C-k' kills the buffer alone.
+;; the buffer with its window and `C-c C-k' kills the buffer alone.  In a
+;; frame named "tray-list", `q' on the last tray buffer deletes the frame,
+;; so a window manager binding can open the list in a frame of its own:
+;;
+;;   emacsclient -c -F '((name . "tray-list"))' -e '(tray-list)'
 ;;
 ;; One recording plays at a time, through `tray-audio-player'.  `P' plays
 ;; the recording at point, which in the list is the note's first, and
@@ -57,6 +65,7 @@
 (require 'tabulated-list)
 (require 'text-property-search)
 (require 'iso8601)
+(require 'multisession)
 (require 'exif)
 
 (defgroup tray nil
@@ -319,15 +328,29 @@ Any text is accepted; an empty HINT clears it."
 (defvar-local tray-list--filter nil
   "Case-insensitive filter on the listed rows, or nil for none.")
 
-(defcustom tray-list-refresh-delay 0.5
-  "Seconds of quiet in the items directory before the list refreshes."
+(defconst tray-list-frame-name "tray-list"
+  "Frame name that marks a frame as opened for the list.")
+
+(defcustom tray-refresh-delay 0.5
+  "Seconds of quiet in the items directory before tray buffers refresh."
   :type 'number)
 
-(defvar-local tray-list--watch nil
+(defvar-local tray--watch nil
   "The file notification watch on the items directory, or nil.")
 
-(defvar-local tray-list--timer nil
+(defvar-local tray--refresh-timer nil
   "The pending refresh after a change in the items directory, or nil.")
+
+(defvar-local tray--refresh-function nil
+  "Function that refreshes the buffer after the items directory changed.")
+
+(defconst tray-list--state-order '("open" "filed" "done" "discarded")
+  "The note states in the order the list sorts them.")
+
+(define-multisession-variable tray-list--sort '("State")
+  "The list's sort, as `tabulated-list-sort-key' holds it."
+  :package "tray"
+  :key "list-sort")
 
 (defvar-local tray-list--items nil
   "The items the list shows, as `tray list --json' gives them.")
@@ -353,7 +376,9 @@ Moving point is all that `n', `p', `j' and `k' do."
   "a" #'tray-list-arc
   "e" #'tray-list-edit
   "d" #'tray-list-discard
-  "/" #'tray-list-filter)
+  "/" #'tray-list-filter
+  "o" #'tray-list-sort-next
+  "r" #'tray-list-sort-reverse)
 
 (defun tray-list--date (created)
   "Return the ISO 8601 time CREATED as local `YYYY-MM-DD HH:MM'."
@@ -443,8 +468,33 @@ The comparison ignores case."
                     (alist-get 'source item)
                     (alist-get 'state item)))))
 
+(defun tray-list--state-before-p (one other)
+  "Return non-nil when entry ONE's state sorts before entry OTHER's.
+States outside `tray-list--state-order' sort last."
+  (let ((rank (lambda (entry)
+                (or (seq-position tray-list--state-order
+                                  (alist-get 'state (car entry)))
+                    (length tray-list--state-order)))))
+    (< (funcall rank one) (funcall rank other))))
+
+(defun tray-list--sortable ()
+  "Return the names of the columns the list sorts by."
+  (seq-keep (pcase-lambda (`(,name ,_ ,sort)) (and sort name))
+            tabulated-list-format))
+
+(defun tray-list--stored-sort ()
+  "Return the sort the last list was left in, when it names a column."
+  (let ((sort (ignore-errors (multisession-value tray-list--sort))))
+    (if (member (car-safe sort) (tray-list--sortable))
+        sort
+      (list "State"))))
+
 (defun tray-list--entries ()
-  "Return the tabulated list entries of the items the list shows."
+  "Return the tabulated list entries of the items the list shows.
+Every print asks for them, so the sort it prints in is stored here,
+whichever command chose it."
+  (unless (equal tabulated-list-sort-key (tray-list--stored-sort))
+    (setf (multisession-value tray-list--sort) tabulated-list-sort-key))
   (mapcar #'tray-list--entry tray-list--items))
 
 (defun tray-list--refresh ()
@@ -491,52 +541,54 @@ on the item they were on."
           (when (tray-list--goto-id (cdr entry))
             (set-window-point (car entry) (point))))))))
 
-(defun tray-list--auto-refresh (buffer)
-  "Refresh the list in BUFFER, keeping point and each window's point on
-the item they were on."
+(defun tray-list--refresh-in-place ()
+  "Refresh the list, keeping point and each window's point on their item."
+  (tray-list--redraw #'revert-buffer))
+
+(defun tray--auto-refresh (buffer)
+  "Refresh BUFFER with its `tray--refresh-function'."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer
-      (setq tray-list--timer nil)
-      (tray-list--redraw
-       (lambda ()
-         (condition-case error
-             (revert-buffer)
-           (user-error (message "Tray: %s" (error-message-string error)))))))))
+      (setq tray--refresh-timer nil)
+      (condition-case error
+          (funcall tray--refresh-function)
+        (user-error (message "Tray: %s" (error-message-string error)))))))
 
-(defun tray-list--changed (buffer)
+(defun tray--changed (buffer)
   "Refresh BUFFER once the items directory has been quiet for
-`tray-list-refresh-delay' seconds."
+`tray-refresh-delay' seconds."
   (lambda (_event)
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
-        (when (timerp tray-list--timer)
-          (cancel-timer tray-list--timer))
-        (setq tray-list--timer
-              (run-with-timer tray-list-refresh-delay nil
-                              #'tray-list--auto-refresh buffer))))))
+        (when (timerp tray--refresh-timer)
+          (cancel-timer tray--refresh-timer))
+        (setq tray--refresh-timer
+              (run-with-timer tray-refresh-delay nil
+                              #'tray--auto-refresh buffer))))))
 
-(defun tray-list--unwatch ()
+(defun tray--unwatch ()
   "Remove the current buffer's watch and its pending refresh."
-  (when tray-list--watch
-    (file-notify-rm-watch tray-list--watch)
-    (setq tray-list--watch nil))
-  (when (timerp tray-list--timer)
-    (cancel-timer tray-list--timer)
-    (setq tray-list--timer nil)))
+  (when tray--watch
+    (file-notify-rm-watch tray--watch)
+    (setq tray--watch nil))
+  (when (timerp tray--refresh-timer)
+    (cancel-timer tray--refresh-timer)
+    (setq tray--refresh-timer nil)))
 
-(defun tray-list--watch-items ()
-  "Watch the configured items directory for the current buffer.
+(defun tray--watch-items (refresh)
+  "Call REFRESH in the current buffer whenever the items directory changes.
 Nothing is watched when file notification is unavailable or the
 directory does not exist."
   (let* ((data-dir (alist-get 'data_dir (tray--config)))
          (items (and data-dir (expand-file-name "items" data-dir))))
-    (when (and items (not tray-list--watch) (file-directory-p items))
-      (setq tray-list--watch
+    (setq tray--refresh-function refresh)
+    (when (and items (not tray--watch) (file-directory-p items))
+      (setq tray--watch
             (condition-case nil
                 (file-notify-add-watch items '(change)
-                                       (tray-list--changed (current-buffer)))
+                                       (tray--changed (current-buffer)))
               (file-notify-error nil)))
-      (add-hook 'kill-buffer-hook #'tray-list--unwatch nil t))))
+      (add-hook 'kill-buffer-hook #'tray--unwatch nil t))))
 
 (define-derived-mode tray-list-mode tabulated-list-mode "Tray"
   "Major mode listing tray items.
@@ -545,9 +597,10 @@ directory does not exist."
   (setq tabulated-list-format
         [("Date" 16 t)
          ("Source" 11 t)
-         ("State" 10 t)
+         ("State" 10 tray-list--state-before-p)
          ("Holds" 20 nil)
          ("Text" 0 nil)])
+  (setq tabulated-list-sort-key (tray-list--stored-sort))
   (setq tabulated-list-padding 1)
   (setq tabulated-list-entries #'tray-list--entries)
   (add-hook 'tabulated-list-revert-hook #'tray-list--refresh nil t)
@@ -564,9 +617,31 @@ directory does not exist."
     (with-current-buffer buffer
       (unless (derived-mode-p 'tray-list-mode)
         (tray-list-mode)
-        (tray-list--watch-items))
+        (tray--watch-items #'tray-list--refresh-in-place))
       (revert-buffer))
     (switch-to-buffer buffer)))
+
+(defun tray-list--sort-by (name reversed)
+  "Sort the list by the column NAME, REVERSED when non-nil, and say so."
+  (setq tabulated-list-sort-key (cons name reversed))
+  (tabulated-list-init-header)
+  (tray-list--redraw #'tabulated-list-print)
+  (message "Tray: sorted by %s%s" (downcase name)
+           (if reversed ", reversed" "")))
+
+(defun tray-list-sort-next ()
+  "Sort the list by the next column it sorts by, in that column's order."
+  (interactive)
+  (let ((names (tray-list--sortable)))
+    (tray-list--sort-by
+     (or (cadr (member (car tabulated-list-sort-key) names)) (car names))
+     nil)))
+
+(defun tray-list-sort-reverse ()
+  "Reverse the order of the list's sort."
+  (interactive)
+  (tray-list--sort-by (car tabulated-list-sort-key)
+                      (not (cdr tabulated-list-sort-key))))
 
 (defun tray-list--item ()
   "Return the item at point, or signal a `user-error'."
@@ -865,11 +940,18 @@ recording that was playing stops."
 
 (defun tray-quit ()
   "Kill the buffer and delete its window.
-The only window of its frame stays, showing another buffer."
+The only window of its frame stays, showing another buffer.  When that
+frame is named `tray-list-frame-name' and no tray buffer is left, the
+frame is deleted instead."
   (interactive)
-  (if (eq (window-deletable-p) t)
-      (kill-buffer-and-window)
-    (kill-buffer)))
+  (let ((frame (selected-frame)))
+    (if (eq (window-deletable-p) t)
+        (kill-buffer-and-window)
+      (kill-buffer)
+      (when (and (frame-live-p frame)
+                 (equal (frame-parameter frame 'name) tray-list-frame-name)
+                 (not (tray--tray-buffers)))
+        (delete-frame frame)))))
 
 (defun tray-kill-buffer ()
   "Kill the buffer and keep its window."
@@ -1063,11 +1145,19 @@ naming its file."
     (goto-char (point-min))
     (forward-line (1- (or line 1)))))
 
+(defun tray-view--fetch ()
+  "Return the item in view as `tray show --json' gives it now."
+  (tray--call-json (list "show" (alist-get 'id tray-view--item) "--json")))
+
 (defun tray-view--revert (&rest _)
   "Fetch the item again and redraw the read view."
-  (tray-view--draw
-   (tray--call-json (list "show" (alist-get 'id tray-view--item) "--json"))
-   (line-number-at-pos)))
+  (tray-view--draw (tray-view--fetch) (line-number-at-pos)))
+
+(defun tray-view--refresh-if-changed ()
+  "Redraw the read view when its item is no longer as drawn."
+  (let ((item (tray-view--fetch)))
+    (unless (equal item tray-view--item)
+      (tray-view--draw item (line-number-at-pos)))))
 
 ;;;###autoload
 (defun tray-view (id)
@@ -1079,7 +1169,9 @@ into the note's buffer, named by its full ID."
          (buffer (get-buffer-create (format "*tray: %s*" (alist-get 'id item)))))
     (with-current-buffer buffer
       (let ((line (and (derived-mode-p 'tray-view-mode) (line-number-at-pos))))
-        (tray-view-mode)
+        (unless line
+          (tray-view-mode)
+          (tray--watch-items #'tray-view--refresh-if-changed))
         (tray-view--draw item line)))
     (pop-to-buffer buffer)))
 

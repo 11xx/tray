@@ -668,9 +668,16 @@ header line lists them and names what is attached. A note of attached files alon
 text.
 
 `tray-list` lists the notes with what each holds: `RET` opens a note's read view, `e` its
-file, `a` opens its arc target, `d` discards it, `g` refreshes and `/` filters. An open list refreshes itself half a second after the items directory changes, whoever changed it,
-and keeps point on its note; this needs Emacs with file notification, and without it the
-list refreshes on `g` alone.
+file, `a` opens its arc target, `d` discards it, `g` refreshes and `/` filters. The rows
+sort by state, open first, then filed, done and discarded, and within a state stay in the
+order `tray list` gives. `o` sorts by the next of Date, Source and State, `r` reverses the
+order, and a column's title sorts by it when clicked. A list opens sorted as the last one
+was left, in a later Emacs too.
+
+An open list and each open read view refresh themselves half a second
+(`tray-refresh-delay`) after the items directory changes, whoever changed it. The list
+keeps point on its note, and a read view redraws only when its own note changed. This
+needs Emacs with file notification, and without it they refresh on `g` alone.
 
 `tray-view` asks for a note's ID and opens its read view; the four-character tail stands for
 the ID, as it does for the commands.
@@ -684,7 +691,12 @@ opens the note's arc target, `e` visits the note's file and `g` refreshes.
 
 In the list and the read view `n`, `p`, `j`, `k` and the arrows only move point. `q` kills
 the buffer and deletes its window, unless that is the frame's only window; `C-c C-k` kills
-the buffer and keeps the window.
+the buffer and keeps the window. In a frame named `tray-list`, `q` on the last tray buffer
+deletes the frame, so a window manager binding can give the list a frame of its own:
+
+```sh
+emacsclient -c -F '((name . "tray-list"))' -e '(tray-list)'
+```
 
 One recording plays at a time. `P` plays the recording at point, which in the list is the
 note's first and in the read view the one point is in, else the note's first. On the

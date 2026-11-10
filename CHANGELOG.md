@@ -4,6 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- Emacs's list sorts by state, open notes first, then filed, done and discarded. `o` sorts
+  by the next column and `r` reverses the order, and the list opens sorted as you last left
+  it, in a later Emacs too. An open read view follows its note as the list does, redrawing
+  when the note changes. In a frame named `tray-list`, `q` on the last tray buffer closes
+  the frame.
 - In Emacs, one recording plays at a time and shows while it does. `P` plays the recording
   at point and pauses or resumes it, `s` stops it, and `,` and `.` seek. A line above the
   list and the read view shows its position, its length and its note, and the list marks

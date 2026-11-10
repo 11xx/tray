@@ -20,16 +20,19 @@
 
 (defmacro tray-test--with-stub (env &rest body)
   "Run BODY with `tray-program' set to the stub and ENV added to the environment.
-ENV is a list of \"NAME=VALUE\" strings.  Capture and list buffers are
-killed afterwards."
+ENV is a list of \"NAME=VALUE\" strings.  The list starts sorted by
+state, its stored sort kept in a directory of the run's own.  Capture
+and list buffers are killed afterwards."
   (declare (indent 1))
   `(let* ((tray-test--log-file (make-temp-file "tray-stub-log"))
           (process-environment
            (append (list (concat "TRAY_STUB_LOG=" tray-test--log-file))
                    ,env
                    process-environment))
+          (multisession-directory (make-temp-file "tray-multisession" t))
           (tray-program (expand-file-name "stub-tray" tray-test--dir))
           (tray-arc-program (expand-file-name "stub-arc" tray-test--dir)))
+     (setf (multisession-value tray-list--sort) (list "State"))
      (unwind-protect
          (progn ,@body)
        (dolist (buffer (buffer-list))
@@ -38,6 +41,7 @@ killed afterwards."
                    (string-prefix-p "*tray: " (buffer-name buffer))
                    (string-prefix-p "*arc: " (buffer-name buffer)))
            (kill-buffer buffer)))
+       (delete-directory multisession-directory t)
        (delete-file tray-test--log-file))))
 
 (defun tray-test--log ()
@@ -480,7 +484,7 @@ that refreshes only on demand."
          (items (expand-file-name "items" data-dir))
          (listing (make-temp-file "tray-list" nil ".json"))
          (fixture (expand-file-name "fixtures/list.json" tray-test--dir))
-         (tray-list-refresh-delay 0.1))
+         (tray-refresh-delay 0.1))
     (make-directory items)
     (copy-file fixture listing t)
     (unwind-protect
@@ -505,8 +509,8 @@ that refreshes only on demand."
           (should (equal (tray-list--id-at (point)) "20261105T081500Z-c3d4"))
           (should (equal (aref (tabulated-list-get-entry) 2) "filed"))
           (let ((buffer (current-buffer)))
-            (should tray-list--watch)
-            (let ((watch tray-list--watch))
+            (should tray--watch)
+            (let ((watch tray--watch))
               (kill-buffer buffer)
               (should-not (file-notify-valid-p watch)))))
       (delete-directory data-dir t)
@@ -803,6 +807,81 @@ window, and `C-c C-k' kills the buffer and keeps the window.  Rejects a
                               (string-prefix-p "*tray: " (buffer-name buffer)))
                             (buffer-list)))
       (should (= (count-windows) 2)))))
+
+(ert-deftest tray-test-list-sorts-by-state-and-remembers ()
+  "The list opens sorted by state, open before filed before done before
+discarded, whatever order tray lists them in.  `o' sorts by the next
+column, `r' reverses it, and a list opened after the first was killed is
+sorted as that one was left.  Rejects states in alphabetical order and a
+sort forgotten with its buffer."
+  (let ((listing (make-temp-file "tray-list" nil ".json")))
+    (unwind-protect
+        (tray-test--with-stub (list (concat "TRAY_STUB_LIST=" listing))
+          (with-temp-file listing
+            (insert "{\"items\":["
+                    (mapconcat
+                     (lambda (state)
+                       (format "{\"id\":\"%s\",\"created\":\"2026-11-0%d\
+T09:00:00Z\",\"source\":\"cli\",\"state\":\"%s\",\"first_line\":\"x\",\"parts\":[]}"
+                               (car state) (cadr state) (car state)))
+                     '(("discarded" 1) ("done" 2) ("open" 3) ("filed" 4)) ",")
+                    "]}"))
+          (cl-flet ((states () (mapcar (lambda (row) (aref row 2))
+                                       (tray-test--rows))))
+            (tray-list)
+            (should (equal (states) '("open" "filed" "done" "discarded")))
+            (tray-test--key "r")
+            (should (equal (states) '("discarded" "done" "filed" "open")))
+            (tray-test--key "o")
+            (should (equal tabulated-list-sort-key '("Date")))
+            (should (equal (states) '("discarded" "done" "open" "filed")))
+            (tray-test--key "r")
+            (should (equal (states) '("filed" "open" "done" "discarded")))
+            (tray-test--key "q")
+            (should-not (get-buffer tray-list-buffer-name))
+            (tray-list)
+            (should (equal tabulated-list-sort-key '("Date" . t)))
+            (should (equal (states) '("filed" "open" "done" "discarded")))))
+      (delete-file listing))))
+
+(ert-deftest tray-test-q-deletes-the-list-frame ()
+  "In a frame named for the list, `q' on its only window deletes the
+frame once no tray buffer is left, and keeps it while one is or under
+another name.  Rejects a list frame left open and empty by `q'."
+  (tray-test--with-stub nil
+    (save-window-excursion
+      (delete-other-windows)
+      (tray-list)
+      (should-not (tray-test--with-frame-name "work" (tray-test--key "q")))
+      (tray-list)
+      (tray-test--key "RET")
+      (delete-other-windows)
+      (should-not (tray-test--with-frame-name "tray-list" (tray-test--key "q")))
+      (should (eq major-mode 'tray-list-mode))
+      (should (equal (tray-test--with-frame-name "tray-list" (tray-test--key "q"))
+                     (list (selected-frame)))))))
+
+(ert-deftest tray-test-read-view-follows-the-items-directory ()
+  "An open read view redraws itself once a file in the items directory
+changes and its note is no longer as drawn.  Rejects a read view that
+shows a stale note until `g'."
+  (skip-unless file-notify--library)
+  (let* ((data-dir (make-temp-file "tray-data" t))
+         (items (expand-file-name "items" data-dir))
+         (tray-refresh-delay 0.1))
+    (make-directory items)
+    (unwind-protect
+        (tray-test--with-stub (list (concat "TRAY_STUB_DATA_DIR=" data-dir))
+          (tray-view "c3d4")
+          (should (string-search "filed" (buffer-string)))
+          (let ((inhibit-read-only t))
+            (setf (alist-get 'state tray-view--item) "open")
+            (erase-buffer))
+          (with-temp-file (expand-file-name "20261105T081500Z-c3d4.md" items)
+            (insert "changed"))
+          (should (tray-test--wait-until
+                   (lambda () (string-search "filed" (buffer-string))) 5)))
+      (delete-directory data-dir t))))
 
 (provide 'tray-test)
 ;;; tray-test.el ends here
