@@ -94,7 +94,10 @@ held clock puts it. The screens:
 - the-instance-band: home on an instance labelled as a test copy;
 - an-update-ready: a line typed with the note field focused and the
   keyboard open, as in the-keyboard-open, as the service names a new
-  build: the update waits for the field, and the notice offers Update.
+  build: the update waits for the field, and the notice offers Update;
+- refused-as-too-old: the app opened again on a build older than the
+  service's min_client, with no newer build to take: the notice says an
+  update is needed and offers Update, and the list waits for it.
 
 A headless browser has no software keyboard and no camera, and the real
 service refuses no small note, so some screens are drawn the closest way
@@ -173,6 +176,8 @@ BUCKET_MS = 80
 OTHER_DEVICE = "5" * 32
 # The build the service names once an-update-ready deploys it.
 NEXT_VERSION = "2026.11.11"
+# The build refused-as-too-old runs, older than its service's min_client.
+REFUSED_VERSION = "2026.11.9"
 SCROLLER = "document.getElementById('scroller')"
 
 # Before the page's own scripts: performance.now() and Date read a clock
@@ -1336,6 +1341,18 @@ def an_update_ready(s):
     s.wait("document.body.dataset.update === 'ready'", what="the update", timeout=30)
 
 
+def refused_as_too_old(s):
+    s.phone.server.version = REFUSED_VERSION
+    s.open(PILE)
+    s.phone.server.min_client = NEXT_VERSION
+    s.reload()
+    s.wait(
+        "[...document.querySelectorAll('#tree p')]"
+        ".some((e) => e.textContent.startsWith('Update needed'))",
+        what="the refusal",
+    )
+
+
 @dataclass
 class Design:
     name: str
@@ -1409,6 +1426,7 @@ SCREENS = [
         {"instance_label": "Test copy: notes here are not kept"},
     ),
     Design("an-update-ready", an_update_ready),
+    Design("refused-as-too-old", refused_as_too_old),
 ]
 
 
