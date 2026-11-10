@@ -261,8 +261,10 @@ def test_a_shape_the_camera_does_not_make_is_not_offered(phone):
     """A camera whose size ranges reach 16:9 but whose stills asked for at
     16:9 come back 4:3 offers 4:3 and 1:1 alone. 1:1 chosen shapes the
     frame and the photo, and is chosen again on opening the viewfinder
-    anew. Rejects shapes read from the size ranges alone, which the app
-    would have to crop to, and a choice forgotten."""
+    anew. The stills that find the shapes take no fill light, and the
+    photo takes the camera's own again. Rejects shapes read from the size
+    ranges alone, which the app would have to crop to, a choice forgotten,
+    and a flash left off, or fired, by finding the shapes."""
     p = phone()
     p.inject(camera(shapes=("4:3", "1:1")))
     touch(p)
@@ -301,9 +303,12 @@ def test_a_shape_the_camera_does_not_make_is_not_offered(phone):
     assert abs(frame["w"] / frame["h"] - 1) < 0.01
     p.click("#shutter")
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    assert p.browser.evaluate("window.__shots.at(-1)") == {
+    shots = p.browser.evaluate("window.__shots")
+    assert {s.get("fillLightMode") for s in shots[:-1]} == {"off"}
+    assert shots[-1] == {
         "imageWidth": 3024,
         "imageHeight": 3024,
+        "fillLightMode": "auto",
     }
     p.click("#camera-done")
     p.browser.wait_for("document.getElementById('camera').hidden")

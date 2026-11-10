@@ -19,7 +19,8 @@ Chrome on Android reports it:
 
 Every still is a JPEG whose left half is blue and right half red, small so
 it encodes quickly. getPhotoCapabilities() answers a 4032 by 3024 sensor's
-size ranges, the main camera of a phone of 2019.
+size ranges, the main camera of a phone of 2019, and getPhotoSettings() its
+fill light at "auto".
 """
 
 import json
@@ -60,6 +61,7 @@ SCRIPT = """
     imageWidth: {min: 160, max: 4032, step: 1}, imageHeight: {min: 120, max: 3024, step: 1},
     fillLightMode: ["off", "auto", "flash"], redEyeReduction: "controllable",
   });
+  ImageCapture.prototype.getPhotoSettings = async () => ({fillLightMode: "auto", imageWidth: 4032, imageHeight: 3024});
   ImageCapture.prototype.takePhoto = async (settings = {}) => {
     window.__shots.push(settings);
     const w = settings.imageWidth, h = settings.imageHeight;

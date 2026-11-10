@@ -270,15 +270,20 @@ async function findShapes(gen) {
   return found;
 }
 
+// The stills asked for to find the shapes take no fill light; a photo
+// takes the camera's own, as it was before them.
 let fillLights = [];
+let fillLight = null;
 const quietly = () => (fillLights.includes("off") ? {fillLightMode: "off"} : {});
 
 // The settings a still is taken with: the chosen shape's size, else the
-// largest, so a size asked for earlier does not stay.
+// largest, and the camera's fill light, as the camera keeps what the last
+// still asked for.
 function stillSettings() {
   if (photoSizes === null) return undefined;
   const size = shapeChosen ? madeHere()?.[shapeChosen] : photoSizes;
-  return size ? {imageWidth: size[0], imageHeight: size[1]} : undefined;
+  if (!size) return undefined;
+  return {imageWidth: size[0], imageHeight: size[1], ...(fillLight ? {fillLightMode: fillLight} : {})};
 }
 
 async function readPhotoSizes(gen) {
@@ -291,6 +296,8 @@ async function readPhotoSizes(gen) {
     if (known.imageWidth?.max > 0 && known.imageHeight?.max > 0) {
       photoSizes = [known.imageWidth.max, known.imageHeight.max];
       fillLights = known.fillLightMode ?? [];
+      fillLight = (await capture.getPhotoSettings?.().catch(() => null))?.fillLightMode ?? null;
+      if (gen !== generation) return;
       $("camera-shape").hidden = false;
       takeRemembered();
     }
