@@ -17,7 +17,10 @@ The service names its version, the build it runs, to the phone app: in GET
 /settings, in every /events message, and on every file of the app it serves,
 in the Tray-Version header. It writes the version into the app's page and
 its service worker as it serves them, so each build's worker differs from
-every other's, and the browser installs it as an update.
+every other's, and the browser installs it as an update. It writes the
+app's name into the page's title and its manifest the same way: Tray, and
+the instance's label after it when the configuration sets one, so a test
+copy installs on the phone under a name of its own.
 
 A 4xx refuses the request: what it sends, or who sends it. A fault of the
 service's own is a 5xx: 503 while the store cannot be used, 500 for any
@@ -25,6 +28,8 @@ other, its cause logged and kept out of the answer.
 """
 
 import gzip
+import hashlib
+import html
 import json
 import os
 import re
@@ -103,9 +108,11 @@ COMPRESSED = frozenset(
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}
 # The header that names the version a file of the app belongs to.
 VERSION_HEADER = "Tray-Version"
-# The files the service writes its version into, in place of VERSION_MARK.
-STAMPED = frozenset({"/index.html", "/sw.js"})
+# The files the service writes its version and the app's name into, in
+# place of VERSION_MARK and NAME_MARK.
+STAMPED = frozenset({"/index.html", "/sw.js", "/manifest.webmanifest"})
 VERSION_MARK = b"__TRAY_VERSION__"
+NAME_MARK = b"__TRAY_NAME__"
 API_CACHE = "no-store"
 # A blob's bytes never change under its digest.
 BLOB_CACHE = "private, max-age=31536000, immutable"
@@ -161,6 +168,26 @@ def recent_row(store, item):
             for part in item.parts
         ],
     }
+
+
+def app_name(label):
+    """The phone app's name: Tray, and the instance's label after it when
+    one is set."""
+    return "Tray" if label is None else f"Tray {label}"
+
+
+def stamp(path, data, version, name):
+    """The app file at path, data, as the service serves it: a STAMPED file
+    holds version and name in place of their marks, escaped for HTML in a
+    page and for a JSON or JavaScript string otherwise."""
+    if path not in STAMPED:
+        return data
+    escape = (
+        html.escape if path.endswith(".html") else lambda text: json.dumps(text)[1:-1]
+    )
+    for mark, value in ((VERSION_MARK, version), (NAME_MARK, name)):
+        data = data.replace(mark, escape(value).encode())
+    return data
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -556,10 +583,10 @@ class Handler(BaseHTTPRequestHandler):
         hidden names and symlinks anywhere below the directory are refused.
         Text and the screen module go gzipped to a client that takes it.
         Each answer names the service's version in VERSION_HEADER, and the
-        STAMPED files hold it in place of VERSION_MARK. Each carries an ETag
-        of the service's version, the file's and its encoding, and a request
-        naming it gets 304 Not Modified, so a cached copy is checked for the
-        price of a round trip."""
+        STAMPED files hold it and the app's name (stamp). Each carries an
+        ETag of the service's version, the bytes served and their encoding,
+        and a request naming it gets 304 Not Modified, so a cached copy is
+        checked for the price of a round trip."""
         try:
             path = urllib.parse.unquote(STATIC_ALIASES.get(path, path), errors="strict")
         except UnicodeDecodeError:
@@ -580,12 +607,15 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             raise HTTPError(404, "not found") from None
         version = self.server.version
-        if path in STAMPED:
-            data = data.replace(VERSION_MARK, version.encode())
         media = STATIC_TYPES.get(target.suffix, "application/octet-stream")
         compress = target.suffix in COMPRESSED and self.takes_gzip()
         coding = "-gzip" if compress else ""
-        tag = f'"{version}-{stat.st_mtime_ns:x}-{len(data):x}{coding}"'
+        if path in STAMPED:
+            data = stamp(path, data, version, self.server.name)
+            served = hashlib.sha256(data).hexdigest()[:16]
+        else:
+            served = f"{stat.st_mtime_ns:x}-{len(data):x}"
+        tag = f'"{version}-{served}{coding}"'
         headers = [
             ("ETag", tag),
             ("Vary", "Accept-Encoding"),
@@ -639,6 +669,7 @@ class Server(ThreadingHTTPServer):
             "discard_hold_ms": config["discard_hold_ms"],
         }
         self.version = version or tray_version()
+        self.name = app_name(config.get("instance_label"))
         if config.get("instance_label") is not None:
             self.phone_settings["instance_label"] = config["instance_label"]
         self.static_dir = Path(static_dir or default_static_dir())

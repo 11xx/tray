@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- A copy of the service with `instance_label` set installs on the phone under a name of its
+  own, "Tray" with the label after it, such as "Tray dev", so the launcher and the app
+  switcher tell it from the copy used day to day.
 - The phone app updates in one step. While it is open it finds a new version within
   seconds of the service being updated, downloads it whole in the background, and reloads
   into it at the next pause: nothing recording, no Undo offered, not typing, no note or

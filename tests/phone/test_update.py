@@ -19,7 +19,7 @@ from conftest import control
 from test_composer import PRESSED, photos, removes, type_note
 from test_icons import shell
 
-from tray.service import STAMPED, VERSION_MARK, default_static_dir
+from tray.service import default_static_dir, stamp
 
 OLD = "2026.11.10a0.dev1+g" + "1" * 40
 NEW = "2026.11.10a0.dev2+g" + "2" * 40
@@ -108,8 +108,7 @@ def expected(p, version):
     rows = []
     for name in sorted(shell()):
         data = (built(p, version) / name).read_bytes()
-        if f"/{name}" in STAMPED:
-            data = data.replace(VERSION_MARK, version.encode())
+        data = stamp(f"/{name}", data, version, p.server.name)
         rows.append([f"/{name}", version, hashlib.sha256(data).hexdigest()])
     return rows
 

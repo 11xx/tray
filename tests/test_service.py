@@ -1,7 +1,9 @@
 import gzip
+import html
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -18,7 +20,7 @@ from notes import AUDIO, digest, png
 
 from tray._version import version
 from tray.config import defaults
-from tray.service import Server
+from tray.service import Server, app_name, default_static_dir, stamp
 from tray.store import Store
 
 LOGIN = "user@example.com"
@@ -587,6 +589,35 @@ def test_settings_carry_the_instance_label_only_when_set(service):
     assert "instance_label" not in json.loads(request(plain, "GET", "/settings")[2])
 
 
+def test_the_app_is_named_for_the_instance_in_its_manifest_and_title(service):
+    """The manifest and the page's title name the app Tray, and Tray with the
+    instance's label after it when the configuration sets one, escaped for
+    each file; the manifest's ETag follows the name. Rejects a test copy
+    that installs on the phone under the stable copy's name, a label that
+    breaks the page or the manifest, and a manifest cached under one label
+    revalidated under another of the same length."""
+    tags = {}
+    for label, name in (
+        (None, "Tray"),
+        ("dev", "Tray dev"),
+        ("ops", "Tray ops"),
+        ('<b> & "c"', 'Tray <b> & "c"'),
+    ):
+        config = {**defaults(), "instance_label": label}
+        _, port, _ = service(static_dir=default_static_dir(), config=config)
+        status, response, data = request(port, "GET", "/manifest.webmanifest")
+        manifest = json.loads(data)
+        assert status == 200
+        assert (manifest["name"], manifest["short_name"]) == (name, name)
+        tags[label] = response["ETag"]
+        [title] = re.findall(
+            r"<title>(.*)</title>", request(port, "GET", "/")[2].decode()
+        )
+        assert html.unescape(title) == name
+        assert "<b>" not in title
+    assert tags["dev"] != tags["ops"]
+
+
 def test_static_files_types_and_headers(service, tmp_path):
     """/ and /share serve index.html, files get their content type and
     no-cache, every response carries nosniff, and a missing directory or file
@@ -775,7 +806,7 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
             == "Remember to file the tray note. It goes to the arc journal."
         )
         app = files("tray").joinpath("phone", "index.html").read_bytes()
-        stamped = app.replace(b"__TRAY_VERSION__", version().encode())
+        stamped = stamp("/index.html", app, version(), app_name(None))
         assert request(port, "GET", "/")[::2] == (200, stamped)
         settings = json.loads(request(port, "GET", "/settings")[2])
         assert (settings["bitrate"], settings["hints"]) == (

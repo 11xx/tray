@@ -1,6 +1,6 @@
 {
-  "name": "Tray",
-  "short_name": "Tray",
+  "name": "__TRAY_NAME__",
+  "short_name": "__TRAY_NAME__",
   "description": "Drop a thought for agents to file",
   "id": "/",
   "start_url": "/",

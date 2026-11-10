@@ -150,8 +150,9 @@ given with `tray --config PATH`. Every key is optional:
   5000, default `1500`: nearly four times the 400 ms after which a press stops being a
   tap, so it is never done by accident, and short enough to feel like an answer.
 - `instance_label`: one line the phone app shows in an amber band across the top of its
-  dock, such as `"Test copy: notes here are not kept"`. Unset by default. Set it on a copy
-  of the service run for testing, so its app cannot be mistaken for the real one.
+  dock, such as `"Test copy: notes here are not kept"`, and after "Tray" in the app's name,
+  so the phone installs it as "Tray dev" for `"dev"`. Unset by default. Set it on a copy of
+  the service run for testing, so its app cannot be mistaken for the real one.
 
 ## Service
 
@@ -245,7 +246,8 @@ every such request is refused, and `tray serve` warns on start.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`. Each
   answer names the service's version in a `Tray-Version` header, and the service writes it
   into `index.html` and `sw.js` as it serves them, so each build's service worker differs
-  from every other's.
+  from every other's. It writes the app's name, "Tray" with `instance_label` after it when
+  set, into `index.html`'s title and `manifest.webmanifest` the same way.
 
 A 4xx refuses the request: what it sends, or who sends it. A fault of the service's own is
 a 5xx with `{"error": "..."}`: 503 `the store is unavailable` while the store cannot be
@@ -328,7 +330,7 @@ tailscale serve --bg --https=8444 http://127.0.0.1:8741
 
 On the phone, open that address (`:8444`) in Chrome and install it as well. A different
 address is a different app to the phone, so the two keep their own queues, settings and
-device IDs, and the development copy's band reads `dev`.
+device IDs. The development copy installs as "Tray dev", and its band reads `dev`.
 
 Each copy updates with one command from the checkout. Both ask the copy's `GET /settings`
 straight on loopback, with the first of its `allowed_logins`, and wait until its `version`
