@@ -11,7 +11,8 @@
 // parts it holds, photos and, while Link is on, recordings. It is kept in
 // the queue's draft as it changes, each change stored in a task after the
 // one whose frame shows it, so a reload or a killed app finds it as it
-// was. Send queues it as one note and empties it, and Link turns off.
+// was. Send queues it as one note and empties it, and Link returns to what
+// was set by hand before it.
 //
 // The recent list holds the open items, or with Handled pressed every
 // item; the choice is kept on the phone. The service counts the open items
