@@ -10,7 +10,7 @@ import time
 
 from conftest import control
 from stand_in import camera
-from test_composer import LIVE_VIDEO, STREAMS, removes
+from test_composer import LIVE_VIDEO, STREAMS, ax_controls, removes
 from test_frames import emulate
 
 ZOOM = {"min": 1, "max": 8, "step": 0.1}
@@ -214,8 +214,9 @@ def test_a_photo_taken_held_sideways_is_stored_upright(phone):
     glyphs turn a quarter clockwise, and the photo the camera takes upright
     in the screen's portrait, whose right half is the sky, is stored turned
     a quarter back: landscape, the red right half on top, under Smaller and
-    under Original. Rejects a photo stored as the sensor saw it, and one
-    turned the wrong way."""
+    under Original; Take photo, showing its ring alone, keeps its name.
+    Rejects a photo stored as the sensor saw it, one turned the wrong way,
+    and a shutter a screen reader cannot name on its side."""
     p = phone()
     p.inject(camera(portrait=True))
     touch(p)
@@ -240,6 +241,8 @@ def test_a_photo_taken_held_sideways_is_stored_upright(phone):
             " === '90deg'",
             what="Done's word turned a quarter",
         )
+        # Its words hidden on its side, Take photo keeps its name.
+        assert ax_controls(p).get("Take photo", ("",))[0] == "button"
         p.click("#shutter")
         p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
         p.click("#camera-done")
