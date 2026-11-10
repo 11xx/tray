@@ -168,7 +168,8 @@ enum kit_command_kind {
  * grid and stroked 2 units wide with round ends, so an icon of any size
  * keeps the set's weight. */
 enum kit_icon { KIT_ICON_LINK = 1, KIT_ICON_PHOTO = 2, KIT_ICON_CAMERA = 3, KIT_ICON_REMOVE = 4,
-                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7, KIT_ICON_TRAY = 8 };
+                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7, KIT_ICON_TRAY = 8,
+                KIT_ICON_ADD = 9 };
 
 typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
@@ -269,7 +270,7 @@ typedef struct kit_sections_header { /* 8 bytes, then count kit_section_boxes */
 } kit_sections_header;
 
 /* Native fields, by kit_field_rect's argument. */
-enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELDS = 2 };
+enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELD_HINT = 2, KIT_FIELDS = 3 };
 
 /* Actions: the row in the low byte, the control in the next, and an
  * argument above them, such as which of a row's photos. A row is a recent
@@ -279,7 +280,8 @@ enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELDS = 2 };
 #define KIT_ACTION_AT(control, row, at) ((uint32_t)(at) << 16 | KIT_ACTION(control, row))
 #define KIT_CONTROL(action) ((action) >> 8 & 0xff)
 enum kit_control {
-    KIT_DO_DESTINATION = 1, /* row: the destination's index */
+    KIT_DO_DESTINATION = 1, /* row: the hint label's index, picked or unpicked; a pointer
+                               held on it past a tap removes the label instead */
     KIT_DO_RECORD = 2,      /* start or stop recording */
     KIT_DO_SEND = 3,        /* send the note */
     KIT_DO_RETRY = 4,       /* send again every queue entry that failed and may yet go */
@@ -302,6 +304,8 @@ enum kit_control {
     KIT_DO_THEME = 20,      /* row: the Theme chosen, 0 System, 1 Light, 2 Dark */
     KIT_DO_DARK_STYLE = 21, /* row: the Dark style chosen, 0 Standard, 1 Black */
     KIT_DO_ENTRY = 22,      /* row: the failed queue entry to show whole, or to fold again */
+    KIT_DO_ADD_HINT = 23,   /* open the field that adds a hint label (KIT_FIELD_HINT) */
+    KIT_DO_REMOVE_HINT = 24, /* row: the hint label to remove */
 };
 
 /* Colours, by kit_palette's index. */
@@ -336,7 +340,7 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
  * it: the host reckons each row's height from what it holds, and learns
  * the heights of the rows laid out from kit_sections. */
 
-enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 128, KIT_BODY = 16384, KIT_POOL = 98304 };
+enum { KIT_DESTINATIONS = 16, KIT_QUEUE = 24, KIT_RECENT = 128, KIT_BODY = 16384, KIT_POOL = 98304 };
 
 enum { KIT_ATTACHMENTS = 16, KIT_RECORDINGS = 8, KIT_PHOTOS = 16 };
 
@@ -358,6 +362,7 @@ enum kit_flags {
     KIT_UNDO = 2048,         /* Undo is offered for the capture or discard receipt names */
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
     KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
+    KIT_ADDING = 32768,      /* the field that adds a hint label is open */
 };
 
 /* What the expanded row offers to change, in tray_state's offer: its note
@@ -452,96 +457,96 @@ typedef struct kit_recent_row { /* 96 bytes */
 
 typedef struct tray_state {
     uint32_t flags;                            /*    0: kit_flags */
-    int32_t picked;                            /*    4: the picked destination, or -1 */
+    int32_t picked;                            /*    4: the picked hint label, or -1 */
     double started;                            /*    8: now_ms() when recording started */
     uint32_t bitrate;                          /*   16: bits per second */
     uint32_t destination_count;                /*   20 */
-    kit_text destinations[KIT_DESTINATIONS];   /*   24 */
-    kit_text status;                           /*   88: what the screen does not show otherwise,
+    kit_text destinations[KIT_DESTINATIONS];   /*   24: the hint labels */
+    kit_text status;                           /*  152: what the screen does not show otherwise,
                                                           an error or work under way, or empty */
-    uint32_t status_error;                     /*   96: 1 when status reports a failure */
-    uint32_t queue_count;                      /*  100 */
-    kit_queue_row queue[KIT_QUEUE];            /*  104 */
-    uint32_t recent_count;                     /*   1256: the window's rows */
-    int32_t expanded;                          /*   1260: the window's row shown whole, or -1 */
-    kit_recent_row recent[KIT_RECENT];         /*   1264: the window */
-    kit_text body;                             /*  13552: the expanded row's text, whole */
-    kit_text stamp;                            /*  13560: its date and time in full */
-    uint32_t body_state;                       /*  13568: kit_body */
-    uint32_t recent_first;                     /*  13572: the list's row the window starts at */
-    uint32_t recent_total;                     /*  13576: the list's rows in all */
-    float recent_before;                       /*  13580: the height of the rows before the window */
-    float recent_after;                        /*  13584: the height of the rows after it */
-    uint32_t modes;                            /*  13588: kit_modes */
-    uint32_t attachment_count;                 /*  13592 */
-    kit_attachment attachments[KIT_ATTACHMENTS]; /* 13596: the composer's parts */
-    uint32_t recording_count;                  /*  13852 */
-    kit_recording recordings[KIT_RECORDINGS];  /*  13856: the expanded row's recordings */
-    uint32_t photo_count;                      /*  13984 */
-    uint32_t photos[KIT_PHOTOS];               /*  13988: the expanded row's photos'
+    uint32_t status_error;                     /*  160: 1 when status reports a failure */
+    uint32_t queue_count;                      /*  164 */
+    kit_queue_row queue[KIT_QUEUE];            /*  168 */
+    uint32_t recent_count;                     /*   1320: the window's rows */
+    int32_t expanded;                          /*   1324: the window's row shown whole, or -1 */
+    kit_recent_row recent[KIT_RECENT];         /*   1328: the window */
+    kit_text body;                             /*  13616: the expanded row's text, whole */
+    kit_text stamp;                            /*  13624: its date and time in full */
+    uint32_t body_state;                       /*  13632: kit_body */
+    uint32_t recent_first;                     /*  13636: the list's row the window starts at */
+    uint32_t recent_total;                     /*  13640: the list's rows in all */
+    float recent_before;                       /*  13644: the height of the rows before the window */
+    float recent_after;                        /*  13648: the height of the rows after it */
+    uint32_t modes;                            /*  13652: kit_modes */
+    uint32_t attachment_count;                 /*  13656 */
+    kit_attachment attachments[KIT_ATTACHMENTS]; /* 13660: the composer's parts */
+    uint32_t recording_count;                  /*  13916 */
+    kit_recording recordings[KIT_RECORDINGS];  /*  13920: the expanded row's recordings */
+    uint32_t photo_count;                      /*  14048 */
+    uint32_t photos[KIT_PHOTOS];               /*  14052: the expanded row's photos'
                                                           thumbnails' handles, 0 for one
                                                           the host does not hold yet */
-    uint32_t microphone;                       /*  14052: kit_microphone, chosen in the settings */
-    uint32_t offer;                            /*  14056: kit_offer */
-    uint32_t hold_at;                          /*  14060: ms after started that a hold
+    uint32_t microphone;                       /*  14116: kit_microphone, chosen in the settings */
+    uint32_t offer;                            /*  14120: kit_offer */
+    uint32_t hold_at;                          /*  14124: ms after started that a hold
                                                           to discard shows, while holding */
-    uint32_t hold_for;                         /*  14064: ms from then until it discards */
-    uint32_t open_count;                       /*  14068: the service's open notes, all of
+    uint32_t hold_for;                         /*  14128: ms from then until it discards */
+    uint32_t open_count;                       /*  14132: the service's open notes, all of
                                                           them, once recent is loaded */
-    kit_text version;                          /*  14072: the service's version, shown
+    kit_text version;                          /*  14136: the service's version, shown
                                                           at the settings' end when not empty */
-    kit_text label;                            /*  14080: the instance's label, shown in a
+    kit_text label;                            /*  14144: the instance's label, shown in a
                                                           band atop the dock when not empty */
-    uint16_t photo_shapes[KIT_PHOTOS];         /*  14088: the expanded row's photos'
+    uint16_t photo_shapes[KIT_PHOTOS];         /*  14152: the expanded row's photos'
                                                           heights per their widths, in
                                                           1024ths, 0 for one not known */
-    kit_text receipt;                          /*  14120: what Undo would undo, while
+    kit_text receipt;                          /*  14184: what Undo would undo, while
                                                           it is offered: "Note sent" */
-    kit_text receipt_meta;                     /*  14128: what it held and where it
+    kit_text receipt_meta;                     /*  14192: what it held and where it
                                                           went: "2 photos, for garden" */
-    double undo_at;                            /*  14136: now_ms() when Undo was offered */
-    uint32_t undo_for;                         /*  14144: ms from then that it lasts */
-    int32_t entry;                             /*  14148: the failed queue entry shown
+    double undo_at;                            /*  14200: now_ms() when Undo was offered */
+    uint32_t undo_for;                         /*  14208: ms from then that it lasts */
+    int32_t entry;                             /*  14212: the failed queue entry shown
                                                           whole, or -1; the expanded
                                                           row's fields describe it then */
-    char pool[KIT_POOL];                       /*  14152 */
-} tray_state;                                  /* 112456 bytes */
+    char pool[KIT_POOL];                       /*  14216 */
+} tray_state;                                  /* 112520 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
 KIT_CHECK(destinations, 24);
-KIT_CHECK(status, 88);
-KIT_CHECK(queue, 104);
-KIT_CHECK(recent_count, 1256);
-KIT_CHECK(expanded, 1260);
-KIT_CHECK(recent, 1264);
-KIT_CHECK(body, 13552);
-KIT_CHECK(stamp, 13560);
-KIT_CHECK(body_state, 13568);
-KIT_CHECK(recent_first, 13572);
-KIT_CHECK(recent_total, 13576);
-KIT_CHECK(recent_before, 13580);
-KIT_CHECK(recent_after, 13584);
-KIT_CHECK(modes, 13588);
-KIT_CHECK(attachment_count, 13592);
-KIT_CHECK(attachments, 13596);
-KIT_CHECK(recording_count, 13852);
-KIT_CHECK(recordings, 13856);
-KIT_CHECK(photo_count, 13984);
-KIT_CHECK(photos, 13988);
-KIT_CHECK(microphone, 14052);
-KIT_CHECK(offer, 14056);
-KIT_CHECK(hold_at, 14060);
-KIT_CHECK(hold_for, 14064);
-KIT_CHECK(open_count, 14068);
-KIT_CHECK(version, 14072);
-KIT_CHECK(label, 14080);
-KIT_CHECK(photo_shapes, 14088);
-KIT_CHECK(receipt, 14120);
-KIT_CHECK(undo_at, 14136);
-KIT_CHECK(entry, 14148);
-KIT_CHECK(pool, 14152);
-_Static_assert(sizeof(tray_state) == 112456, "tray_state size");
+KIT_CHECK(status, 152);
+KIT_CHECK(queue, 168);
+KIT_CHECK(recent_count, 1320);
+KIT_CHECK(expanded, 1324);
+KIT_CHECK(recent, 1328);
+KIT_CHECK(body, 13616);
+KIT_CHECK(stamp, 13624);
+KIT_CHECK(body_state, 13632);
+KIT_CHECK(recent_first, 13636);
+KIT_CHECK(recent_total, 13640);
+KIT_CHECK(recent_before, 13644);
+KIT_CHECK(recent_after, 13648);
+KIT_CHECK(modes, 13652);
+KIT_CHECK(attachment_count, 13656);
+KIT_CHECK(attachments, 13660);
+KIT_CHECK(recording_count, 13916);
+KIT_CHECK(recordings, 13920);
+KIT_CHECK(photo_count, 14048);
+KIT_CHECK(photos, 14052);
+KIT_CHECK(microphone, 14116);
+KIT_CHECK(offer, 14120);
+KIT_CHECK(hold_at, 14124);
+KIT_CHECK(hold_for, 14128);
+KIT_CHECK(open_count, 14132);
+KIT_CHECK(version, 14136);
+KIT_CHECK(label, 14144);
+KIT_CHECK(photo_shapes, 14152);
+KIT_CHECK(receipt, 14184);
+KIT_CHECK(undo_at, 14200);
+KIT_CHECK(entry, 14212);
+KIT_CHECK(pool, 14216);
+_Static_assert(sizeof(tray_state) == 112520, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

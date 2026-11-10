@@ -19,6 +19,7 @@ export const FLAGS = {
   holding: 4096,
   black: 8192,
   keyboard: 16384,
+  adding: 32768,
 };
 export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
 
@@ -51,16 +52,16 @@ const BODY_CUT = 3;
 export const RECENT = 128; // the most rows of the recent list's window
 export const BODY = 16384;
 export const ATTACHMENTS = 16; // the most parts the composer shows
-const DESTINATIONS = 8, QUEUE = 24, RECORDINGS = 8, PHOTOS = 16, POOL = 98304;
+const DESTINATIONS = 16, QUEUE = 24, RECORDINGS = 8, PHOTOS = 16, POOL = 98304;
 const AT = {
   flags: 0, picked: 4, started: 8, bitrate: 16, destinationCount: 20, destinations: 24,
-  status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
-  recent: 1264, body: 13552, stamp: 13560, bodyState: 13568, recentFirst: 13572, recentTotal: 13576,
-  recentBefore: 13580, recentAfter: 13584, modes: 13588, attachmentCount: 13592, attachments: 13596,
-  recordingCount: 13852, recordings: 13856, photoCount: 13984, photos: 13988, microphone: 14052,
-  offer: 14056, holdAt: 14060, holdFor: 14064, openCount: 14068, version: 14072, label: 14080,
-  photoShapes: 14088, receipt: 14120, receiptMeta: 14128, undoAt: 14136, undoFor: 14144, entry: 14148,
-  pool: 14152,
+  status: 152, statusError: 160, queueCount: 164, queue: 168, recentCount: 1320, expanded: 1324,
+  recent: 1328, body: 13616, stamp: 13624, bodyState: 13632, recentFirst: 13636, recentTotal: 13640,
+  recentBefore: 13644, recentAfter: 13648, modes: 13652, attachmentCount: 13656, attachments: 13660,
+  recordingCount: 13916, recordings: 13920, photoCount: 14048, photos: 14052, microphone: 14116,
+  offer: 14120, holdAt: 14124, holdFor: 14128, openCount: 14132, version: 14136, label: 14144,
+  photoShapes: 14152, receipt: 14184, receiptMeta: 14192, undoAt: 14200, undoFor: 14208, entry: 14212,
+  pool: 14216,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 96, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -102,8 +103,8 @@ function itemHash(id) {
 }
 
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
- *  {flags, modes, picked, started, bitrate, destinations, status, statusError,
- *   version, the line naming the service's version, label, the instance's
+ *  {flags, modes, picked, started, bitrate, destinations, the hint labels,
+ *   status, statusError, version, the line naming the service's version, label, the instance's
  *   label, openCount, the service's count of open notes,
  *   holdAt and holdFor, while Record is held to discard: when, in ms after
  *   started, the hold shows, and how long from then until it discards,

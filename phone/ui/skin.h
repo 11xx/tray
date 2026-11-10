@@ -36,7 +36,7 @@ static const struct skin_base {
     uint16_t focus_edge;   /* the note box's frame while the note field has the focus */
     uint16_t press_radius; /* the tint behind a pressed line or row */
     uint16_t dock_top;     /* the dock's padding under its top edge, and either side */
-    uint16_t dock_gap;     /* between the note box, the destinations and the record bar */
+    uint16_t dock_gap;     /* between the note box, the hint labels and the record bar */
     uint16_t dock_bottom;  /* the dock's padding under the record bar */
     uint16_t dock_raised;  /* that padding while the keyboard is up, which the system bar leaves */
     uint16_t pitch;        /* a trace bar and the gap after it */
@@ -54,8 +54,8 @@ static const struct skin_base {
     uint16_t hold_above;   /* that line's height over the bar's foot */
     uint16_t receipt_line; /* the line along the receipt's foot, as long as Undo has left */
     uint16_t chip_pad;     /* a pill's padding either side of its name */
-    uint16_t chip_gap;     /* between destinations, and between the note box's parts */
-    uint16_t for_gap;      /* between "For" and the first destination */
+    uint16_t chip_gap;     /* between hint labels, and between the note box's parts */
+    uint16_t hint_field;   /* the width of the field that adds a hint label */
     uint16_t slip_margin;  /* a slip's inset from the page's sides */
     uint16_t slip_pad;     /* a slip's padding above, below and right of its text */
     uint16_t slip_gap;     /* between slips; flat rows lie with none */
@@ -73,7 +73,7 @@ static const struct skin_base {
     .press_radius = 12, .dock_top = 8, .dock_gap = 6, .dock_bottom = 16, .dock_raised = 8,
     .pitch = 6, .stroke = 3, .trace = 40, .edge = 4, .open_edge = 6, .edge_gap = 14, .slip_right = 20,
     .open_head = 56, .box_pad = 11, .icon = 24, .small_icon = 16, .fuse = 4, .hold_above = 8, .receipt_line = 3,
-    .chip_pad = 16, .chip_gap = 8, .for_gap = 12, .slip_margin = 8, .slip_pad = 12, .slip_gap = 2, .day = 28, .day_gap = 10, .notice = 64,
+    .chip_pad = 16, .chip_gap = 8, .hint_field = 168, .slip_margin = 8, .slip_pad = 12, .slip_gap = 2, .day = 28, .day_gap = 10, .notice = 64,
     .notice_gap = 9, .band = 40,
     .meta = {14, 20}, .body = {17, 24}, .read = {17, 26}, .head = {21, 28}, .label = {28, 34},
 };

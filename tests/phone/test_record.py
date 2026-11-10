@@ -414,7 +414,7 @@ BLOCK = """
 })()
 """
 FINISHING = "window.__writes.includes('chunks draft entries')"
-SHOWN_PARTS = "[...document.querySelectorAll('#tree button')].filter((e) => e.textContent.startsWith('Remove ')).length"
+SHOWN_PARTS = "[...document.querySelectorAll('#tree button')].filter((e) => /^Remove (recording|photo) /.test(e.textContent)).length"
 
 
 def send_while_saving(p, text):

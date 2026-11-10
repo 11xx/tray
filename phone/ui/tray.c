@@ -8,7 +8,7 @@
  * on the keyboard while it is up. It holds everything that makes a note:
  * the note box, which grows upward with its text, holding the parts the
  * note has over the note field and its tools along its foot, Link, Photo
- * and Camera, with Send at the foot's end; under it the destinations and
+ * and Camera, with Send at the foot's end; under it the hint labels and
  * the record bar. Above it lies the notice slot, and a test copy's band is
  * its top edge. */
 
@@ -291,35 +291,67 @@ SHARED static void pill(Clay_String name, Clay_String label, bool on, uint32_t r
            label, on ? KIT_BOLD : KIT_REGULAR, on ? KIT_PAPER : KIT_INK);
 }
 
+/* Hint label I in GROUP: a pill a tap picks or unpicks, and that a pointer
+ * held on it past a tap removes; and, for keys and screen readers, Remove
+ * as a control of its own over it, out of a pointer's way. */
 static void chip(uint32_t i, int32_t group) {
     Clay_String name = text_of(S->destinations[i]);
-    pill(name, name, S->picked == (int32_t)i, KIT_ROLE_TOGGLE, KIT_ACTION(KIT_DO_DESTINATION, i), group,
-         CLAY_IDI("destination", i), CLAY_SIZING_FIT(BASE.touch));
+    Clay_ElementId id = CLAY_IDI("destination", i);
+    pill(name, name, S->picked == (int32_t)i, KIT_ROLE_TOGGLE, KIT_ACTION(KIT_DO_DESTINATION, i), group, id,
+         CLAY_SIZING_FIT(BASE.touch));
+    scene_begin_string();
+    scene_append_text(CLAY_STRING("Remove label "));
+    scene_append_text(name);
+    scene_node(KIT_ROLE_BUTTON, KIT_UNTOUCHED, group, KIT_ACTION(KIT_DO_REMOVE_HINT, i), scene_end_string(), id);
 }
-
-static const Clay_String FOR = CLAY_STRING_CONST("For");
 
 static uint32_t destination_count(void) {
     return S->destination_count < KIT_DESTINATIONS ? S->destination_count : KIT_DESTINATIONS;
 }
 
-/* The destinations, "For" and a pill each in their order, on one row that
+/* Add, at the row's start, in GROUP: a round pill framed in quiet, as an
+ * unpicked label is, holding a plus; or, while a label is being added, in
+ * its place, the field that takes it (KIT_FIELD_HINT), a pill of the slip
+ * ringed by the focus edge, as the note box is while typing. */
+static void add_hint(int32_t group) {
+    bool adding = has(KIT_ADDING);
+    uint32_t action = adding ? 0 : KIT_ACTION(KIT_DO_ADD_HINT, 0);
+    Clay_ElementId id = adding ? CLAY_ID("hint-field") : CLAY_ID("add-hint");
+    if (adding) {
+        scene_field(KIT_FIELD_HINT, group, CLAY_STRING("New label"), id);
+    } else {
+        scene_node(KIT_ROLE_BUTTON, 0, group, action, CLAY_STRING("Add a label"), id);
+    }
+    /* Add's target is BASE.touch square, its pill at the target's start. */
+    CLAY({.id = adding ? CLAY_ID("hint-box") : id,
+          .layout = {.sizing = {CLAY_SIZING_FIT(BASE.touch), CLAY_SIZING_FIXED(BASE.touch)},
+                     .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        CLAY({.id = adding ? id : CLAY_ID("add-pill"),
+              .layout = {.sizing = {CLAY_SIZING_FIXED(adding ? BASE.hint_field : BASE.pill), CLAY_SIZING_FIXED(BASE.pill)},
+                         .childAlignment = {CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+              .backgroundColor = adding ? tone(KIT_SLIP) : pressed_tone(KIT_PAPER, scene_pressed() == action),
+              .cornerRadius = CLAY_CORNER_RADIUS(BASE.pill / 2),
+              .border = {.color = tone(adding ? KIT_FOCUS : KIT_QUIET),
+                         .width = CLAY_BORDER_OUTSIDE(adding ? BASE.focus_edge : BASE.outline)}}) {
+            if (!adding) {
+                icon(KIT_ICON_ADD, BASE.icon, KIT_INK);
+            }
+        }
+    }
+}
+
+/* The hint labels, Add and a pill each in their order, on one row that
  * never wraps, from the dock's padding to the screen's edge, so a pill the
  * edge cuts shows there are more. The row scrolls sideways as the mirror
  * scrolls its group (KIT_SCROLLS), drawn moved by the host. */
 static void destinations(int32_t parent) {
-    if (destination_count() == 0) {
-        return;
-    }
     Clay_ElementId id = CLAY_ID("destinations");
-    int32_t group = scene_node(KIT_ROLE_GROUP, KIT_SCROLLS, parent, 0, CLAY_STRING("Destination"), id);
+    int32_t group = scene_node(KIT_ROLE_GROUP, KIT_SCROLLS, parent, 0, CLAY_STRING("Labels"), id);
     CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(width_now - BASE.dock_top), CLAY_SIZING_FIXED(BASE.touch)}},
           .clip = {.horizontal = true}, .userData = (void *)1}) {
         CLAY({.layout = {.padding = {BASE.pad - BASE.dock_top, BASE.pad, 0, 0}, .childGap = BASE.chip_gap,
                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            CLAY({.layout = {.padding = {0, BASE.for_gap - BASE.chip_gap, 0, 0}}}) {
-                CLAY_TEXT(FOR, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
-            }
+            add_hint(group);
             for (uint32_t i = 0; i < destination_count(); i++) {
                 chip(i, group);
             }
@@ -503,7 +535,7 @@ static void record_bar(float inner, int32_t parent) {
         } else {
             Clay_Color fg = tone(saving ? KIT_PAPER : KIT_ON_STEEL);
             mark(fg, false);
-            /* The destination is the picked chip's to show. */
+            /* The hint label picked is its chip's to show. */
             two_lines(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), BASE.label, KIT_BOLD,
                       saving ? (Clay_String){0} : linked ? INTO : copy ? INTO_COPY : (Clay_String){0}, fg, true,
                       BAR_PULL);
@@ -667,7 +699,7 @@ static void notice(float width, int32_t group) {
 
 /* The dock, WIDTH wide, as tall as what it holds: the notice slot, its top
  * edge, a test copy's band or a rule, then within the dock's padding the
- * note box, the destinations and the record bar; held at the bottom of the
+ * note box, the hint labels and the record bar; held at the bottom of the
  * viewport, within reach of a thumb, whatever the scroll, and on the
  * keyboard while it is up, where the system bar leaves its foot less
  * padding. */
@@ -766,7 +798,7 @@ static void marked_count(uint32_t which, uint32_t n) {
     marked(which, scene_end_string());
 }
 
-/* On a meta line in META's type: "for" the destination HINT, if any. */
+/* On a meta line in META's type: "for" the HINT, if any. */
 static void for_hint(Clay_String hint, Clay_TextElementConfig meta) {
     if (hint.length > 0) {
         scene_begin_string();
@@ -819,7 +851,7 @@ static const Clay_String FAILED_WORD = CLAY_STRING_CONST("failed");
 static Clay_String queue_first(const kit_queue_row *q) { return q->what.length > 0 ? text_of(q->what) : queue_what(q); }
 
 /* Queue entry Q as one sentence, for its list item: WHAT, its time, its
- * destination and its state's WORD. */
+ * hint and its state's WORD. */
 static Clay_String queue_said(const kit_queue_row *q, Clay_String what, Clay_String word) {
     Clay_String hint = text_of(q->hint);
     scene_begin_string();
@@ -838,7 +870,7 @@ static Clay_String queue_said(const kit_queue_row *q, Clay_String what, Clay_Str
 /* Queue entry Q's meta line: on its slip, WHEN, then what it holds that
  * its first line does not say, "text", its recordings' length and its
  * photos; opened, what it holds, "text" or its recordings and photos
- * counted; then its destination, and its state's WORD in bold ROLE. */
+ * counted; then its hint, and its state's WORD in bold ROLE. */
 static void queue_meta(const kit_queue_row *q, Clay_String when, Clay_String word, uint32_t role) {
     Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
     bool slip = when.length > 0;
@@ -873,7 +905,7 @@ SHARED static void open_row(uint32_t i, int32_t list, bool queued);
 /* Queue entry I as a slip of LIST: amber edged, and its word, while it waits
  * or is sent; tally edged once it failed, when the whole slip is the
  * control that opens it, and why it failed shows opened. Its text, or what
- * it holds, then its time, what else it holds and its destination. */
+ * it holds, then its time, what else it holds and its hint. */
 static void queue_slip(uint32_t i, int32_t list) {
     if (S->entry == (int32_t)i) {
         open_row(i, list, true);
@@ -954,7 +986,7 @@ static Clay_String first_of(const kit_recent_row *r, bool *placeholder) {
 }
 
 /* A row's details as one sentence, for its list item: WHEN, then its
- * source, what it holds, destination, state, targets and note. */
+ * source, what it holds, hint, state, targets and note. */
 static Clay_String details_said(const kit_recent_row *r, Clay_String when) {
     Clay_String parts[] = {when, text_of(r->source), text_of(r->duration), text_of(r->hint), text_of(r->state)};
     Clay_String targets = text_of(r->targets), note = text_of(r->note);
@@ -1002,7 +1034,7 @@ static Clay_String targets_said(const kit_recent_row *r);
 
 /* The meta line: the time when WHEN is given, a folded row's, then what the
  * note holds, its source, or its recordings, their lengths on a folded row
- * and their count opened, and its photos' count, and its destination, and
+ * and their count opened, and its photos' count, and its hint, and
  * its state at the end, but for a folded row's open while open notes alone
  * are listed, which its slip says. */
 static void meta_line(const kit_recent_row *r, Clay_String when) {

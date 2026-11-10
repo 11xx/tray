@@ -1,6 +1,6 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
-// which tells it what a person activated: a destination, Record, Send,
+// which tells it what a person activated: a hint label, Add, Record, Send,
 // Link, Photo, Camera, a part's remove, Retry for every capture that failed
 // and may yet go, a failed capture, a recent row or one of their photos,
 // Discard on an opened capture, Discard or Restore on an opened row, Undo,
@@ -61,10 +61,19 @@
 // join the note when it stops. Record from the home screen's shortcut
 // always records a note of its own.
 //
-// The destination picked lasts for the visit, through every Send, as
-// captures for one destination tend to come together and the pick guards
-// against filing one for another. A visit ends as the page loads anew, or
-// comes back after AWAY or more in the background, and the pick with it.
+// The hint labels are the service's one list, which Emacs and the triager
+// read too. Add opens a field in the row's start that adds a label at the
+// row's end; a label held past a tap is removed at once, with Undo on the
+// receipt, which puts it back in its place. A label the list already holds,
+// in any case, or an empty one, is refused with a word. Both need the
+// service, and neither queues. A note keeps the hint it was made with,
+// whatever becomes of the label.
+//
+// The hint label picked lasts for the visit, through every Send, as
+// captures for one hint tend to come together and the pick guards against
+// filing one for another. A visit ends as the page loads anew, or comes
+// back after AWAY or more in the background, and the pick with it. Picking
+// never reorders the row.
 //
 // Record held while recording discards the recording: a press longer than
 // a tap shows the hold on the record bar, one held for the hold's length
@@ -90,12 +99,15 @@ const THEME_KEY = "tray.theme";
 const DARK_STYLE_KEY = "tray.dark-style";
 const THEMES = ["system", "light", "dark"], DARK_STYLES = ["standard", "black"];
 const SYNC_TAG = "tray-upload";
-const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500, version: "",
+const FALLBACK_SETTINGS = {bitrate: 24000, hints: [], undo_seconds: 8, discard_hold_ms: 1500, version: "",
                            instance_label: ""};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
-      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22;
-const DEVICE_SCHEMA = "tray-device/1";
+      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22,
+      ADD_HINT = 23, REMOVE_HINT = 24;
+const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1";
+// The most hint labels the service's list holds.
+const MOST_HINTS = 16;
 // How long the page may lie in the background within one visit.
 const AWAY = 10 * 60 * 1000;
 // How long a press lasts before it is a hold, not a tap: Android's own
@@ -126,19 +138,29 @@ const launch = (() => {
   return {action: params.get("action"), shared};
 })();
 
+// The settings kept on the phone, the hint labels among them, which a copy
+// kept by an older app names destinations.
+function savedSettings() {
+  const {destinations, ...saved} = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null") ?? {};
+  return {...FALLBACK_SETTINGS, hints: destinations ?? [], ...saved};
+}
+
 const app = {
-  settings: {...FALLBACK_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null")},
+  settings: savedSettings(),
   // This device's ID, once read.
   device: null,
   // What Undo would undo while the receipt offers it: {kind: "capture",
   // what, id, content: {text, hint, parts}}, WHAT "Note" or "Recording", or
-  // {kind: "discard", id, item}, with the receipt's title and meta, and at,
-  // when it was offered.
+  // {kind: "discard", id, item}, or {kind: "hint", name, place}, a label
+  // removed from PLACE in the row, with the receipt's title and meta, and
+  // at, when it was offered.
   undo: null,
   // While Record is held to discard: {at, for}, when the hold shows, in ms
   // after the recording started, and how long from then it runs.
   holding: null,
   hint: null,
+  // Whether the field that adds a hint label is open.
+  adding: false,
   // When the page last went to the background, by Date.now(), or null.
   hidden: null,
   // Whether the recent list shows handled items as well as open ones.
@@ -337,7 +359,7 @@ function offerOf(item) {
 const shownVersion = (version) => version.replace(/\+g([0-9a-f]{7})[0-9a-f]+/, "+g$1");
 
 function view() {
-  const {destinations, bitrate} = app.settings;
+  const {hints, bitrate} = app.settings;
   let flags = 0;
   if (app.undo !== null) flags |= FLAGS.undo;
   if (app.holding !== null) flags |= FLAGS.holding;
@@ -349,6 +371,7 @@ function view() {
   if (app.more) flags |= FLAGS.more;
   if (app.loadingOlder) flags |= FLAGS.loadingOlder;
   if (app.showHandled) flags |= FLAGS.showHandled;
+  if (app.adding) flags |= FLAGS.adding;
   const recent = app.recent ?? [];
   const expanded = recent.findIndex((item) => item.id === app.expanded);
   const entries = queued();
@@ -365,7 +388,7 @@ function view() {
     microphone: app.microphone,
     attachments: app.draft.parts.map((part) => ({kind: part.kind, image: part.image ?? 0,
                                                  duration: part.duration})),
-    picked: destinations.indexOf(app.hint),
+    picked: hints.indexOf(app.hint),
     started: app.recording ? performance.now() - app.recording.elapsed() : 0,
     holdAt: app.holding?.at ?? 0,
     holdFor: app.holding?.for ?? 0,
@@ -374,7 +397,7 @@ function view() {
     undoAt: app.undo?.at ?? 0,
     undoFor: app.undo ? app.settings.undo_seconds * 1000 : 0,
     bitrate,
-    destinations,
+    destinations: hints,
     status: app.status.text,
     statusError: app.status.error,
     version: shownVersion(app.settings.version),
@@ -514,16 +537,109 @@ async function refreshSettings() {
   try {
     const response = await fetch("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
-      const {bitrate, destinations, undo_seconds, discard_hold_ms, version, instance_label} = await response.json();
-      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations, version, instance_label: instance_label ?? "",
+      const {bitrate, hints, undo_seconds, discard_hold_ms, version, instance_label} = await response.json();
+      app.settings = {...FALLBACK_SETTINGS, bitrate, hints: hints ?? [], version, instance_label: instance_label ?? "",
                       ...(undo_seconds ? {undo_seconds} : {}), ...(discard_hold_ms ? {discard_hold_ms} : {})};
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
     }
   } catch {
     // Offline: the last settings seen stay in use.
   }
-  if (!app.settings.destinations.includes(app.hint)) app.hint = null;
+  keepHints(app.settings.hints);
+}
+
+// Shows HINTS, the service's hint labels in their order, and keeps them;
+// a pick the list no longer holds is let go.
+function keepHints(hints) {
+  app.settings = {...app.settings, hints};
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
+  if (!hints.includes(app.hint)) app.hint = null;
   render();
+}
+
+// Hint labels
+
+// A label as the service keeps it: one line, its whitespace runs as one
+// space.
+const labelOf = (text) => text.replace(/[\s\p{C}]+/gu, " ").trim();
+
+// Asks the service to add or remove, as ACTION says, the label BODY names:
+// {ok, hints, error}, or null when the service cannot be reached.
+async function changeHints(action, body) {
+  let response;
+  try {
+    response = await fetch(`/hints/${action}`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
+      body: JSON.stringify({schema: HINT_SCHEMA, ...body}), signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    return null;
+  }
+  const answer = await response.json().catch(() => null);
+  if (response.ok && Array.isArray(answer?.hints)) return {ok: true, hints: answer.hints, error: null};
+  return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};
+}
+
+// Opens the field that adds a label, in Add's place, with the keyboard.
+async function openAdding() {
+  if (app.settings.hints.length >= MOST_HINTS) {
+    say(`The row holds at most ${MOST_HINTS} labels. Hold one to remove it`, "error");
+    return;
+  }
+  app.adding = true;
+  render();
+  await app.host.shown();
+  if (app.adding) $("hint").focus();
+}
+
+// Closes the field that adds a label, and empties it.
+function closeAdding() {
+  if (!app.adding) return;
+  app.adding = false;
+  const field = $("hint");
+  field.value = "";
+  if (document.activeElement === field) field.blur();
+  render();
+}
+
+// Adds the label typed into the field at the row's end; an empty one, or
+// one the row holds in any case, is refused with a word, the field kept.
+async function addHint() {
+  const label = labelOf($("hint").value);
+  const held = app.settings.hints.find((name) => name.toLowerCase() === label.toLowerCase());
+  if (!label) {
+    say("Type a label to add", "error");
+    return;
+  }
+  if (held !== undefined) {
+    say(`${held} is already a label`, "error");
+    return;
+  }
+  const answer = await changeHints("add", {hint: label});
+  if (answer === null) say("Adding a label needs the service, which cannot be reached", "error");
+  else if (!answer.ok) say(`Could not add the label: ${answer.error}`, "error");
+  else {
+    closeAdding();
+    keepHints(answer.hints);
+    say(`${label} added`);
+    // The row shows its end, where the label went.
+    await app.host.shown();
+    document.querySelector("#tree .scrolls")?.scrollTo({left: 1e6});
+  }
+}
+
+// Removes the label NAME at once, and offers Undo, which puts it back in
+// its place.
+async function removeHint(name) {
+  const place = app.settings.hints.indexOf(name);
+  if (place < 0) return;
+  const answer = await changeHints("remove", {hint: name});
+  if (answer === null) say("Removing a label needs the service, which cannot be reached", "error");
+  else if (!answer.ok) say(`Could not remove the label: ${answer.error}`, "error");
+  else {
+    keepHints(answer.hints);
+    offerUndo("Label removed", name, {kind: "hint", name, place});
+  }
 }
 
 async function renderMics() {
@@ -682,8 +798,13 @@ async function dropRecording() {
 // The press on Record now, while it may become a hold: {at, recording,
 // shown, done}, AT its performance.now() and RECORDING whether a
 // recording was running as it went down; its click, if it was longer than
-// a tap and went down while recording, stops nothing.
-let press = null, lastPress = null;
+// a tap and went down while recording, stops nothing. A press on a hint
+// label held past a tap removes the label; LABEL is the timer that looks,
+// a tap's length after a press, whether it is still on one, so a touch
+// that starts a scroll, cancelled sooner, asks nothing of the module.
+// REMOVED says the press removed a label, so its click, which lands on the
+// label that took its place, picks nothing.
+let press = null, lastPress = null, label = null, removed = false;
 
 function endHold() {
   if (press !== null) {
@@ -700,10 +821,20 @@ function endHold() {
 // A pointer went down on, or came up from, the control whose action
 // ACTION() names, AT its performance.now().
 function pressed(action, down, at) {
+  clearTimeout(label);
+  label = null;
   if (!down) {
     endHold();
     return;
   }
+  removed = false;
+  label = setTimeout(() => {
+    label = null;
+    const held = action();
+    if (((held >> 8) & 0xff) !== DESTINATION) return;
+    removed = true;
+    removeHint(app.settings.hints[held & 0xff]).catch((error) => say(error.message, "error"));
+  }, Math.max(0, at + TAP - performance.now()));
   if (app.recording === null || app.busy) {
     lastPress = {recording: false};
     return;
@@ -988,7 +1119,7 @@ async function giveBack(content, remove) {
   field.value = text;
   app.draft.parts.push(...parts);
   Object.assign(app.draft, link, {holds: holding()});
-  if (content.hint && app.settings.destinations.includes(content.hint)) app.hint = content.hint;
+  if (content.hint && app.settings.hints.includes(content.hint)) app.hint = content.hint;
 }
 
 // Undoes a capture, under the upload lock so no upload sends it meanwhile:
@@ -1023,6 +1154,16 @@ async function undo() {
   offered.busy = true;
   say("Undoing", "shown");
   try {
+    if (offered.kind === "hint") {
+      const answer = await changeHints("add", {hint: offered.name, at: offered.place});
+      if (answer === null) say("Undo needs the service, which cannot be reached. The label stays removed", "error");
+      else if (!answer.ok) say(`Could not undo: ${answer.error}`, "error");
+      else {
+        keepHints(answer.hints);
+        say(`${offered.name} is back`);
+      }
+      return;
+    }
     if (offered.kind === "discard") {
       const answer = await changeNote(offered.id, "restore");
       if (answer === null) say("Undo needs the service, which cannot be reached. The note stays discarded", "error");
@@ -1317,6 +1458,7 @@ function changed() {
   settling ??= setTimeout(() => {
     settling = null;
     renderRecent();
+    refreshSettings();
     if (app.expanded) loadBody(app.expanded, true);
   }, SETTLE);
 }
@@ -1363,11 +1505,22 @@ async function act(action, first, held = 0) {
   const entry = queued()[row];
   switch (control) {
     case DESTINATION: {
-      const name = app.settings.destinations[row];
+      // A press held past a tap removed the label rather than pick it.
+      if (held >= TAP || removed) {
+        removed = false;
+        break;
+      }
+      const name = app.settings.hints[row];
       app.hint = app.hint === name ? null : name;
       render();
       break;
     }
+    case ADD_HINT:
+      await openAdding();
+      break;
+    case REMOVE_HINT:
+      await removeHint(app.settings.hints[row]);
+      break;
     case RECORD:
       // A press held past a tap from while recording discarded the
       // recording, or was let go to keep it.
@@ -1462,6 +1615,19 @@ function picked(event) {
 
 function bind() {
   $("text").addEventListener("input", typed);
+  const hint = $("hint");
+  hint.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addHint().catch((error) => say(error.message, "error"));
+    } else if (event.key === "Escape") {
+      closeAdding();
+    }
+  });
+  hint.addEventListener("input", () => app.status.error && say(""));
+  // Left empty, the field closes as it loses the focus; holding a label
+  // being typed, it stays open for it.
+  hint.addEventListener("blur", () => !labelOf(hint.value) && closeAdding());
   $("photo-input").addEventListener("change", picked);
   $("camera-input").addEventListener("change", picked);
   window.addEventListener("pagehide", () => typing !== null && storeText());
@@ -1509,7 +1675,7 @@ async function start() {
     scroller: $("scroller"),
     content: $("content"),
     tree: $("tree"),
-    fields: [$("text"), $("mic-choice")],
+    fields: [$("text"), $("mic-choice"), $("hint")],
   }, (action, first, held) => act(action, first, held).catch((error) => say(error.message, "error")), meterLevel,
   // Said as news, not as an error an upload clears: the page goes on drawing.
   (trouble) => say(trouble, "shown"), pressed);

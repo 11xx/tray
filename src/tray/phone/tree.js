@@ -15,7 +15,7 @@
 // (aria-posinset, aria-setsize), so a list whose rows are built only near
 // the viewport reads as the whole list. A control for keys and screen
 // readers alone lets a pointer through to what lies under it. A group whose
-// nodes scroll sideways (the destinations' row) is a scroller of its own:
+// nodes scroll sideways (the hint labels' row) is a scroller of its own:
 // its nodes lie in it as if unscrolled, the browser scrolls them under a
 // finger with its own momentum, and the drawing follows its scroll.
 //

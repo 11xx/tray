@@ -21,14 +21,15 @@
 //
 // The dock is drawn in a layer of its own, fixed to the bottom of the
 // viewport over the content, under the dock's mirror node, which takes its
-// taps and holds the note field over the drawing. The layer is a stack of
+// taps and holds the dock's fields over the drawing. The layer is a stack of
 // canvases about STRIP pixels tall from its foot up, and a change shows in the
-// strips it lies in alone, so a destination picked or a recording's timer,
+// strips it lies in alone, so a hint label picked or a recording's timer,
 // which redraws at most once a display frame, hands over a strip or two
-// however tall the note box has grown. Its destinations' row
+// however tall the note box has grown. Its hint labels' row
 // scrolls sideways as its mirror group does, natively: a scroll draws the
 // dock again from its last layout, the row moved by the scroll, and lays
-// nothing out. While the software keyboard is up for the note field the
+// nothing out. While the software keyboard is up for the note field, or
+// the field that adds a hint label, the
 // dock rides on it, whole, the viewport shrinking under the page, and the
 // module draws its foot for a screen without the system bar. The keyboard
 // counts as up until the viewport grows back, wherever the focus has gone
@@ -82,8 +83,8 @@
 //
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
 // width or the appearance changes, a control is pressed or activated, a
-// field's content changes its height, the note field takes or loses the
-// focus, or the keyboard comes or goes.
+// field's content changes its height, a field typed into takes or loses
+// the focus, or the keyboard comes or goes.
 
 import {copyCommands, eachTile, painting, readHashes, readHeader, same, stripRows} from "./draw.js";
 import {FLAGS, RECENT, ROW_MARKS, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
@@ -131,7 +132,8 @@ async function loadFont() {
 
 /** Starts the host. ELEMENTS: {tiles, the content's tile layer; dock, the
  *  dock's layer; scroller; content, the scroller's content; tree, the
- *  mirror's root; fields: [the note textarea, the microphone select]}.
+ *  mirror's root; fields: [the note textarea, the microphone select, the
+ *  hint label input]}.
  *  ON_ACTION(action, first, held) carries out what an activation names,
  *  FIRST the recent list's row its window starts at and HELD how long a
  *  pointer was down for it, 0 for a key or a screen reader; LEVEL() gives
@@ -186,6 +188,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const note = fields[0];
+  // The fields a person types into, which bring the keyboard up.
+  const typed = fields.filter((field) => field.localName !== "select");
   let view = {};
   let viewed = false; // a view waits to be written
   let written = null; // the state as last written
@@ -207,7 +211,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const live = new Map(); // tile index -> {canvas, renderer, key}
   const spare = []; // tiles gone far, hidden, for the next tile to come near
   let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's strips show, or are to
-  let dockScroll = 0; // how far the dock's destinations' row is scrolled
+  let dockScroll = 0; // how far the dock's hint labels' row is scrolled
   // The request being assembled, and the one the worker is drawing:
   // {id, content, tiles, dock, shown: what to change in the page with its
   // answer}.
@@ -756,14 +760,14 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (inFlight === null) raf ??= requestAnimationFrame(frame);
   }
 
-  // The keyboard comes up as the note field takes focus and the visual
+  // The keyboard comes up as a field typed into takes focus and the visual
   // viewport falls well short of its height without it, and is up until
   // the viewport grows back, wherever the focus has gone meanwhile.
   function checkKeyboard() {
     const height = window.visualViewport?.height ?? window.innerHeight;
     if (tallest.width !== width()) tallest = {width: width(), height: 0};
     tallest.height = Math.max(tallest.height, height);
-    const up = height < tallest.height * KEYBOARD && (keyboard || document.activeElement === note);
+    const up = height < tallest.height * KEYBOARD && (keyboard || typed.includes(document.activeElement));
     if (up === keyboard) return;
     keyboard = up;
     if (up) document.body.dataset.keyboard = "up";
@@ -820,11 +824,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   }, {passive: true});
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
-  note.addEventListener("focus", () => {
-    checkKeyboard();
-    restate();
-  });
-  note.addEventListener("blur", restate);
+  for (const field of typed) {
+    field.addEventListener("focus", () => {
+      checkKeyboard();
+      restate();
+    });
+    field.addEventListener("blur", restate);
+  }
   for (const field of fields) field.addEventListener("input", () => request(0));
   for (const query of [dark, still]) {
     query.addEventListener("change", restate);

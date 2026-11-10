@@ -173,7 +173,7 @@ html {
   background: var(--selection);
 }
 
-/* The ring's radius suits the record bar and the destinations, the
+/* The ring's radius suits the record bar and the hint labels, the
    controls with the roundest corners; on the rest it stands clear of them.
    A tap needs no touch-action to be taken at once: the page is as wide as
    the device, so no double tap zooms it. A touch-action would have the
@@ -216,7 +216,7 @@ html {
 
 /* The fields lie in boxes the module draws, whose fill and frame are
    theirs. */
-#text, #mic-choice {
+#text, #mic-choice, #hint {
   position: absolute;
   z-index: 3;
   box-sizing: border-box;
@@ -262,6 +262,20 @@ html {
 #mic-choice:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The field that adds a hint label is the whole of its pill, whose focus
+   edge the module draws, its text on the pill's padding as a label's
+   name is on its own. Its caret is steel. */
+#hint {
+  padding: 0 16px;
+  border-radius: 20px;
+  user-select: text;
+  caret-color: var(--steel);
+}
+
+#hint::placeholder {
+  color: var(--quiet);
 }
 
 #status {

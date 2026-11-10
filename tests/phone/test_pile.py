@@ -363,11 +363,11 @@ def test_a_test_copy_shows_its_band_and_says_so_on_record(node):
 
 
 def test_the_destinations_lie_on_one_row_that_scrolls(node):
-    """However many destinations there are, they lie on one row in their
-    order, "For" first, the row running past the screen's edge, in a group
+    """However many hint labels there are, they lie on one row in their
+    order, Add first, the row running past the screen's edge, in a group
     the mirror scrolls sideways and a clip the drawing scrolls; picking one
     moves none. Rejects a row that wraps, which grows the dock, and one
-    that reorders as a destination is picked."""
+    that reorders as a label is picked."""
     names = ["garden", "arc", "karst", "writing", "household", "errands", "reading"]
     few, many, picked = run(
         node,
@@ -386,7 +386,9 @@ def test_the_destinations_lie_on_one_row_that_scrolls(node):
         assert len({c["y"] for c in chips}) == 1
         assert [c["x"] for c in chips] == sorted(c["x"] for c in chips)
         assert chips[-1]["x"] + chips[-1]["w"] > WIDTH
-    group = node_named(many, "Destination")
+        add = node_named(frame, "Add a label")
+        assert (add["y"], add["x"]) == (chips[0]["y"], 20) and add["x"] < chips[0]["x"]
+    group = node_named(many, "Labels")
     assert group["role"] == GROUP and group["flags"] & SCROLLS
     assert (group["x"], group["x"] + group["w"]) == (
         8,
@@ -477,8 +479,9 @@ def test_the_destinations_row_scrolls_under_a_finger(phone):
     emulate(p)
     p.open()
     row = "document.querySelector('#tree .scrolls')"
-    p.browser.wait_for(f"!!{row}", what="the row")
-    assert p.browser.evaluate(f"{row}.scrollWidth > {row}.clientWidth + 100")
+    p.browser.wait_for(
+        f"{row}?.scrollWidth > {row}.clientWidth + 100", what="the row past the edge"
+    )
     box = p.browser.evaluate(
         f"(() => {{ const b = {row}.getBoundingClientRect(); return [b.x, b.y]; }})()"
     )
@@ -500,7 +503,7 @@ def test_the_destinations_row_scrolls_under_a_finger(phone):
         f"{control('reading')}.getAttribute('aria-pressed') === 'true'", what="the pick"
     )
     order = p.browser.evaluate(
-        f"[...{row}.querySelectorAll('button')].map((b) => b.textContent)"
+        f"[...{row}.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent)"
     )
     assert order == names
 

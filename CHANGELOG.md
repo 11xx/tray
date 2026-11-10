@@ -52,6 +52,15 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 - The destination picked on the phone stays picked after Send for as long as the app
   stays open, and clears when the app is opened anew or comes back after ten minutes or
   more away.
+- Hints are now labels the person keeps: one list, held by the service, that the phone,
+  Emacs and `tray hints` all show and edit. On the phone, a round + at the start of the
+  row, where "For" stood, opens a short field with the keyboard to add a label at the
+  row's end; an empty label, or one already there, is refused with a word. Holding a
+  label removes it, with Undo on the receipt to put it back in its place. A note keeps the
+  hint it was made with, whatever happens to the label. The config's `destinations`
+  becomes `hints` and starts the list until it is first edited; the old name still
+  works. Triage reads a hint as the person's intent, usually a project or a kind of
+  thought, together with what the note says.
 
 ## 2026.11.9
 

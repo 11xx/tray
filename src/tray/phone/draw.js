@@ -44,6 +44,8 @@ export const ICONS = {
   7: "M6 9l6 6 6-6",
   // The mark's tray, empty: its sides and its rounded floor.
   8: "M2 8.4V13.93Q2 15.6 3.67 15.6H20.33Q22 15.6 22 13.93V8.4",
+  // Add: a plus.
+  9: "M12 5v14M5 12h14",
 };
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const MAX_CLIPS = 32; // clips open at once
@@ -424,7 +426,7 @@ export const stripRows = (density) => Math.round(STRIP * density);
  *  the message of what failed, or null, the tiles drawn before it kept. A
  *  tile is drawn on one scratch canvas and handed over whole. The dock
  *  keeps a canvas of its own, so a request that changes part of it, as a
- *  recording's timer and meter or a destination picked do, draws that part
+ *  recording's timer and meter or a hint label picked do, draws that part
  *  alone and hands over copies of the strips it lies in. IMAGES are the
  *  bitmaps the image commands name, by handle. */
 export function painting(family, images = new Map()) {

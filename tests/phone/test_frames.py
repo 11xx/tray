@@ -331,7 +331,7 @@ def test_a_destination_picked_hands_over_only_the_dock_strips_it_lies_in(phone):
     frames(p, 4)
     drawn, row, box = p.browser.evaluate(
         """(() => {
-             const row = document.querySelector('#tree [aria-label=Destination]');
+             const row = document.querySelector('#tree [aria-label=Labels]');
              const r = row.getBoundingClientRect();
              return [window.__probe.drawn, [r.top, r.bottom],
                      document.getElementById('text').getBoundingClientRect().top];
@@ -545,7 +545,7 @@ def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
 # [its name, x, y, the element hit-tested there, whether it is that control].
 UNDER_THE_DOCK = """(() => {
   const field = document.getElementById(FIELD).getBoundingClientRect();
-  return [...document.querySelectorAll('#tree .node.dock button')].flatMap((b) => {
+  return [...document.querySelectorAll('#tree .node.dock button:not(.untouched)')].flatMap((b) => {
     const r = b.getBoundingClientRect();
     const x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (r.width === 0 || x < field.left || x > field.right || y < field.top || y > field.bottom) return [];

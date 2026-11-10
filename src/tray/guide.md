@@ -284,7 +284,7 @@ The screen, top to bottom:
   or holds differently. A slip carries no button and no reason; the notice above the
   dock says when the phone is offline. Tapping a failed slip opens it in place as a note
   opens, with a red edge: its text, its recordings by their labels and its photos, as the
-  phone holds them, then what it holds, its destination and "failed", and why it failed,
+  phone holds them, then what it holds, its hint and "failed", and why it failed,
   as a sentence such as "The note is too large for the service.", with **Discard** at the
   left of its foot row, which takes it out of the queue, and **Close** at the right.
 - The notes: the 20 newest open notes under the day they arrived ("Today", "Yesterday", or
@@ -294,14 +294,14 @@ The screen, top to bottom:
   its own. A note shows its first line, or what stands in for it, such as "Transcribing",
   "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
   an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
-  "for" its destination, and with Handled on, "open" at the end of an open note's line. A
+  "for" its hint, and with Handled on, "open" at the end of an open note's line. A
   day's heading after a note lies a little further from it. Tapping
   a note opens it in place, a slip across the screen with
   its state's edge, headed by its date and time and a cross. Under the head come its whole text, then each recording, labelled with
   its length and, when there are several, its number, "Recording 2 of 3, 0:42", over its
   transcript, or "Not transcribed. The recording is kept." when transcription failed; then
   its photos, uncropped, one as wide as the text or more in two columns. How many
-  recordings and photos it holds, its destination, state, targets and triage note follow,
+  recordings and photos it holds, its hint, state, targets and triage note follow,
   and a row with **Close** at the right. The cross,
   the head and Close fold it again, and one note is open at a time. Its text, each
   transcript, and its targets and triage note can be selected as on any page: a long press
@@ -381,15 +381,26 @@ It holds everything that makes a note:
 
   The composer is kept on the phone as it changes, so a reload or a closed app finds it as
   it was.
-- **For**: one button per `destinations` entry, none picked at first, on one row that
-  scrolls sideways when they do not fit; a button the screen's edge cuts shows that more
-  follow. The picked one, filled dark, is the hint of whatever is recorded or typed next; tapping it
-  again clears it. Picking one never reorders the row. The pick lasts for the visit,
-  through every Send, and clears when the app opens anew or comes back after ten minutes
-  or more in the background.
+- **The hint labels** (see Hints): a round **+** first, then one button per label in the
+  list's order, none picked at first, on one row that scrolls sideways when they do not
+  fit; a button the screen's edge cuts shows that more follow. The picked one, filled
+  dark, is the hint of whatever is recorded or typed next; tapping it again clears it.
+  Picking one never reorders the row. The pick lasts for the visit, through every Send,
+  and clears when the app opens anew or comes back after ten minutes or more in the
+  background.
+  - **+** opens a short field in its place, ringed as the note box is while typing, with
+    the keyboard; Enter adds the label typed at the row's end, for every client. An empty
+    label, or one the row holds in any case, is refused in the notice above the dock,
+    such as "garden is already a label", and the field keeps what was typed. Left empty,
+    the field closes as it loses the focus.
+  - A label held past a tap is removed at once, for every client, and the receipt above
+    the dock says "Label removed" over its name, with Undo, which puts it back in its
+    place. Keys and screen readers have **Remove label** for each.
+  - Both need the service. A note keeps the hint it was made with, queued or sent,
+    whatever becomes of its label, and a label the list loses stops being picked.
 - **Record**: a wide green button that keeps its place and size whatever it shows. It
   starts a voice note; it says "into the note" under its name while Link is on; the
-  destination picked shows on its chip, not on Record. While recording it turns red in
+  hint label picked shows on its chip, not on Record. While recording it turns red in
   place: its dot squares off into a stop mark, beside the elapsed time over "Tap to send,
   hold to discard" ("Tap to add" while the recording joins the note), with the input level
   at its right end; a tap stops it. Holding Record discards: held past a tap, it says
@@ -399,9 +410,9 @@ It holds everything that makes a note:
   shows without its filling. Keys and screen readers have **Discard recording** for it,
   beside Record while recording.
 
-While the keyboard is up for the text box, the whole dock rides on it, Record included,
-and the list keeps what room is left above. The note box shows a thicker edge while its text
-box has the focus. A tap on any control with the keyboard up acts on that control.
+While the keyboard is up for the text box or the label field, the whole dock rides on it,
+Record included, and the list keeps what room is left above. The note box shows a thicker
+edge while its text box has the focus. A tap on any control with the keyboard up acts on that control.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll

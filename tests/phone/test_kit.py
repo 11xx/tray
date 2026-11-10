@@ -248,8 +248,8 @@ def test_the_note_field_is_the_gap_the_dock_leaves(node):
 
 def test_every_control_has_a_named_node(node):
     """Every control the module draws has a tree node with a button role
-    and a name, and nothing else carries an action: each destination, the
-    record bar, Send, the composer's tools and each part's remove, the
+    and a name, and nothing else carries an action: each hint label, with
+    its Remove for keys and screen readers, Add, the record bar, Send, the composer's tools and each part's remove, the
     notice's one Retry for every failed entry and each failed slip, which
     opens it, Handled, an opened row's photos, and each choice of Photos, Theme and Dark style,
     a radio, with Settings shown from the start as a heading, not a button.
@@ -286,6 +286,9 @@ def test_every_control_has_a_named_node(node):
     assert controls == {
         (3, "arc"),
         (3, "karst"),
+        (2, "Remove label arc"),
+        (2, "Remove label karst"),
+        (2, "Add a label"),
         (2, "Start recording"),
         (2, "Send"),
         (3, "Link recordings to this note"),
@@ -344,10 +347,10 @@ def test_every_recent_row_keeps_its_details_under_long_transcripts(node):
 
 
 def test_record_stays_at_the_bottom_whatever_the_scroll(node):
-    """The record bar and the destinations are laid out apart from the
+    """The record bar and the hint labels are laid out apart from the
     content, in the dock: a group flagged to lie over the content, at the
     dock's origin and as tall as the dock's commands, whose commands hold
-    the bar and the destinations and none of the content's text; and the
+    the bar and the hint labels and none of the content's text; and the
     content ends with room for the dock, so its last row scrolls clear of
     it. Rejects a record control laid out in the content, which scrolls out
     of reach, and content held under the dock at the end of the scroll."""
@@ -368,7 +371,7 @@ def test_record_stays_at_the_bottom_whatever_the_scroll(node):
     )
     tree = frame["tree"]
     docked = [n for n in tree if n["parent"] == tree.index(group)]
-    assert {n["name"] for n in docked} >= {"Destination", "Start recording"}
+    assert {n["name"] for n in docked} >= {"Labels", "Start recording"}
     bar = node_named(frame, "Start recording")
     assert 0 <= dock["height"] - (bar["y"] + bar["h"]) <= 24
     drawn_bar = [
