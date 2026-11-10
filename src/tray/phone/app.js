@@ -440,11 +440,14 @@ function requestSync() {
     .catch(() => {});
 }
 
-// Each entry an upload sends shows as being sent while it is, with the
-// queue as it stands then.
+// Each entry an upload sends shows as being sent while it is; the queue is
+// read again only for an entry the screen does not hold yet, and once the
+// upload is over (upload).
 function sending(id) {
   app.sending = id;
-  renderQueue();
+  if (id === null) return;
+  if (app.entries.some((entry) => entry.id === id)) render();
+  else renderQueue();
 }
 
 async function upload({recent = true} = {}) {

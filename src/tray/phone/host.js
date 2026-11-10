@@ -246,8 +246,9 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   let listTop = 0;
   const heights = new Map();
   let heightsWidth = 0;
-  // Lines of a row's text, by row, at the width they were measured at.
-  const lined = new WeakMap();
+  // Lines of a row's text, by the text, at linedWidth.
+  const lined = new Map();
+  let linedWidth = 0;
   // Where each row lies, for the list, the opened row, the day and the
   // width it was placed at, and the heights layouts have learnt (learnt
   // counts their changes): {tops, the top of each row and the list's end;
@@ -260,11 +261,17 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
 
   // ROW's text on one line or two, as tray.c's slip_text decides.
   const linesOf = (row) => {
-    const was = lined.get(row);
-    if (was?.width === width()) return was.lines;
-    measurer.font = `${ROW.font} ${family}`;
-    const lines = row.text && measurer.measureText(row.text).width > width() - ROW.margins ? 2 : 1;
-    lined.set(row, {width: width(), lines});
+    if (!row.text) return 1;
+    if (linedWidth !== width() || lined.size >= HEIGHTS_KEPT) {
+      lined.clear();
+      linedWidth = width();
+    }
+    let lines = lined.get(row.text);
+    if (lines === undefined) {
+      measurer.font = `${ROW.font} ${family}`;
+      lines = measurer.measureText(row.text).width > width() - ROW.margins ? 2 : 1;
+      lined.set(row.text, lines);
+    }
     return lines;
   };
   const heightKey = (row, marks, open) => `${row.id} ${marks} ${open ? 1 : 0} ${row.text}`;
