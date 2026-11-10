@@ -88,6 +88,9 @@ held clock puts it. The screens:
   ultrawide, a main lens and a telephoto, at 1x;
 - the-viewfinder-finding-lenses: the viewfinder opened the first time on
   that phone, saying so while it finds the lenses;
+- a-photo-shown-whole: the opened note's photo tapped, shown whole at fit;
+- a-photo-zoomed-in: that photo pinched to 2.5 times fit about its left
+  part and dragged right, the fingers lifted and the photo at rest;
 - the-instance-band: home on an instance labelled as a test copy.
 
 A headless browser has no software keyboard and no camera, and the real
@@ -1260,6 +1263,57 @@ def pinch(browser, x, y, start, end, steps=12):
         )
 
 
+VIEWER_IMAGE = "document.getElementById('viewer-image')"
+
+
+def photo_shown(s):
+    """Opens the note with a photo, taps the photo, and waits for it to
+    show whole, decoded and at rest."""
+    s.browser.call(
+        "Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}
+    )
+    s.open(PILE)
+    s.open_note(BEAN_POLES)
+    s.press_exactly("Photo 1 of 1")
+    s.wait(
+        f"!document.getElementById('viewer').hidden && {VIEWER_IMAGE}.complete"
+        f" && {VIEWER_IMAGE}.naturalWidth > 0"
+        f" && getComputedStyle({VIEWER_IMAGE}).visibility === 'visible'",
+        what="the photo shown whole",
+    )
+    at_rest(s)
+
+
+def at_rest(s):
+    time.sleep(0.2)
+    s.wait(f"{VIEWER_IMAGE}.getAnimations().length === 0", what="the photo at rest")
+
+
+def a_photo_shown_whole(s):
+    photo_shown(s)
+    s.evaluate("document.activeElement.blur()")
+
+
+def a_photo_zoomed_in(s):
+    photo_shown(s)
+    s.evaluate("document.activeElement.blur()")
+    send = s.browser.call
+    pinch(s.browser, WIDTH / 3, HEIGHT / 2, 80, 200)
+    send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    at_rest(s)
+    send(
+        "Input.dispatchTouchEvent",
+        {"type": "touchStart", "touchPoints": [{"x": 150, "y": 450, "id": 0}]},
+    )
+    for step in range(1, 21):
+        point = {"x": 150 + 4 * step, "y": 450 + 2 * step, "id": 0}
+        send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [point]})
+        time.sleep(1 / 30)
+    time.sleep(0.2)
+    send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    at_rest(s)
+
+
 def the_instance_band(s):
     s.open(PILE)
 
@@ -1329,6 +1383,8 @@ SCREENS = [
     ),
     Design("the-viewfinder-three-lenses", the_viewfinder_three_lenses),
     Design("the-viewfinder-finding-lenses", the_viewfinder_finding_lenses),
+    Design("a-photo-shown-whole", a_photo_shown_whole),
+    Design("a-photo-zoomed-in", a_photo_zoomed_in),
     Design(
         "the-instance-band",
         the_instance_band,
