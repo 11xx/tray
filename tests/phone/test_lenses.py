@@ -112,20 +112,21 @@ def test_a_lens_is_offered_from_the_focal_lengths_its_still_records(phone):
     assert p.browser.evaluate(SHOWING) == main
     assert sorted(probes(p)) == sorted([main, wide, crop, bare])
     assert all(shot == PROBE for shot in p.browser.evaluate("window.__shots"))
-    # The side's default to learn which is 1x, each other input in turn,
-    # then the main lens's picture.
-    assert p.browser.evaluate("window.__opened") == [main, wide, crop, bare, main]
+    # The side's default, the ultrawide, each other input in turn, then the
+    # main lens's picture.
+    assert p.browser.evaluate("window.__opened") == [wide, main, crop, bare, main]
     assert p.browser.evaluate("document.getElementById('camera-zoom').hidden")
 
 
-def test_without_the_main_lens_equivalent_the_viewfinder_offers_no_lens(phone):
-    """Where the still of the camera a side opens by default records no
-    35 mm equivalent, no chip shows, though the ultrawide's does, and the
-    lens row shows the camera's zoom as it does on a phone of one lens.
-    Rejects factors made relative to some other camera."""
+def test_without_the_default_cameras_equivalent_the_viewfinder_offers_no_lens(phone):
+    """Where the still of the camera a side opens by default, the
+    ultrawide, records no 35 mm equivalent, no chip shows, though the main
+    lens's does, and the lens row shows the camera's zoom as it does on a
+    phone of one lens. Rejects factors guessed for a camera whose still
+    records no equivalent."""
     listed = inputs_of(PHONE)
     for each in listed:
-        if each["label"] == "camera 0, facing back":
+        if each["label"] == "camera 2, facing back":
             del each["eq"]
     p = phone()
     p.inject(camera(zoom=ZOOM, inputs=listed))
@@ -302,7 +303,7 @@ def test_lenses_are_found_once_and_remembered(phone):
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo", timeout=30)
     assert p.browser.evaluate(ready(2))
     assert p.browser.evaluate("window.__shotBy.at(-1)") == main
-    assert probes(p) == [main, wide]
+    assert probes(p) == [wide, main]
 
     for again in ("reopened", "reloaded"):
         p.click("#camera-done")
@@ -310,7 +311,7 @@ def test_lenses_are_found_once_and_remembered(phone):
         if again == "reloaded":
             p.browser.reload()
         open_viewfinder(p, ready(2))
-        assert probes(p) == ([main, wide] if again == "reopened" else []), again
+        assert probes(p) == ([wide, main] if again == "reopened" else []), again
 
     p.click("#camera-done")
     p.browser.wait_for("document.getElementById('camera').hidden")
@@ -355,3 +356,74 @@ def test_a_side_with_one_lens_shows_no_chips_and_switch_still_works(phone):
     p.click("#camera-switch")
     p.browser.wait_for(f"{SHOWING} === {main!r} && {ready(2)}", what="the back camera")
     assert chips(p) == [["0.5x", "false"], ["1x", "true"]]
+
+
+def test_the_main_lens_is_1x_though_the_ultrawide_opens_by_default(phone):
+    """With the ultrawide listed first and opened for the back by default,
+    the lens row offers 0.5x and 1x, the main lens's chip checked, and the
+    picture is the main lens's, opened by device ID once the lenses are
+    found from the default. Rejects 1x taken as whichever camera the
+    browser opens by default, which names the ultrawide 1x and the main
+    lens 2x."""
+    listed = inputs_of(PHONE)
+    main, wide = ids(listed, "camera 0, facing back", "camera 2, facing back")
+    p = phone()
+    p.inject(camera(zoom=ZOOM, inputs=listed))
+    touch(p)
+    p.open()
+    open_viewfinder(p, ready(2))
+    assert chips(p) == [["0.5x", "false"], ["1x", "true"]]
+    assert p.browser.evaluate(SHOWING) == main
+    assert p.browser.evaluate("window.__opened") == [wide, main, main]
+
+
+def test_a_later_opening_goes_straight_to_the_main_lens(phone):
+    """Once the back's lenses are known, opening the viewfinder again,
+    after a reload, and switching back from the front each open the main
+    lens by device ID and no other camera. Rejects a viewfinder that opens
+    the browser's default first and then switches, holding a camera the
+    picture never shows."""
+    listed = inputs_of(PHONE)
+    main, front = ids(listed, "camera 0, facing back", "camera 1, facing front")
+    p = phone()
+    p.inject(camera(zoom=ZOOM, inputs=listed))
+    touch(p)
+    p.open()
+    open_viewfinder(p, ready(2))
+    for again in ("reopened", "reloaded"):
+        p.click("#camera-done")
+        p.browser.wait_for("document.getElementById('camera').hidden")
+        if again == "reloaded":
+            p.browser.reload()
+        before = p.browser.evaluate("window.__opened.length")
+        open_viewfinder(p, ready(2))
+        assert p.browser.evaluate(f"window.__opened.slice({before})") == [main], again
+        assert chips(p) == [["0.5x", "false"], ["1x", "true"]], again
+    p.browser.wait_for("!document.getElementById('camera-switch').hidden")
+    p.click("#camera-switch")
+    p.browser.wait_for(
+        f"{SHOWING} === {front!r} && {FINDING}.hidden", what="the front camera"
+    )
+    before = p.browser.evaluate("window.__opened.length")
+    p.click("#camera-switch")
+    p.browser.wait_for(f"{SHOWING} === {main!r} && {ready(2)}", what="the back camera")
+    assert p.browser.evaluate(f"window.__opened.slice({before})") == [main]
+
+
+def test_a_phone_opening_its_telephoto_by_default_gets_1x_on_the_main(phone):
+    """A three-lens phone whose back opens its telephoto, 52 mm equivalent,
+    by default offers 0.5x, 1x and 2x, the main lens checked and showing.
+    Rejects 1x taken from the default camera, which would offer 0.3x, 0.5x
+    and 1x with the telephoto as 1x."""
+    listed = inputs_of(TELEPHOTO)
+    for each in listed:
+        if each["facing"] == "environment":
+            each["default"] = each["label"] == "camera 4, facing back"
+    [main] = ids(listed, "camera 0, facing back")
+    p = phone()
+    p.inject(camera(zoom=ZOOM, inputs=listed))
+    touch(p)
+    p.open()
+    open_viewfinder(p, ready(3))
+    assert chips(p) == [["0.5x", "false"], ["1x", "true"], ["2x", "false"]]
+    assert p.browser.evaluate(SHOWING) == main

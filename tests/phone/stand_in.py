@@ -164,10 +164,12 @@ SCRIPT = """
 })();
 """
 
-# A phone of 2019 as Chrome lists its cameras: on the back the main lens,
-# 4.3 mm, 26 mm equivalent, and the ultrawide, 1.8 mm, 13 mm; on the front
+# A phone of 2019 as Chrome lists its cameras: on the back the ultrawide,
+# 1.8 mm, 13 mm equivalent, and the main lens, 4.3 mm, 26 mm; on the front
 # one 3.25 mm lens, listed whole at 25 mm and cropped at 31 mm. Its 2x
-# telephoto is hidden from the browser. Front first, as Chrome lists them.
+# telephoto is hidden from the browser. Front first, and on each side the
+# camera facingMode opens first, as Chrome lists them: on the back that is
+# the ultrawide.
 PHONE = [
     {
         "label": "camera 1, facing front",
@@ -177,14 +179,14 @@ PHONE = [
         "default": True,
     },
     {"label": "camera 3, facing front", "facing": "user", "mm": 3.25, "eq": 31},
-    {"label": "camera 2, facing back", "facing": "environment", "mm": 1.8, "eq": 13},
     {
-        "label": "camera 0, facing back",
+        "label": "camera 2, facing back",
         "facing": "environment",
-        "mm": 4.3,
-        "eq": 26,
+        "mm": 1.8,
+        "eq": 13,
         "default": True,
     },
+    {"label": "camera 0, facing back", "facing": "environment", "mm": 4.3, "eq": 26},
 ]
 # The same phone with its telephoto listed: 6 mm, 52 mm equivalent.
 TELEPHOTO = [
