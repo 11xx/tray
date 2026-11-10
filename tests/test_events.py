@@ -19,13 +19,15 @@ NEVER = 3600.0  # a watcher period no test waits out
 
 
 class Stream:
-    """A raw GET /events connection that reads its events and comments."""
+    """A raw GET /events connection that reads its events and comments,
+    sent with HEADERS besides the login."""
 
-    def __init__(self, port, login=LOGIN):
+    def __init__(self, port, login=LOGIN, headers=()):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
         login_line = f"Tailscale-User-Login: {login}\r\n" if login else ""
+        extra = "".join(f"{key}: {value}\r\n" for key, value in headers)
         self.socket.sendall(
-            f"GET /events HTTP/1.1\r\nHost: x\r\n{login_line}\r\n".encode()
+            f"GET /events HTTP/1.1\r\nHost: x\r\n{login_line}{extra}\r\n".encode()
         )
         self.buffer = b""
         head = self._until(b"\r\n\r\n", time.monotonic() + 10)

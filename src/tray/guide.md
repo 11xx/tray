@@ -153,6 +153,10 @@ given with `tray --config PATH`. Every key is optional:
   dock, such as `"Test copy: notes here are not kept"`, and after "Tray" in the app's name,
   so the phone installs it as "Tray dev" for `"dev"`. Unset by default. Set it on a copy of
   the service run for testing, so its app cannot be mistaken for the real one.
+- `min_client`: the oldest build of the phone app the service answers, a tray version such
+  as `"2026.11.9"`, unset by default, which refuses no build. Raise it only when a change
+  leaves older copies of the app unable to read what the service sends (see The client
+  gate). `tray serve` warns on start when it is newer than the build it runs.
 
 ## Service
 
@@ -168,6 +172,20 @@ Every route but `GET /readyz` needs exactly one `Tailscale-User-Login` whose val
 `allowed_logins`, compared exactly; anything else is 403 with `{"error": "..."}`. A request
 made straight to loopback carries no login and is refused too. With `allowed_logins` empty
 every such request is refused, and `tray serve` warns on start.
+
+**The client gate.** A client names the build of the phone app it runs in a `Tray-Client`
+header. With `min_client` set, a request whose `Tray-Client`
+names an older build (see Versions for the order), or a value that is not one tray
+version, is refused on these routes alone: `GET /items`, `GET /items/<ID>`, `GET
+/settings`, `POST /hints/add` and `/hints/remove`, and `POST /items/<ID>/discard` and
+`/restore`. The refusal is 426 Upgrade Required, which asks the client to update before
+it asks again and which nothing between the phone and the service gives, with
+`{"schema": "tray-client-refused/1", "error", "min_client", "version"}`: the minimum and the
+build the service runs. No other request is refused for its build: not the uploads, so a
+capture an older app queued is never lost, nor `GET /blobs/<hex>`, `/events`, `/readyz` or
+the app's files, which an older page needs to update itself. A request without
+`Tray-Client`, from a script or `curl`, is never refused, and with `min_client` unset
+nothing is. The service takes every note schema it can read from any build.
 
 - `PUT /blobs/<hex>`: a recording or photo, its raw bytes, at most 64 MiB, sent with
   `Content-Length` and a `Content-Type` from the type list (parameters such as `codecs` are
@@ -763,14 +781,16 @@ shape does:
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
   `exit`.
 - `tray-transcribe-state/2`: a recording's retry state file.
-- `tray-config/5`: `tray config --json`, with `hints`, `undo_seconds`, `discard_hold_ms`
-  and `instance_label`.
+- `tray-config/6`: `tray config --json`, with `hints`, `undo_seconds`, `discard_hold_ms`,
+  `instance_label` and `min_client`.
 - `tray-hints/1`: `tray hints --json`, `POST /hints/add` and `/hints/remove`'s answers, and
   the store's `hints.json`: `hints`, the labels in order.
 - `tray-hint/1`: the body of `POST /hints/add` and `/hints/remove`.
 - `tray-events/2`: `GET /events`, with `generation` and `version`.
 - `tray-phone-settings/5`: `GET /settings`, with `version`, `hints` and, when set,
   `instance_label`.
+- `tray-client-refused/1`: the 426 answer of the client gate, with `min_client` and
+  `version`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## Versions

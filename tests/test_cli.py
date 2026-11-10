@@ -44,6 +44,7 @@ CONFIG_KEYS = [
     "allowed_logins",
     "listen",
     "instance_label",
+    "min_client",
 ]
 
 
@@ -143,7 +144,7 @@ def test_json_contract_keys(tray, tmp_path):
 
     config = tray("config", "--json")
     assert list(config) == CONFIG_KEYS
-    assert config["schema"] == "tray-config/5"
+    assert config["schema"] == "tray-config/6"
     assert config["data_dir"] == str(data_dir)
 
 

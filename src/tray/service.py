@@ -22,6 +22,17 @@ app's name into the page's title and its manifest the same way: Tray, and
 the instance's label after it when the configuration sets one, so a test
 copy installs on the phone under a name of its own.
 
+The phone app names the build it runs in the Tray-Client header. With
+min_client set, a request naming an older build, or one the service cannot
+read, is refused 426 on the routes whose answers the app reads: GET /items,
+GET /items/<ID>, GET /settings, POST /hints/<action> and POST
+/items/<ID>/<action>. No other request is: the uploads, so a capture an
+older app queued is never lost; GET /blobs/<hex>; and /events, /readyz and
+the app's files, which an older page needs to update itself. A request
+that names no build is never refused, and nor is any while min_client is
+unset. The service takes every note schema it can read, tray-note/1 and
+tray-note/2, from any build of the app.
+
 A 4xx refuses the request: what it sends, or who sends it. A fault of the
 service's own is a 5xx: 503 while the store cannot be used, 500 for any
 other, its cause logged and kept out of the answer.
@@ -45,6 +56,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
+from ._version import VersionError, build_order
 from ._version import version as tray_version
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
@@ -81,12 +93,15 @@ RECENT_SCHEMA = "tray-recent/5"
 SETTINGS_SCHEMA = "tray-phone-settings/5"
 DEVICE_SCHEMA = "tray-device/1"
 HINT_SCHEMA = "tray-hint/1"
+CLIENT_REFUSED_SCHEMA = "tray-client-refused/1"
 MAX_DEVICE_BODY = 4096
 # What POST /items/<ID>/<action> does, by its action.
 DEVICE_ACTIONS = ("discard", "restore")
 # What POST /hints/<action> does to the hint labels, by its action.
 HINT_ACTIONS = ("add", "remove")
 LOGIN_HEADER = "Tailscale-User-Login"
+# The header in which the phone app names the build it runs.
+CLIENT_HEADER = "Tray-Client"
 DIGITS = re.compile(r"[0-9]+")
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -124,9 +139,13 @@ def default_static_dir():
 
 
 class HTTPError(Exception):
-    def __init__(self, status, message):
+    """A refusal: its status, and its answer, {"error": MESSAGE} with
+    FIELDS."""
+
+    def __init__(self, status, message, **fields):
         super().__init__(message)
         self.status = status
+        self.fields = fields
 
 
 class Disconnected(Exception):
@@ -271,6 +290,7 @@ class Handler(BaseHTTPRequestHandler):
                 action = url.path.removeprefix("/hints/")
                 if action not in HINT_ACTIONS:
                     raise HTTPError(404, "POST takes /hints/add or /hints/remove")
+                self.admit_client()
                 self.hint_action(action)
             elif self.command == "POST":
                 id, _, action = url.path.removeprefix("/items/").partition("/")
@@ -282,24 +302,28 @@ class Handler(BaseHTTPRequestHandler):
                     raise HTTPError(
                         404, "POST takes /items/<ID>/discard or /items/<ID>/restore"
                     )
+                self.admit_client()
                 self.device_action(id, action)
             elif url.path.startswith("/blobs/"):
                 self.blob(blob)
             elif self.command == "HEAD":
                 raise HTTPError(405, "HEAD takes /blobs/<hex>")
             elif url.path == "/items":
+                self.admit_client()
                 self.recent(url.query)
             elif url.path.startswith("/items/"):
+                self.admit_client()
                 self.item(url.path.removeprefix("/items/"))
             elif url.path == "/events":
                 self.events()
             elif url.path == "/settings":
+                self.admit_client()
                 self.send_json(200, self.server.settings())
             else:
                 self.static(url.path)
         except HTTPError as error:
             self.close_connection = True
-            self.send_json(error.status, {"error": str(error)})
+            self.send_json(error.status, {**error.fields, "error": str(error)})
         except Disconnected:
             self.close_connection = True
             self.log_line("aborted")
@@ -311,6 +335,30 @@ class Handler(BaseHTTPRequestHandler):
             self.server.log(f"error: {error}")
             self.close_connection = True
             self.send_json(500, {"error": "internal error"})
+
+    def admit_client(self):
+        """Refuses the request, 426 with a tray-client-refused/1 answer
+        naming min_client and the service's version, when it names in
+        CLIENT_HEADER a build older than min_client, or one that is not a
+        tray version. 426 asks the client to upgrade itself before it asks
+        again, and nothing between the phone and the service gives it."""
+        least = self.server.min_client
+        named = self.headers.get_all(CLIENT_HEADER) or []
+        if least is None or not named:
+            return
+        try:
+            if len(named) == 1 and build_order(named[0]) >= build_order(least):
+                return
+        except VersionError:
+            pass
+        raise HTTPError(
+            426,
+            f"this build of the app is older than {least}, the oldest the service "
+            "answers; update the app",
+            schema=CLIENT_REFUSED_SCHEMA,
+            min_client=least,
+            version=self.server.version,
+        )
 
     def read_body(self, limit, what):
         if self.headers.get("Transfer-Encoding") is not None:
@@ -652,8 +700,9 @@ class Server(ThreadingHTTPServer):
         version=None,
     ):
         """config supplies what the phone app reads from GET /settings, with
-        the service's version and, when set, the instance's label, and the
-        hint labels that stand for the store's list until it has one. The
+        the service's version and, when set, the instance's label, the
+        hint labels that stand for the store's list until it has one, and
+        min_client, the oldest build of the app the service answers. The
         version is tray's own unless given. The generation's watcher runs
         while the server serves; heartbeat is the seconds between an idle
         event stream's comment lines."""
@@ -670,6 +719,7 @@ class Server(ThreadingHTTPServer):
         }
         self.version = version or tray_version()
         self.name = app_name(config.get("instance_label"))
+        self.min_client = config.get("min_client")
         if config.get("instance_label") is not None:
             self.phone_settings["instance_label"] = config["instance_label"]
         self.static_dir = Path(static_dir or default_static_dir())
@@ -723,6 +773,12 @@ def serve(store, config, static_dir=None):
     )
     if not config["allowed_logins"]:
         log("warning: allowed_logins is empty, so every request but /readyz is refused")
+    least = config.get("min_client")
+    if least is not None and build_order(least) > build_order(server.version):
+        log(
+            f"warning: min_client {least} is newer than this build, "
+            f"{server.version}, so every copy of the app is refused"
+        )
     stop = threading.Event()
     for number in (signal.SIGTERM, signal.SIGINT):
         signal.signal(number, lambda *_: stop.set())

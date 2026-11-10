@@ -295,7 +295,7 @@ def hints(store, args, config):
 
 def show_config(_store, args, config):
     if args.json:
-        emit({"schema": "tray-config/5", **config})
+        emit({"schema": "tray-config/6", **config})
     else:
         for key, value in config.items():
             print(f"{key} = {json.dumps(value)}")

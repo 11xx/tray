@@ -5,6 +5,7 @@ import os
 import tomllib
 from pathlib import Path
 
+from ._version import VersionError, build_order
 from .item import FORMATS
 
 BITRATES = (16000, 24000)
@@ -40,6 +41,7 @@ def defaults():
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
         "instance_label": None,
+        "min_client": None,
     }
 
 
@@ -51,6 +53,14 @@ def _is_names(value):
     return isinstance(value, list) and all(
         isinstance(name, str) and name.strip() for name in value
     )
+
+
+def _is_version(value):
+    try:
+        build_order(value)
+    except VersionError:
+        return False
+    return True
 
 
 def _is_loopback(value):
@@ -94,8 +104,16 @@ CHECKS = {
         lambda v: v.strip() != "" and "\n" not in v,
         "must be one line of text",
     ),
+    "min_client": (_is_version, "must be a tray version, such as 2026.11.9"),
 }
-STRINGS = ("format", "data_dir", "transcriber", "listen", "instance_label")
+STRINGS = (
+    "format",
+    "data_dir",
+    "transcriber",
+    "listen",
+    "instance_label",
+    "min_client",
+)
 
 
 def load(path=None):

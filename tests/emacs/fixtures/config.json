@@ -1,1 +1,1 @@
-{"schema":"tray-config/5","format":"md","data_dir":"/srv/tray","media_keep_days":30,"hints":["arc","karst"],"transcriber":"ai-transcribe","bitrate":16000,"undo_seconds":8,"discard_hold_ms":1500,"allowed_logins":[],"listen":"127.0.0.1:8740","instance_label":null}
+{"schema":"tray-config/6","format":"md","data_dir":"/srv/tray","media_keep_days":30,"hints":["arc","karst"],"transcriber":"ai-transcribe","bitrate":16000,"undo_seconds":8,"discard_hold_ms":1500,"allowed_logins":[],"listen":"127.0.0.1:8740","instance_label":null,"min_client":null}
