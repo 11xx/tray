@@ -606,20 +606,24 @@ static uint32_t failed_count(void) { return count_of(KIT_QUEUE_FAILED) + count_o
 /* What the notice slot holds: the receipt while Undo is offered, else the
  * failed captures' notice while any capture has failed, else what the app
  * says the screen does not show otherwise, an error or work under way,
- * else, while the service cannot be reached, the offline notice; or none. */
-enum { NO_NOTICE, RECEIPT, FAILED, SAID, OFFLINE };
+ * else, while an update is ready and no recording runs or is saved, the
+ * update's notice, else, while the service cannot be reached, the offline
+ * notice; or none. */
+enum { NO_NOTICE, RECEIPT, FAILED, SAID, UPDATE, OFFLINE };
 
 static uint32_t notice_kind(void) {
     return has(KIT_UNDO) ? RECEIPT : failed_count() > 0 ? FAILED : S->status.length > 0 ? SAID
+           : has(KIT_UPDATE) && !has(KIT_RECORDING | KIT_SAVING) ? UPDATE
            : has(KIT_OFFLINE) ? OFFLINE : NO_NOTICE;
 }
 
 /* The notice of KIND's button, on its BACK fill in INK: Undo, over the
- * receipt's line, or Retry. */
+ * receipt's line, Retry or Update. */
 static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int32_t group) {
-    uint32_t action = kind == RECEIPT ? KIT_ACTION(KIT_DO_UNDO, 0) : KIT_ACTION(KIT_DO_RETRY, 0);
-    Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : CLAY_STRING("Retry");
-    Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : CLAY_ID("retry");
+    uint32_t action = KIT_ACTION(kind == RECEIPT ? KIT_DO_UNDO : kind == UPDATE ? KIT_DO_UPDATE : KIT_DO_RETRY, 0);
+    Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : kind == UPDATE ? CLAY_STRING("Update")
+                        : CLAY_STRING("Retry");
+    Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : kind == UPDATE ? CLAY_ID("update") : CLAY_ID("retry");
     scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
     framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1), ink, label, KIT_BOLD, ink);
     if (kind == RECEIPT) {
@@ -637,8 +641,9 @@ static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int
  * where it went, with Undo, and a line along its foot in paper that
  * shortens as the Undo window runs out; the failed captures' notice has
  * one Retry for every failed capture, while any may yet go, and else says
- * they cannot be sent and where to discard them. Each is text in GROUP for
- * a screen reader. */
+ * they cannot be sent and where to discard them; the update's says it is
+ * ready and loads by itself at a pause, with Update, which loads it now.
+ * Each is text in GROUP for a screen reader. */
 static void notice(float width, int32_t group) {
     uint32_t kind = notice_kind(), n = failed_count();
     bool retry = kind == FAILED && count_of(KIT_QUEUE_FAILED) > 0;
@@ -646,8 +651,10 @@ static void notice(float width, int32_t group) {
         return;
     }
     Clay_String title = kind == OFFLINE ? CLAY_STRING("Offline. Notes wait on this phone.")
+                        : kind == UPDATE ? CLAY_STRING("Update ready")
                         : kind == RECEIPT ? text_of(S->receipt) : text_of(S->status);
-    Clay_String then = kind == RECEIPT ? text_of(S->receipt_meta) : (Clay_String){0};
+    Clay_String then = kind == RECEIPT ? text_of(S->receipt_meta)
+                       : kind == UPDATE ? CLAY_STRING("Loads when you pause") : (Clay_String){0};
     if (kind == FAILED) {
         scene_begin_string();
         append_count(n, retry ? CLAY_STRING("note not sent") : CLAY_STRING("note cannot be sent"),
@@ -677,7 +684,7 @@ static void notice(float width, int32_t group) {
                 scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, kind == SAID ? 2 : 1);
             } else {
                 two_lines(title, BASE.body, KIT_BOLD, then, fg, false, 0);
-                if (kind == RECEIPT || retry) {
+                if (kind == RECEIPT || kind == UPDATE || retry) {
                     buttons(kind, back, ink, width, group);
                 }
             }

@@ -337,6 +337,7 @@ enum kit_control {
     KIT_DO_ENTRY = 22,      /* row: the failed queue entry to show whole, or to fold again */
     KIT_DO_ADD_HINT = 23,   /* open the field that adds a hint label (KIT_FIELD_HINT) */
     KIT_DO_REMOVE_HINT = 24, /* row: the hint label to remove */
+    KIT_DO_UPDATE = 25,     /* apply the update ready now */
 };
 
 /* Colours, by kit_palette's index. */
@@ -394,6 +395,7 @@ enum kit_flags {
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
     KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
     KIT_ADDING = 32768,      /* the field that adds a hint label is open */
+    KIT_UPDATE = 65536,      /* a new version of the app is ready to apply */
 };
 
 /* What the expanded row offers to change, in tray_state's offer: its note

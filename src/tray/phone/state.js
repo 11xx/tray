@@ -20,6 +20,7 @@ export const FLAGS = {
   black: 8192,
   keyboard: 16384,
   adding: 32768,
+  update: 65536,
 };
 export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
 

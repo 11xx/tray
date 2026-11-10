@@ -222,6 +222,60 @@ def test_the_notice_says_what_happened_and_offers_undo_first(node):
     ]
 
 
+UPDATE = 65536  # kit.h's KIT_UPDATE
+UPDATE_SAID = "Update ready. Loads when you pause"
+
+
+def test_the_notice_offers_update_below_what_happened_and_not_while_recording(
+    node,
+):
+    """With an update ready the notice says so, in ink like a receipt, over
+    when it loads by itself, with an Update button 48 tall; Undo's receipt,
+    failed captures and what the app says come before it, it comes before
+    the offline notice, and while a recording runs or is saved it does not
+    show. Rejects an Update that hides a receipt or an error, one offered
+    while recording, and one the offline notice hides."""
+    failed = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "no"}
+    frames = run(
+        node,
+        [
+            step
+            for changes in (
+                {"flags": UPDATE},
+                {"flags": UPDATE | 64},
+                {"flags": UPDATE | 2048, "receipt": "Note sent", "receiptMeta": "text"},
+                {"flags": UPDATE, "queue": [failed]},
+                {"flags": UPDATE, "status": "Undoing"},
+                {"flags": UPDATE | 4, "started": 1000.0},
+                {"flags": UPDATE | 8},
+            )
+            for step in ({"state": state(**changes)}, {"layout": WIDTH})
+        ],
+    )
+    ready, offline, receipt, failing, said, recording, saving = frames
+    for frame in (ready, offline):
+        assert node_named(frame, UPDATE_SAID)["h"] == 64
+        button = node_named(frame, "Update")
+        assert button["role"] == 2 and button["h"] >= 48
+        assert {"Update ready", "Loads when you pause", "Update"} <= {
+            c["text"] for c in frame["dock"]["commands"] if c["kind"] == 3
+        }
+        rect = node_named(frame, UPDATE_SAID)
+        [fill] = [
+            c
+            for c in frame["dock"]["commands"]
+            if c["kind"] == 1
+            and (c["x"], c["y"], c["w"], c["h"])
+            == (rect["x"], rect["y"], rect["w"], rect["h"])
+        ]
+        assert fill["color"] != 0xC3301FFF
+    assert node_named(receipt, "Undo")["role"] == 2
+    assert node_named(failing, "Retry")["role"] == 2
+    assert node_named(said, "Undoing")["role"] == 7
+    for frame in (receipt, failing, said, recording, saving):
+        assert not [n for n in frame["tree"] if n["name"] == "Update"]
+
+
 def test_the_note_field_is_the_gap_the_dock_leaves(node):
     """kit_field_rect gives the note field's place in dock coordinates: the
     dock's commands draw inside it only fills and frames that enclose it

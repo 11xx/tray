@@ -71,15 +71,25 @@
 //
 // The hint label picked lasts for the visit, through every Send, as
 // captures for one hint tend to come together and the pick guards against
-// filing one for another. A visit ends as the page loads anew, or comes
-// back after AWAY or more in the background, and the pick with it. Picking
-// never reorders the row.
+// filing one for another. A visit ends as the page loads anew, but for the
+// reload into an update, or comes back after AWAY or more in the
+// background, and the pick with it. Picking never reorders the row.
 //
 // Record held while recording discards the recording: a press longer than
 // a tap shows the hold on the record bar, one held for the hold's length
 // drops the recording, and one let go sooner keeps recording; neither's
 // click stops it. "Discard recording" does the same for keys and screen
 // readers.
+//
+// An update ready (update.js) applies itself at a quiet moment: the page
+// in front, and for QUIET nothing touched or typed, and nothing a reload
+// would cut off or lose: no recording running or being saved, no Undo
+// window or hold, neither the note field nor the label field focused nor
+// the label field open, no row opened, no photo viewer, camera, picker or
+// photo being made, and no upload sending. Until then the notice offers
+// Update, which applies it at once, but never while recording. Either way
+// the draft is stored first, and the reload keeps the visit: the hint label
+// picked and Link turned on by itself.
 
 import {cameraShown, openCamera} from "./camera.js";
 import {startHost} from "./host.js";
@@ -88,6 +98,7 @@ import * as photos from "./photos.js";
 import * as queue from "./queue.js";
 import {PHONE_CHOICE, Recording, choices, chosenMic, inputs, prepareMeter, saveMic} from "./record.js";
 import {ATTACHMENTS, FLAGS, MICROPHONES, MODES} from "./state.js";
+import * as updates from "./update.js";
 import {curable, drain, exclusive, failed, reason} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
@@ -97,6 +108,8 @@ const ORIGINALS_KEY = "tray.originals";
 // first paint.
 const THEME_KEY = "tray.theme";
 const DARK_STYLE_KEY = "tray.dark-style";
+// What the reload into an update carries of the visit, for the tab alone.
+const VISIT_KEY = "tray.visit";
 const THEMES = ["system", "light", "dark"], DARK_STYLES = ["standard", "black"];
 const SYNC_TAG = "tray-upload";
 const FALLBACK_SETTINGS = {bitrate: 24000, hints: [], undo_seconds: 8, discard_hold_ms: 1500, version: "",
@@ -104,7 +117,7 @@ const FALLBACK_SETTINGS = {bitrate: 24000, hints: [], undo_seconds: 8, discard_h
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22,
-      ADD_HINT = 23, REMOVE_HINT = 24;
+      ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25;
 const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1";
 // The most hint labels the service's list holds.
 const MOST_HINTS = 16;
@@ -125,6 +138,9 @@ const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
 // so a page shown at once would hold one frame for all of them. The next
 // rows wait until the page shows the last.
 const OLDER_STEP = 4;
+// How long a moment stays quiet before an update ready applies, and how
+// long applying it may take before the page gives up on it.
+const QUIET = 2000, APPLYING = 10000;
 const $ = (id) => document.getElementById(id);
 
 // A launch's action and shared text are taken once: the address goes back
@@ -145,6 +161,13 @@ function savedSettings() {
   return {...FALLBACK_SETTINGS, hints: destinations ?? [], ...saved};
 }
 
+// The visit as the reload into an update carried it, read once.
+const carried = (() => {
+  const visit = JSON.parse(sessionStorage.getItem(VISIT_KEY) ?? "null");
+  sessionStorage.removeItem(VISIT_KEY);
+  return visit ?? {hint: null, auto: false};
+})();
+
 const app = {
   settings: savedSettings(),
   // This device's ID, once read.
@@ -158,7 +181,7 @@ const app = {
   // While Record is held to discard: {at, for}, when the hold shows, in ms
   // after the recording started, and how long from then it runs.
   holding: null,
-  hint: null,
+  hint: carried.hint,
   // Whether the field that adds a hint label is open.
   adding: false,
   // When the page last went to the background, by Date.now(), or null.
@@ -210,6 +233,9 @@ const app = {
   failedBodies: new Set(),
   generation: null,
   host: null,
+  // An update is ready, and is being applied.
+  update: false,
+  updating: false,
 };
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -354,8 +380,9 @@ function offerOf(item) {
   return null;
 }
 
-// The service's version as Settings shows it: a build's commit by its first
-// 7 hex digits, so the version fits its row on the narrowest screen.
+// The app's version as Settings shows it, the build this page runs: a
+// build's commit by its first 7 hex digits, so the version fits its row on
+// the narrowest screen.
 const shownVersion = (version) => version.replace(/\+g([0-9a-f]{7})[0-9a-f]+/, "+g$1");
 
 function view() {
@@ -372,6 +399,7 @@ function view() {
   if (app.loadingOlder) flags |= FLAGS.loadingOlder;
   if (app.showHandled) flags |= FLAGS.showHandled;
   if (app.adding) flags |= FLAGS.adding;
+  if (app.update) flags |= FLAGS.update;
   const recent = app.recent ?? [];
   const expanded = recent.findIndex((item) => item.id === app.expanded);
   const entries = queued();
@@ -400,7 +428,7 @@ function view() {
     destinations: hints,
     status: app.status.text,
     statusError: app.status.error,
-    version: shownVersion(app.settings.version),
+    version: shownVersion(updates.running || app.settings.version),
     label: app.settings.instance_label,
     openCount: app.openCount,
     queue: entries.map((held) => {
@@ -475,6 +503,7 @@ function row(item) {
 
 function render() {
   app.host?.update(view());
+  settleUpdate();
 }
 
 // Tells a screen reader TEXT, leaving the notice and Undo as they are.
@@ -1007,6 +1036,7 @@ async function restoreDraft() {
   if (!field.value) field.value = draft.text;
   app.draft.base = draft.linked;
   app.draft.chosen = draft.chosen;
+  app.draft.auto ||= carried.auto;
   const known = new Set(app.draft.parts.map((part) => part.id));
   app.draft.parts.push(...draft.parts.filter((part) => !known.has(part.id)));
   // A composer found holding something keeps Link as set by hand: Link
@@ -1496,6 +1526,69 @@ function toggleEntry(row) {
   }
 }
 
+// Updates
+
+// Whether a photo picker is open.
+let picking = false;
+
+// Whether a reload now would cut off or lose nothing, of what the head of
+// this file lists; settleUpdate waits out the QUIET without a touch.
+function quiet() {
+  const focused = document.activeElement;
+  return document.visibilityState === "visible" && app.recording === null && !app.saving && !app.busy &&
+    joining === null && app.undo === null && app.holding === null && press === null && !app.adding &&
+    focused !== $("text") && focused !== $("hint") && app.expanded === null && app.entry === null &&
+    !cameraShown() && !photos.viewing() && !photos.working() && !picking && app.sending === null;
+}
+
+// Applies the update ready once the moment has stayed quiet for QUIET:
+// called on every render and every touch, each of which starts the wait
+// again.
+let lull = null;
+
+function settleUpdate() {
+  clearTimeout(lull);
+  lull = null;
+  if (!app.update || app.updating) return;
+  lull = setTimeout(() => {
+    lull = null;
+    if (quiet()) applyUpdate();
+  }, QUIET);
+}
+
+function updateReady() {
+  if (app.update) return;
+  app.update = true;
+  document.body.dataset.update = "ready";
+  announce("Update ready");
+  render();
+}
+
+// Applies the update ready, never while recording: the draft stored, the
+// visit kept for the reload, and under the upload lock, held until the
+// page reloads, so no upload is cut off.
+async function applyUpdate() {
+  if (app.updating || app.recording !== null || app.saving) return;
+  app.updating = true;
+  document.body.dataset.update = "applying";
+  say("Updating", "shown");
+  try {
+    if (typing !== null) storeText();
+    await storing;
+    sessionStorage.setItem(VISIT_KEY, JSON.stringify({hint: app.hint, auto: app.draft.auto}));
+    await exclusive(() => {
+      if (!updates.apply()) throw new Error("no update is ready");
+      return new Promise((resolve) => setTimeout(resolve, APPLYING));
+    });
+    throw new Error("the new version did not take over");
+  } catch (error) {
+    sessionStorage.removeItem(VISIT_KEY);
+    Object.assign(app, {update: false, updating: false});
+    delete document.body.dataset.update;
+    say(`Could not update: ${error.message}`, "error");
+  }
+}
+
 // Something changed, or may have: fetch the list and the opened row again,
 // once a burst has settled.
 let settling = null;
@@ -1522,7 +1615,8 @@ function listen() {
   const events = stream = new EventSource("/events");
   events.addEventListener("open", changed);
   events.addEventListener("message", (event) => {
-    const {generation} = JSON.parse(event.data);
+    const {generation, version} = JSON.parse(event.data);
+    updates.named(version);
     if (generation === app.generation) return;
     app.generation = generation;
     changed();
@@ -1563,6 +1657,9 @@ async function act(action, first, held = 0) {
     }
     case ADD_HINT:
       await openAdding();
+      break;
+    case UPDATE:
+      await applyUpdate();
       break;
     case REMOVE_HINT:
       await removeHint(app.settings.hints[row]);
@@ -1674,8 +1771,17 @@ function bind() {
   // Left empty, the field closes as it loses the focus; holding a label
   // being typed, it stays open for it.
   hint.addEventListener("blur", () => !labelOf(hint.value) && closeAdding());
-  $("photo-input").addEventListener("change", picked);
-  $("camera-input").addEventListener("change", picked);
+  for (const input of [$("photo-input"), $("camera-input")]) {
+    input.addEventListener("click", () => { picking = true; });
+    input.addEventListener("change", (event) => {
+      picking = false;
+      picked(event);
+    });
+    input.addEventListener("cancel", () => {
+      picking = false;
+      settleUpdate();
+    });
+  }
   window.addEventListener("pagehide", () => typing !== null && storeText());
   $("mic-choice").addEventListener("change", (event) => {
     saveMic(event.target.value);
@@ -1691,12 +1797,21 @@ function bind() {
       }
       app.hidden = null;
       listen();
+      updates.check();
+      settleUpdate();
     } else {
       app.hidden = Date.now();
       unlisten();
       if (typing !== null) storeText();
     }
   });
+  // A touch, a key, a scroll or the focus moving starts the wait for a
+  // quiet moment again.
+  for (const kind of ["pointerdown", "pointerup", "keydown", "focusin", "focusout"]) {
+    window.addEventListener(kind, settleUpdate, {capture: true, passive: true});
+  }
+  $("scroller").addEventListener("scroll", settleUpdate, {passive: true});
+  window.addEventListener("popstate", settleUpdate);
   let pending = null;
   new BroadcastChannel(queue.CHANNEL).addEventListener("message", () => {
     pending ??= setTimeout(() => {
@@ -1730,8 +1845,7 @@ async function start() {
   bind();
   watchPinches();
   prepareMeter();
-  navigator.serviceWorker?.register("/sw.js", {type: "module", scope: "/", updateViaCache: "none"})
-    .catch(() => {});
+  updates.watch(updateReady);
   navigator.storage?.persist?.().catch(() => {});
   if (launch.action === "type") $("text").focus();
   await Promise.all([settings, renderMics(), device]);

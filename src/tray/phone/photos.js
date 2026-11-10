@@ -47,6 +47,9 @@ function ask(message) {
   });
 }
 
+/** Whether the photo worker has work in hand. */
+export const working = () => waiting.size > 0;
+
 /** A new handle for a thumbnail. */
 export const handle = () => ++handles;
 
@@ -102,17 +105,20 @@ const REMOVE = 4;
 
 // The full-screen view
 
-let viewing = null; // {back: the element focus returns to}
+let shown = null; // {back: the element focus returns to}
 let zoom = null;
+
+/** Whether a photo is shown full screen. */
+export const viewing = () => shown !== null;
 
 function closeView() {
   const viewer = document.getElementById("viewer");
-  if (viewing === null) return;
+  if (shown === null) return;
   viewer.hidden = true;
   zoom.hide();
   document.getElementById("viewer-image").removeAttribute("src");
-  const {back} = viewing;
-  viewing = null;
+  const {back} = shown;
+  shown = null;
   requestAnimationFrame(() => setTimeout(() => back?.focus?.()));
 }
 
@@ -133,11 +139,11 @@ export function viewPhoto(url, name, from = null) {
     holdFocus(viewer);
     zoom = zoomer(viewer, image);
   }
-  if (viewing === null) history.pushState({photo: true}, "");
-  viewing ??= {back: document.activeElement};
+  if (shown === null) history.pushState({photo: true}, "");
+  shown ??= {back: document.activeElement};
   image.alt = name;
   viewer.setAttribute("aria-label", name);
   viewer.hidden = false;
   zoom.show(url, from);
-  requestAnimationFrame(() => setTimeout(() => viewing !== null && close.focus()));
+  requestAnimationFrame(() => setTimeout(() => shown !== null && close.focus()));
 }
