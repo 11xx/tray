@@ -284,8 +284,10 @@ The screen, top to bottom:
   with its state, and Retry and Discard for one the service refused or holds differently.
   Its heading counts the captures that need a decision, or else those waiting. It shows
   under the composer, so its coming and going moves nothing above it.
-- **Recent**: the 20 newest open notes, each on two lines: its first line or what stands in
-  for it, such as "(transcribing)" or "(2 photos)", then its time, what it holds (its
+- **Recent**: the 20 newest open notes, each with an edge down its left in its state's
+  colour, yellow while open, green once filed or done and grey once discarded. A note shows
+  its first line, or what stands in for it, such as "(transcribing)" or "(2 photos)", over
+  as much as two lines, cut short with an ellipsis; then its time, what it holds (its
   recordings' lengths and its photos' count, "text", or the source for others),
   destination, targets and triage note, cut to the line, and its state. Tapping a note opens
   it in place to its whole text, each recording's transcript and its photos, with its date
@@ -337,7 +339,9 @@ and screen readers. The recording meter holds still when the phone asks for redu
 or dark, and the other two keep to one. While Theme is System or Dark, **Dark style** offers
 Standard and Black, which draws the dark look on a black page, for OLED screens, whose black
 pixels are off. A choice applies at once, as does the phone turning dark while Theme is
-System, and the phone remembers it: the app opens in it, with no light flash first. The
+System, and the phone remembers it: the app opens in it, with no light flash first. Notes
+are square paper, and the controls round pills. In light, a yellow edge has a thin dark line
+along its inner side, so it stands out against white; dark and black need none. The
 camera's viewfinder takes the same look; a photo shown whole stays on a dark ground. The
 installed app's splash screen is light whatever the choice, as the app's manifest cannot
 follow a setting. The typeface is Cantarell, under the SIL Open Font

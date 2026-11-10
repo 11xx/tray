@@ -4,6 +4,12 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.9
 
+- The phone app takes on its new look. The page is a deeper grey green, notes are square
+  paper with an edge in their state's colour, yellow while open, and the buttons are slimmer
+  pills with darker outlines that still take a full finger's tap. In light, the yellow edge
+  has a thin dark line beside it so it can be seen. A note in Recent shows two lines of its
+  text before it is cut, an opened note reads in more widely spaced lines, the recording
+  timer is smaller, and the microphone choice in Settings ends in a down arrow.
 - The phone app's Settings choose its look. **Theme** is System, which follows the phone's
   light or dark, Light or Dark; while it can be dark, **Dark style** is Standard or Black, a
   black page for OLED screens. A choice applies at once and is remembered, the app opens in it

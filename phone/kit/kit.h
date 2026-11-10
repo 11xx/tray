@@ -300,6 +300,7 @@ enum kit_color {
     KIT_PAPER, KIT_SLIP, KIT_INK, KIT_QUIET, KIT_STEEL, KIT_ON_STEEL, KIT_TALLY, KIT_ON_TALLY,
     KIT_AMBER, KIT_CANARY, KIT_RULE, KIT_FOCUS,
     KIT_SELECTION, /* translucent, over selected text, which shows through it */
+    KIT_ON_AMBER, KIT_KEY, /* the keyline beside a canary edge, clear where it is not drawn */
     KIT_COLORS
 };
 

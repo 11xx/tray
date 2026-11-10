@@ -14,7 +14,7 @@ from test_kit import APPEARANCES, WIDTH, palettes, run, state
 
 THEME_KEY, STYLE_KEY = "tray.theme", "tray.dark-style"
 # The light paper, as the page's computed style writes it.
-LIGHT_PAPER = "rgb(240, 243, 239)"
+LIGHT_PAPER = "rgb(231, 236, 232)"
 # The page's appearance and ground at its first frame, painted before the
 # module is, and the background of the module's first layout.
 FIRST = r"""
@@ -65,10 +65,11 @@ def contrast(a, b):
 # What the screen draws on what, by skin role, and the least contrast WCAG
 # AA asks of it: 4.5 for text, 3 for large text (bold 19 px and over: the
 # headings, Record, Stop and the timer) and for the graphics that carry
-# meaning, an icon, a filled control, the meter or the focus ring. Edges of
-# controls that their words already name, the rules between rows, and the
-# state marks beside the state's own word carry nothing of their own, and
-# are not counted.
+# meaning, an icon, a control's outline or fill, a note's state edge, the
+# meter or the focus ring. Two pairs the design accepts below 3 are left
+# out: rule, which only divides rows and outlines a Send that has nothing
+# to send, its word quiet; and a slip on the paper, found by its text and
+# its edge, not by its fill.
 TEXT, LARGE = 4.5, 3.0
 PAIRS = [
     ("ink", "paper", TEXT),  # headings, the For row, the Settings' values
@@ -80,18 +81,29 @@ PAIRS = [
     ("on-steel", "steel", TEXT),  # a picked destination or choice, Handled on
     ("tally", "paper", TEXT),  # the status line's failure
     ("amber", "slip", TEXT),  # a queue entry's problem
+    ("on-amber", "amber", TEXT),  # words on amber
     ("on-tally", "tally", LARGE),  # the timer and Stop while recording
     ("paper", "quiet", LARGE),  # Saving
     ("on-steel", "steel", LARGE),  # Record
-    ("steel", "paper", LARGE),  # a picked destination's or choice's fill
+    ("steel", "paper", LARGE),  # a picked control's fill, a filed or done edge
     ("steel", "slip", LARGE),  # Link on, a picked choice in its row
     ("tally", "paper", LARGE),  # the record bar while recording
     ("ink", "slip", LARGE),  # the tools' and a photo's remove icons
-    ("quiet", "paper", LARGE),  # the meta line's icons
+    ("quiet", "paper", LARGE),  # icons, outlines and a discarded edge on the page
+    ("quiet", "slip", LARGE),  # outlines and a discarded edge on a slip
+    ("amber", "paper", LARGE),  # a queue entry's problem edge
     ("on-tally", "tally", LARGE),  # the meter and the hold's fuse
     ("focus", "paper", LARGE),  # the focus ring
     ("focus", "slip", LARGE),
 ]
+# The open edge: canary, which light cannot see on its paper or slip, so
+# there a keyline in the key carries it, found against both and bounding
+# the canary; dark and black draw canary alone.
+OPEN_EDGE = {
+    "light": [("key", "slip"), ("key", "paper"), ("key", "canary")],
+    "dark": [("canary", "slip"), ("canary", "paper")],
+    "black": [("canary", "slip"), ("canary", "paper")],
+}
 
 
 def test_black_is_dark_on_a_black_page(node):
@@ -111,12 +123,17 @@ def test_black_is_dark_on_a_black_page(node):
 def test_every_pair_the_appearance_draws_meets_aa(node, appearance):
     """Each text and graphic pair the screen draws, from the skin's own
     values in the module, meets WCAG AA in the appearance: 4.5 to 1 for
-    text, 3 to 1 for large text and meaningful graphics. Rejects a skin row
-    whose colours drift below what a reader needs."""
+    text, 3 to 1 for large text and meaningful graphics, the open edge
+    included, by its keyline where it has one. Rejects a skin row whose
+    colours drift below what a reader needs, and an open edge no one can
+    find."""
     colours = palettes(node)[appearance]
+    pairs = PAIRS + [(fg, bg, LARGE) for fg, bg in OPEN_EDGE[appearance]]
+    clear = [(fg, bg) for fg, bg, _ in pairs if None in (colours[fg], colours[bg])]
+    assert clear == []
     short = [
         (fg, bg, round(contrast(colours[fg], colours[bg]), 2), least)
-        for fg, bg, least in PAIRS
+        for fg, bg, least in pairs
         if contrast(colours[fg], colours[bg]) < least
     ]
     assert short == []
@@ -290,8 +307,8 @@ def test_the_first_frame_of_a_dark_app_is_not_light(phone, look):
     the app's modules run, which shows light first."""
     p = opened(phone, "dark", "black" if look == "black" else "standard")
     first = p.browser.evaluate("window.__first")
-    paper = {"dark": "rgb(19, 32, 27)", "black": "rgb(0, 0, 0)"}[look]
-    layout = {"dark": 0x13201BFF, "black": 0x000000FF}[look]
+    paper = {"dark": "rgb(15, 26, 22)", "black": "rgb(0, 0, 0)"}[look]
+    layout = {"dark": 0x0F1A16FF, "black": 0x000000FF}[look]
     seen = (first.get("background"), first.get("appearance"), first.get("layout"))
     assert seen == (paper, look, layout)
     assert paper != LIGHT_PAPER
@@ -313,7 +330,7 @@ def test_a_choice_repaints_at_once_and_survives_a_reload(phone):
     p.press("Settings")
     choose(p, "Dark")
     assert p.browser.evaluate(SHOWN)["appearance"] == "dark"
-    assert pixel(p) == "#13201b"
+    assert pixel(p) == "#0f1a16"
     choose(p, "Black")
     assert p.browser.evaluate(SHOWN)["appearance"] == "black"
     assert pixel(p) == "#000000"
@@ -331,7 +348,7 @@ def test_a_choice_repaints_at_once_and_survives_a_reload(phone):
     assert checked == ["Dark", "Black"]
     choose(p, "Light")
     assert p.browser.evaluate(SHOWN)["appearance"] == "light"
-    assert pixel(p) == "#f0f3ef"
+    assert pixel(p) == "#e7ece8"
     assert p.browser.evaluate(f"!{control('Black')}") is True
 
 
@@ -341,20 +358,20 @@ def test_a_phone_turning_dark_repaints_an_app_that_follows_it(phone):
     Rejects an appearance read once at load."""
     p = opened(phone, "system", "black")
     p.browser.evaluate("window.__kept = true")
-    assert pixel(p) == "#f0f3ef"
+    assert pixel(p) == "#e7ece8"
     scheme(p, True)
     frames(p)
     assert p.browser.evaluate(SHOWN)["appearance"] == "black"
     assert pixel(p) == "#000000"
     scheme(p, False)
     frames(p)
-    assert pixel(p) == "#f0f3ef"
+    assert pixel(p) == "#e7ece8"
     p.press("Settings")
     choose(p, "Light")
     scheme(p, True)
     frames(p)
     assert p.browser.evaluate(SHOWN)["appearance"] == "light"
-    assert pixel(p) == "#f0f3ef"
+    assert pixel(p) == "#e7ece8"
     assert p.browser.evaluate("window.__kept") is True
 
 

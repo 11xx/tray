@@ -627,7 +627,7 @@ APPEARANCES = {"light": 0, "dark": 1, "black": 1 | 8192}  # their kit_flags
 
 def palettes(node):
     """The module's colours in each appearance, as {appearance: {role:
-    "#rrggbb"}}, by kit_color's order."""
+    "#rrggbb"}}, by kit_color's order, None for one that is clear."""
     roles = [
         "paper",
         "slip",
@@ -642,6 +642,8 @@ def palettes(node):
         "rule",
         "focus",
         "selection",
+        "on-amber",
+        "key",
     ]
     records = run(
         node,
@@ -652,7 +654,10 @@ def palettes(node):
         ],
     )
     return {
-        name: {role: f"#{c >> 8:06x}" for role, c in zip(roles, r["palette"])}
+        name: {
+            role: f"#{c >> 8:06x}" if c & 0xFF else None
+            for role, c in zip(roles, r["palette"])
+        }
         for name, r in zip(APPEARANCES, records)
     }
 

@@ -183,12 +183,16 @@ def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     end = lines[2].split()[1]
     x1, y1, last = word_at(p, end, first["y"] + 2 * first["h"] - 1)
     assert last["y"] == first["y"] + 2 * first["h"], (first, last)
-    width = p.browser.evaluate(
-        "(() => { const c = new OffscreenCanvas(1, 1).getContext('2d');"
-        " c.font = '400 17px Tray, sans-serif';"
-        f" return c.measureText({json.dumps(end)}).width; }})()"
+    start, width = (
+        p.browser.evaluate(
+            "(() => { const c = new OffscreenCanvas(1, 1).getContext('2d');"
+            " c.font = '400 17px Tray, sans-serif';"
+            f" return c.measureText({json.dumps(word)}).width; }})()"
+        )
+        for word in ("oat", end)
     )
-    start_x, end_x = x0 - 0.45 * width, x1 + 0.45 * width
+    # From the first word's start to the last's end, each by its own width.
+    start_x, end_x = x0 - 0.45 * start, x1 + 0.45 * width
     mouse(p, "mousePressed", start_x, y0)
     for k in range(1, 11):
         at = k / 10

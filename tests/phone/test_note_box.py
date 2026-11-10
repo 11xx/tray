@@ -69,11 +69,11 @@ def test_the_tools_lie_along_the_box_foot_clear_of_the_field(phone):
     tools = [rect(p, control(name)) for name in TOOLS]
     for tool in tools:
         assert inside(tool), (tool, box)
-        assert tool["y"] + tool["h"] == box["y"] + box["h"] - 2  # on the frame
+        assert tool["y"] + tool["h"] == box["y"] + box["h"] - 1  # on the frame
         assert tool["y"] >= field["y"] + field["h"], (tool, field)
         assert tool["h"] >= 48
     assert [t["x"] for t in tools] == sorted(t["x"] for t in tools)
-    assert tools[0]["x"] == box["x"] + 2
+    assert tools[0]["x"] == box["x"] + 5  # past the room for the open edge
     for name in TOOLS:
         hit = p.browser.evaluate(
             f"(() => {{ const [x, y] = {json.dumps(middle(p, name))};"
@@ -127,7 +127,7 @@ def test_the_box_grows_a_line_at_a_time_then_scrolls_and_shrinks_when_cleared(
     assert sends == [h - LEAST for h in heights], sends
     assert scrolls == [False] * 6 + [True, True], scrolls
     field = rect(p, FIELD)
-    assert field["h"] == MOST - 2 - 48 - 2
+    assert field["h"] == MOST - 1 - 48 - 1
     p.press("Send")
     p.browser.wait_for(f"{FIELD}.value === ''", what="the note sent")
     assert box_height(p) == LEAST

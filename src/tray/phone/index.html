@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#f0f3ef">
+<meta name="theme-color" content="#e7ece8">
 <script>
 // The appearance before the first paint, as state.js's appearance resolves
 // it from the Theme and Dark style kept on the phone, so a dark page never
@@ -14,7 +14,7 @@
   const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   const look = !dark ? "light" : localStorage.getItem("tray.dark-style") === "black" ? "black" : "dark";
   document.documentElement.dataset.appearance = look;
-  document.querySelector('meta[name="theme-color"]').content = {light: "#f0f3ef", dark: "#13201b", black: "#000000"}[look];
+  document.querySelector('meta[name="theme-color"]').content = {light: "#e7ece8", dark: "#0f1a16", black: "#000000"}[look];
 })();
 </script>
 <title>Tray</title>
