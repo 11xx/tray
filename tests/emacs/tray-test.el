@@ -524,5 +524,59 @@ Rejects an error for a missing program."
     (should (equal (tray-test--with-messages (tray-version))
                    (list (format "tray.el %s" tray-package-version))))))
 
+;;;; Photo orientation
+
+(defun tray-test--photo-shown (name)
+  "Return the image the read view shows for the fixture photo NAME.
+Images count as displayable, so the image spec is built in batch Emacs too."
+  (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t))
+            ((symbol-function 'image-type-available-p) (lambda (_) t)))
+    (with-temp-buffer
+      (tray-view--image
+       (list (cons 'path (expand-file-name (concat "fixtures/" name)
+                                           tray-test--dir))))
+      (let ((shown (get-text-property (point-min) 'display)))
+        (should (eq (car-safe shown) 'image))
+        (cdr shown)))))
+
+(defun tray-test--photo-transform (name)
+  "Return the photo NAME as shown: (ROTATION FLIP MAX-WIDTH MAX-HEIGHT)."
+  (let ((image (tray-test--photo-shown name)))
+    (list (plist-get image :rotation)
+          (plist-get image :flip)
+          (plist-get image :max-width)
+          (plist-get image :max-height))))
+
+(ert-deftest tray-test-photo-turned-by-its-orientation ()
+  "A JPEG tagged to turn 90 degrees clockwise, big-endian as Pillow and
+many cameras write it, or 270 little-endian, shows turned so, fitting
+600 by 800 before the quarter turn so it still shows within 800 by 600.
+Rejects a photo shown sideways for want of `:rotation', a big-endian tag
+lost by reading its two-byte value as four, and a turned photo fitted
+to unswapped sides."
+  (should (equal (tray-test--photo-transform "photo-orientation-6.jpg")
+                 '(90 nil 600 800)))
+  (should (equal (tray-test--photo-transform "photo-orientation-8.jpg")
+                 '(270 nil 600 800))))
+
+(ert-deftest tray-test-photo-mirrored-by-its-orientation ()
+  "A JPEG tagged orientation 5, a quarter turn and a mirror, shows turned
+90 degrees and flipped.  Rejects a mirrored orientation shown unmirrored
+or turned the wrong way."
+  (should (equal (tray-test--photo-transform "photo-orientation-5.jpg")
+                 '(90 t 600 800))))
+
+(ert-deftest tray-test-photo-upright-unturned ()
+  "A JPEG tagged upright, one without Exif and a PNG show unturned at 800
+by 600.  Rejects a rotation or flip added to a photo that needs none."
+  (dolist (name '("photo-orientation-1.jpg" "photo-no-exif.jpg" "photo.png"))
+    (should (equal (tray-test--photo-transform name) '(nil nil 800 600)))))
+
+(ert-deftest tray-test-photo-unparsable-exif-shows ()
+  "A JPEG whose Exif cannot be parsed shows unturned, with no error.
+Rejects the read view failing on the parser's `exif-error'."
+  (should (equal (tray-test--photo-transform "photo-broken-exif.jpg")
+                 '(nil nil 800 600))))
+
 (provide 'tray-test)
 ;;; tray-test.el ends here
