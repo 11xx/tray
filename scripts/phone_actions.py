@@ -24,7 +24,8 @@ own. Each action runs REPEAT times:
   its shutter and its closing, and a note of text and two photos sent;
 - the note box's: a keystroke on the text's last line, one that starts a
   line and grows the box, Send of a note that grew it to its most, which
-  shrinks it, and Photo tapped;
+  shrinks it, alone and with two photos, Photo tapped, and the page
+  scrolled to Settings under a box grown to its most;
 - the recording's ticks: every task while a recording runs;
 - Show older items, on a page of its own whose first page is full;
 - this device's, on a page of their own: Undo of a note still queued and
@@ -372,6 +373,13 @@ def actions(phone, run, photo):
             browser.evaluate(f"{button('Remove photo')}.click()")
             time.sleep(0.3)
 
+    def grown():
+        """The note box grown to its most, the field not focused, and the
+        page at its top."""
+        field_at(six)()
+        browser.evaluate("document.getElementById('text').blur()")
+        at_top()
+
     def found(name):
         def setup():
             reveal(browser, name)
@@ -427,7 +435,14 @@ def actions(phone, run, photo):
         ("type on the line", field_at(four), key("a")),
         ("type a line that grows the box", field_at(four), key("\nline 5")),
         ("send a grown note", field_at(six), press("Send")),
+        (
+            "send a grown note with photos",
+            lambda: (remove_all(), field_at(six)(), photos(2)()),
+            press("Send"),
+        ),
         ("tap Photo", picker, press("Add photos")),
+        ("scroll with a grown box", grown, scroll(settings)),
+        ("scroll back with a grown box", nothing, scroll(0)),
         ("open the transcribed note", found(TRANSCRIBED), press(TRANSCRIBED)),
         ("close the transcribed note", found(TRANSCRIBED), press(TRANSCRIBED)),
         (
