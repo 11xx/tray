@@ -543,10 +543,11 @@ INTERACTIVE = {
 def test_every_control_has_an_accessible_name(phone):
     """Every control in the accessibility tree has a role and a name: each
     destination, the record control, the note field, Send, the failed
-    notice's Retry, a queue entry's Discard, the microphone picker and each
-    choice of Photos and Theme, with no control that shows or hides the
-    settings. Rejects controls a screen reader cannot find or announce,
-    such as one drawn on the canvas alone."""
+    notice's Retry, a failed queue entry, which opens to why it failed and
+    its Discard, the microphone picker and each choice of Photos and Theme,
+    with no control that shows or hides the settings. Rejects controls a
+    screen reader cannot find or announce, such as one drawn on the canvas
+    alone, and a failed note whose reason a screen reader never hears."""
     p = phone()
     p.open()
     p.browser.evaluate(
@@ -575,7 +576,7 @@ def test_every_control_has_an_accessible_name(phone):
         ("textbox", "Note"),
         ("button", "Send"),
         ("button", "Retry"),
-        ("button", "Discard x"),
+        ("button", "x"),
         ("combobox", "Microphone"),
         ("radio", "Smaller"),
         ("radio", "Original"),
@@ -585,6 +586,16 @@ def test_every_control_has_an_accessible_name(phone):
     ]:
         assert expected in controls, (expected, controls)
     assert not [name for _, name in controls if name == "Settings"], controls
+    p.press("x")
+    p.browser.wait_for(f"!!{control('Discard this note')}", what="the note opened")
+    nodes = p.browser.call("Accessibility.getFullAXTree")["nodes"]
+    heard = {
+        (node.get("role", {}).get("value"), node.get("name", {}).get("value", ""))
+        for node in nodes
+        if not node.get("ignored")
+    }
+    assert ("button", "Discard this note") in heard
+    assert [name for _, name in heard if name == "Refused for the test."], heard
 
 
 @pytest.mark.parametrize("path", ["/", "/share?text=x"])

@@ -258,7 +258,12 @@ The screen, top to bottom:
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
   as a slip with what it is (its first line, or "Recording" and its length) and its
   state: amber and "waiting" or "sending", red and "failed" for one the service refused
-  or holds differently, with the reason on a line of its own and **Discard**.
+  or holds differently. A slip carries no button and no reason; the notice above the
+  dock says when the phone is offline. Tapping a failed slip opens it in place as a note
+  opens, with a red edge: its text, its recordings by their labels and its photos, as the
+  phone holds them, then what it holds, its destination and "failed", and why it failed,
+  as a sentence such as "The note is too large for the service.", with **Discard** at the
+  left of its foot row, which takes it out of the queue, and **Close** at the right.
 - The notes: the 20 newest open notes under the day they arrived ("Today", "Yesterday", or
   the date). An open note is a white slip with a yellow edge; a filed, done or discarded
   one lies flat on the page with a green or grey edge and a rule along its foot, its state
@@ -318,8 +323,10 @@ It holds everything that makes a note:
   says so and the note stays as it is. An upload on its way is let finish first, so a note
   is never both back in the composer and open on the service. Otherwise, while any capture
   failed, a red notice says how many notes were not sent and offers **Retry**, which sends
-  every failed one again; a refused or conflicting note is never retried on its own, so the
-  notice stays until nothing has failed. Otherwise the notice says what the screen does
+  again every failed one the service may yet take; a failed note is never retried on its
+  own, so the notice stays until nothing has failed. While none of them can go, as the
+  service refused each note itself, Retry gives way and the notice says "1 note cannot be
+  sent" over "Open it to discard it" (see Queue). Otherwise the notice says what the screen does
   not show, an error in red or work under way such as "Undoing" in dark; and offline, a
   thin dark line says notes wait on the phone. A screen reader also hears the routine news
   the notice leaves out, such as "Photo added".
@@ -435,8 +442,13 @@ on the next attempt without the parts before it. A note leaves the queue only wh
 receipt carries the digest of the manifest sent.
 Uploads run when the app opens, when the phone comes back online, after each capture, and
 through Background Sync while the app is closed. A capture the service holds differently
-under its ID is marked `conflict`, and one it refuses is marked `refused` with the reason;
-both stay until retried or discarded. Anything else, an unreachable service included, is
+under its ID is marked `conflict`, and one it refuses is marked `refused` with the answer's
+status and the service's message; both stay until retried or discarded. Retry cannot
+send a note the service refused for what the note is: malformed or with text too long
+(400), another note under its ID (409), too large (413), or a recording or photo of a type
+it does not take (415). Any other refusal, of the login, of the rate or from something
+between the phone and the service, concerns what may change, and Retry sends that note
+again. Anything else, an unreachable service included, is
 tried again later, each note on its own. The app opens from the phone's own copy, offline
 too, and an updated app shows from the next open.
 

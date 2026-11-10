@@ -56,18 +56,68 @@ async function message(response) {
   return answer?.error ?? `HTTP ${response.status}`;
 }
 
-// Records what a refused answer makes of the entry; true when it may still go.
+// Records what a refused answer makes of the entry, its status with the
+// service's message; true when it may still go.
 async function refused(entry, response) {
-  if (response.status === 409) {
-    await update(entry.id, {state: "conflict", error: await message(response)});
+  const {status} = response;
+  if (status === 409) {
+    await update(entry.id, {state: "conflict", status, error: await message(response)});
     return false;
   }
-  if (response.status >= 400 && response.status < 500 && response.status !== 422) {
-    await update(entry.id, {state: "refused", error: await message(response)});
+  if (status >= 400 && status < 500 && status !== 422) {
+    await update(entry.id, {state: "refused", status, error: await message(response)});
     return false;
   }
   await update(entry.id, {error: await message(response)});
   return true;
+}
+
+// Which failed notes Retry can cure. Retry sends the same blobs and the
+// same manifest again, so a refusal of the note itself is answered the same
+// way every time: 400, its manifest or a blob malformed or its text too
+// long; 409, another note under its ID; 413, a blob or the manifest too
+// large; 415, a blob not of a type the service takes. Every other refusal
+// concerns something that may change between attempts: the login (401,
+// 403, 407), the time or the rate (408, 429), or a refusal the service
+// itself never gives this app's requests (404, 405, 411), so something
+// between the phone and the service gave it. A refused note that recorded
+// no status may be either, and is taken to be curable.
+const FOR_GOOD = new Set([400, 409, 413, 415]);
+
+/** Whether ENTRY failed: the service refused it, and it goes again only by
+ *  Retry. */
+export const failed = (entry) => entry.state === "conflict" || entry.state === "refused";
+
+/** Whether Retry may yet send the failed ENTRY. */
+export const curable = (entry) => entry.state === "refused" && !FOR_GOOD.has(entry.status);
+
+const TOO_LARGE = "The note is too large for the service.";
+const REASONS = {
+  401: "The service did not accept this phone's login.",
+  403: "The service did not accept this phone's login.",
+  404: "The service at this address does not take notes.",
+  405: "The service at this address does not take notes.",
+  407: "The service did not accept this phone's login.",
+  408: "The service did not answer in time.",
+  409: "The service holds a different note under the same ID.",
+  411: "The service could not read this note.",
+  413: TOO_LARGE,
+  415: "The service does not take this kind of recording or photo.",
+  429: "The service is busy.",
+};
+
+/** Why the failed ENTRY failed, as a sentence: by its status, a 400 for a
+ *  text past the service's limit as too large; else, for a status no
+ *  sentence covers, the service's own message, or that the service
+ *  refused the note when it gave none. */
+export function reason(entry) {
+  const status = entry.state === "conflict" ? 409 : entry.status;
+  const said = entry.error ?? "";
+  if (status === 400) return /exceeds/.test(said) ? TOO_LARGE : "The service could not read this note.";
+  if (REASONS[status]) return REASONS[status];
+  if (!said || /^HTTP \d+$/.test(said)) return "The service refused the note.";
+  const sentence = said[0].toUpperCase() + said.slice(1);
+  return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`;
 }
 
 const ok = (response) => response.status === 200 || response.status === 201;

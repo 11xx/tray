@@ -170,10 +170,11 @@ def test_the_head_counts_the_open_notes(node):
 def test_the_queue_lies_as_slips_with_their_words(node):
     """Captures waiting to upload are slips under "Waiting to upload", a
     heading and a list in the mirror: amber edged with "waiting" or
-    "sending", tally edged with "failed" and the reason on its own line,
-    with Discard. A recording alone shows its length as its text. Rejects
-    a recording's slip with an empty line, and a failed slip told from a
-    waiting one by its words alone."""
+    "sending", tally edged with "failed", each with its state word alone
+    and no button: a failed slip is itself the control that opens it. A
+    recording alone shows its length as its text. Rejects a recording's
+    slip with an empty line, a failed slip told from a waiting one by its
+    words alone, and a reason or a Discard on the row."""
     queue = [
         {"what": "Measure the gap", "when": "4:08 PM", "state": "ready", "photos": 2},
         {
@@ -187,7 +188,7 @@ def test_the_queue_lies_as_slips_with_their_words(node):
             "what": "Ask the surveyor",
             "when": "4:12 PM",
             "state": "refused",
-            "error": "too large",
+            "error": "The note is too large for the service.",
         },
     ]
     [frame] = run(
@@ -199,7 +200,7 @@ def test_the_queue_lies_as_slips_with_their_words(node):
     assert [n["name"] for n in items] == [
         "Measure the gap, 4:08 PM, waiting",
         "Recording 0:31, 4:10 PM, for arc, sending",
-        "Ask the surveyor, 4:12 PM, failed: too large",
+        "Ask the surveyor, 4:12 PM, failed",
     ]
     for item, colour, word in zip(
         items, (AMBER, AMBER, TALLY), ("waiting", "sending", "failed")
@@ -208,10 +209,12 @@ def test_the_queue_lies_as_slips_with_their_words(node):
         assert word in texts_in(frame["content"]["commands"], item)
         assert drawn(frame, word)["color"] == colour
     assert "Recording 0:31" in texts_in(frame["content"]["commands"], items[1])
-    reason = drawn(frame, "too large")
-    assert reason["color"] == TALLY and reason["y"] > drawn(frame, "failed")["y"]
-    assert node_named(frame, "Discard Ask the surveyor")["role"] == 2
-    assert not [n for n in frame["tree"] if n["name"].startswith("Retry ")]
+    assert "The note is too large for the service." not in texts_in(
+        frame["content"]["commands"]
+    )
+    held = [frame["tree"].index(item) for item in items]
+    controls = [n["name"] for n in frame["tree"] if n["parent"] in held]
+    assert controls == ["Ask the surveyor"]
 
 
 def test_the_empty_tray_with_handled_off_and_on(node):
@@ -270,8 +273,8 @@ def test_one_notice_at_a_time_above_the_dock(node):
     failed = {
         "what": "x",
         "when": "4:12 PM",
-        "state": "conflict",
-        "error": "a different note",
+        "state": "failed",
+        "error": "The service is busy.",
     }
     ready = {"what": "y", "when": "4:13 PM", "state": "ready"}
     calm, offline, one, two = run(
@@ -285,7 +288,7 @@ def test_one_notice_at_a_time_above_the_dock(node):
             {"layout": WIDTH},
             {
                 "state": state(
-                    flags=LOADED, queue=[failed, {**failed, "state": "refused"}]
+                    flags=LOADED, queue=[failed, {**failed, "state": "failed"}]
                 )
             },
             {"layout": WIDTH},

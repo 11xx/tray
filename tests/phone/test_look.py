@@ -102,7 +102,7 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     """Slips, the note box, an opened note and photos have square corners,
     while every framed control is a pill whose radius is half its height.
     Rejects rounded paper, and controls with corners of their own."""
-    queue = [{"what": "x", "when": "12:03", "state": "refused", "error": "too large"}]
+    queue = [{"what": "x", "when": "12:03", "state": "failed", "error": "too large"}]
     recent = [{"text": "a note", "when": "12:00", "state": "open", "photos": 2}]
     view = state(
         queue=queue,
@@ -136,7 +136,7 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     assert len(images) == 3 and all(c["radius"] == 0 for c in images)
     for name, part in (
         ("Retry", "dock"),
-        ("Discard x", "content"),
+        ("Close", "content"),
         ("Show handled notes", "content"),
         ("Send", "dock"),
     ):
@@ -160,7 +160,7 @@ def test_a_pill_is_drawn_40_tall_in_a_48_target(node, name, part):
     pill drawn in it is 40 px tall and centred on it. Rejects a target cut
     down to the drawn pill, under the least a finger needs, and a pill
     drawn as tall as its target."""
-    queue = [{"what": "x", "when": "12:03", "state": "refused", "error": "too large"}]
+    queue = [{"what": "x", "when": "12:03", "state": "failed", "error": "too large"}]
     recent = [{"text": "a note", "when": "12:00", "state": "open"}]
     [frame] = run(
         node,

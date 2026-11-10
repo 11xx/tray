@@ -282,8 +282,8 @@ enum kit_control {
     KIT_DO_DESTINATION = 1, /* row: the destination's index */
     KIT_DO_RECORD = 2,      /* start or stop recording */
     KIT_DO_SEND = 3,        /* send the note */
-    KIT_DO_RETRY = 4,       /* send every queue entry that failed again */
-    KIT_DO_DISCARD = 5,     /* row: the queue entry */
+    KIT_DO_RETRY = 4,       /* send again every queue entry that failed and may yet go */
+    KIT_DO_DISCARD = 5,     /* row: the queue entry to take out of the queue */
     KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
     KIT_DO_OLDER = 8,       /* fetch the next older page of recent */
     KIT_DO_HANDLED = 9,     /* show handled items in recent, or only open ones again */
@@ -291,7 +291,8 @@ enum kit_control {
     KIT_DO_PHOTO = 11,      /* pick photos to join the composer */
     KIT_DO_CAMERA = 12,     /* open the camera's viewfinder */
     KIT_DO_REMOVE = 13,     /* row: the composer's part to take out of it */
-    KIT_DO_VIEW = 14,       /* row: the recent row; at: its photo to show full screen */
+    KIT_DO_VIEW = 14,       /* row: the opened note's recent row, or its queue entry;
+                               at: its photo to show full screen */
     KIT_DO_ORIGINALS = 15,  /* row: the photos' size chosen, 0 Smaller, encoded on the
                                phone, 1 Original, kept as taken */
     KIT_DO_UNDO = 16,       /* undo what status says just happened */
@@ -300,6 +301,7 @@ enum kit_control {
     KIT_DO_DROP = 19,       /* stop the recording running and keep nothing of it */
     KIT_DO_THEME = 20,      /* row: the Theme chosen, 0 System, 1 Light, 2 Dark */
     KIT_DO_DARK_STYLE = 21, /* row: the Dark style chosen, 0 Standard, 1 Black */
+    KIT_DO_ENTRY = 22,      /* row: the failed queue entry to show whole, or to fold again */
 };
 
 /* Colours, by kit_palette's index. */
@@ -382,17 +384,19 @@ enum kit_microphone {
     KIT_MIC_OTHER = 4,       /* an input the browser names */
 };
 
-/* A queue entry's state: recording, waiting, being sent, or failed, as the
- * service holds a different note under its ID or refused it. A failed entry
- * is sent again only when asked to (KIT_DO_RETRY). */
-enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
+/* A queue entry's state: recording, waiting, being sent, or failed. A
+ * failed entry is sent again only when asked to (KIT_DO_RETRY), and only
+ * while the service may yet take it: FAILED when it may, as what it
+ * refused may change, REFUSED when it refused the note itself and would
+ * again. */
+enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_FAILED = 2,
                        KIT_QUEUE_REFUSED = 3, KIT_QUEUE_SENDING = 4 };
 
 typedef struct kit_queue_row { /* 48 bytes */
     kit_text what;             /*  0: the note's text's first line, or empty */
     kit_text when;             /*  8: the capture time, as the host formats it */
     kit_text hint;             /* 16 */
-    kit_text error;            /* 24: the last failed attempt, or why it was refused */
+    kit_text error;            /* 24: why it failed, as a sentence, or empty */
     uint32_t recordings;       /* 32: its recordings */
     uint32_t state;            /* 36: kit_queue_state */
     int32_t duration;          /* 40: its recordings' whole seconds, or -1 */
@@ -497,7 +501,9 @@ typedef struct tray_state {
                                                           went: "2 photos, for garden" */
     double undo_at;                            /*  14136: now_ms() when Undo was offered */
     uint32_t undo_for;                         /*  14144: ms from then that it lasts */
-    uint32_t reserved;                         /*  14148 */
+    int32_t entry;                             /*  14148: the failed queue entry shown
+                                                          whole, or -1; the expanded
+                                                          row's fields describe it then */
     char pool[KIT_POOL];                       /*  14152 */
 } tray_state;                                  /* 112456 bytes */
 
@@ -533,6 +539,7 @@ KIT_CHECK(label, 14080);
 KIT_CHECK(photo_shapes, 14088);
 KIT_CHECK(receipt, 14120);
 KIT_CHECK(undo_at, 14136);
+KIT_CHECK(entry, 14148);
 KIT_CHECK(pool, 14152);
 _Static_assert(sizeof(tray_state) == 112456, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");

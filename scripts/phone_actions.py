@@ -16,8 +16,8 @@ own. Each action runs REPEAT times:
   light again, a destination picked and unpicked, a note closed and
   opened, a note whose recording has a transcript of about 450 words
   opened and closed, and one with three photos, Handled pressed and
-  released, a queue entry added, the failed ones retried and one
-  discarded, a note sent, a live update (an item written to the store),
+  released, a queue entry added, the failed ones retried, a failed one
+  opened, and one discarded from its opened note, a note sent, a live update (an item written to the store),
   and a recording started and stopped;
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
@@ -255,7 +255,7 @@ def actions(phone, run, photo):
         )
 
     def refused():
-        """A queue entry the service refused, with Retry and its Discard."""
+        """A queue entry the service refused, with Retry, its slip folded."""
         browser.evaluate(
             f"""(async () => {{
                  const id = '20261108T1400{run:02d}Z-perf';
@@ -265,7 +265,17 @@ def actions(phone, run, photo):
                  await window.__queue.update(id, {{state: 'refused', error: 'too large'}});
                }})()"""
         )
-        browser.wait_for(f"!!{button('Discard ' + entry)}", what="the refused entry")
+        browser.wait_for(f"!!{button('Retry')}", what="the refused entry")
+        if browser.evaluate(f"!!{button('Discard this note')}"):
+            browser.evaluate(f"{button(entry)}.click()")
+            browser.wait_for(f"!{button('Discard this note')}", what="the entry folded")
+        time.sleep(0.3)
+
+    def opened_entry():
+        """The refused queue entry opened, with its Discard."""
+        refused()
+        browser.evaluate(f"{button(entry)}.click()")
+        browser.wait_for(f"!!{button('Discard this note')}", what="the entry opened")
         time.sleep(0.3)
 
     def retry():
@@ -431,7 +441,8 @@ def actions(phone, run, photo):
         ("hide handled notes", nothing, press("Show handled notes")),
         ("add a queue entry", nothing, queue_entry),
         ("retry a queue entry", refused, retry),
-        ("discard a queue entry", refused, press("Discard " + entry)),
+        ("open a failed queue entry", refused, press(entry)),
+        ("discard a queue entry", opened_entry, press("Discard this note")),
         ("send a note", typed, press("Send")),
         ("a live update", nothing, live),
         ("start recording", nothing, lambda: browser.evaluate(click_record("Start"))),

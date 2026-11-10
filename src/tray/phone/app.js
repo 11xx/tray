@@ -1,11 +1,11 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a destination, Record, Send,
-// Link, Photo, Camera, a part's remove, Retry for every capture that failed,
-// a failed capture's Discard,
-// a recent row or one of its photos, Discard or Restore on an opened row,
-// Undo, Handled, Show older items, or a setting: Photos, Theme or Dark
-// style. The settings are kept on the phone.
+// Link, Photo, Camera, a part's remove, Retry for every capture that failed
+// and may yet go, a failed capture, a recent row or one of their photos,
+// Discard on an opened capture, Discard or Restore on an opened row, Undo,
+// Handled, Show older items, or a setting: Photos, Theme or Dark style. The
+// settings are kept on the phone.
 //
 // The composer is the note being written: the note field's text and the
 // parts it holds, photos and, while Link is on, recordings. It is kept in
@@ -23,6 +23,12 @@
 // the open list, and an opened row that leaves the list closes. It holds
 // every item fetched, however many pages of them; the screen builds only
 // the rows near the viewport. At rest nothing else runs.
+//
+// A failed capture opens as a recent row does, one note open at a time:
+// its text, its recordings and its photos as the phone holds them, why it
+// failed, and Discard, which takes it out of the queue. The notice above
+// the dock offers Retry while any failed capture may yet go (upload.js's
+// curable), and else says to open them to discard them.
 //
 // This device acts on its own notes alone: an opened row offers Discard
 // when its note is open and this device sent it, and Restore when this
@@ -68,7 +74,7 @@ import * as photos from "./photos.js";
 import * as queue from "./queue.js";
 import {PHONE_CHOICE, Recording, choices, chosenMic, inputs, prepareMeter, saveMic} from "./record.js";
 import {ATTACHMENTS, FLAGS, MICROPHONES, MODES} from "./state.js";
-import {drain, exclusive} from "./upload.js";
+import {curable, drain, exclusive, failed, reason} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
@@ -83,7 +89,7 @@ const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, di
                            instance_label: ""};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
-      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21;
+      DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22;
 const DEVICE_SCHEMA = "tray-device/1";
 // How long a press lasts before it is a hold, not a tap: Android's own
 // long-press timeout.
@@ -159,6 +165,9 @@ const app = {
   loadingOlder: false,
   offline: false,
   expanded: null,
+  // The failed queue entry shown whole, by ID, or null; while one is, no
+  // recent row is.
+  entry: null,
   // Bodies fetched this session by item ID: {body, generation}.
   bodies: new Map(),
   // Recent photos' thumbnails by blob: the handle, 0 while it is made.
@@ -292,6 +301,19 @@ function opened(item) {
   };
 }
 
+// What the failed queue ENTRY shows opened, as opened() does for an item:
+// what the phone holds of it, its photos by their blobs' digests.
+function entryOpened(entry) {
+  const audio = entry.parts.filter((part) => part.kind === "audio");
+  const images = entry.parts.filter((part) => part.kind === "image");
+  return {
+    body: entry.text ?? "",
+    recordings: audio.map((part) => ({transcript: "", duration: part.duration, state: "none"})),
+    photos: images.map((part) => part.sha256),
+    shapes: images.map((part) => (part.width && part.height ? part.height / part.width : 0)),
+  };
+}
+
 // What ITEM's opened row offers this device: "discard", "restore", or
 // null, "elsewhere" for an open note another device or a client sent.
 function offerOf(item) {
@@ -320,7 +342,9 @@ function view() {
   if (app.showHandled) flags |= FLAGS.showHandled;
   const recent = app.recent ?? [];
   const expanded = recent.findIndex((item) => item.id === app.expanded);
-  const fetched = app.bodies.get(app.expanded);
+  const entries = queued();
+  const entry = entries.findIndex((held) => held.id === app.entry);
+  const fetched = entry >= 0 ? entryOpened(entries[entry]) : app.bodies.get(app.expanded);
   return {
     flags,
     modes: (linked() ? MODES.linked : 0) | (app.originals ? MODES.originals : 0) |
@@ -347,21 +371,23 @@ function view() {
     version: shownVersion(app.settings.version),
     label: app.settings.instance_label,
     openCount: app.openCount,
-    queue: queued().map((entry) => {
-      const audio = entry.parts.filter((part) => part.kind === "audio");
+    queue: entries.map((held) => {
+      const audio = held.parts.filter((part) => part.kind === "audio");
       return {
-        what: firstLine(entry.text ?? ""),
-        when: when(entry.created),
-        hint: entry.hint,
-        error: entry.error,
+        what: firstLine(held.text ?? ""),
+        when: when(held.created),
+        hint: held.hint,
+        error: failed(held) ? reason(held) : "",
         recordings: audio.length,
-        photos: entry.parts.length - audio.length,
-        state: entry.id === app.sending ? "sending" : entry.state,
+        photos: held.parts.length - audio.length,
+        state: held.id === app.sending ? "sending" : failed(held) ? (curable(held) ? "failed" : "refused")
+          : held.state,
         duration: audio.length ? audio.reduce((sum, part) => sum + (part.duration ?? 0), 0) : null,
       };
     }),
+    entry,
     expanded,
-    stamp: expanded >= 0 ? stamp(recent[expanded].created) : "",
+    stamp: entry >= 0 ? stamp(entries[entry].created) : expanded >= 0 ? stamp(recent[expanded].created) : "",
     body: fetched?.body ?? "",
     recordings: fetched?.recordings ?? [],
     photos: (fetched?.photos ?? []).map((blob) => app.thumbs.get(blob) ?? 0),
@@ -1054,6 +1080,8 @@ async function renderQueue() {
   if (entries.length < entriesKnown) renderRecent();
   entriesKnown = entries.length;
   app.entries = entries;
+  // The opened entry folds once it has left the queue, or is failed no more.
+  if (app.entry !== null && !entries.some((entry) => entry.id === app.entry && failed(entry))) app.entry = null;
   followReceipt();
   render();
 }
@@ -1153,9 +1181,9 @@ async function showOlder() {
 }
 
 // The thumbnails of the photos whose blobs are BLOBS, made one at a time
-// in the photo worker from the service's copy; the oldest kept go once
-// more than THUMBS_KEPT are.
-async function loadThumbs(blobs) {
+// in the photo worker from SOURCE(blob), the service's copy unless given;
+// the oldest kept go once more than THUMBS_KEPT are.
+async function loadThumbs(blobs, source = (blob) => `/blobs/${blob}`) {
   for (const blob of blobs) {
     if (app.thumbs.has(blob)) {
       const image = app.thumbs.get(blob);
@@ -1166,7 +1194,7 @@ async function loadThumbs(blobs) {
     app.thumbs.set(blob, 0);
     try {
       const image = photos.handle();
-      const thumb = await photos.thumbAt(`/blobs/${blob}`);
+      const thumb = await photos.thumbAt(source(blob));
       app.shapes.set(blob, thumb.height / thumb.width);
       app.host.addImage(image, thumb);
       app.thumbs.set(blob, image);
@@ -1176,7 +1204,8 @@ async function loadThumbs(blobs) {
     }
     render();
   }
-  const shown = new Set(app.bodies.get(app.expanded)?.photos ?? []);
+  const entry = app.entries.find((held) => held.id === app.entry);
+  const shown = new Set(entry ? entryOpened(entry).photos : app.bodies.get(app.expanded)?.photos ?? []);
   for (const [blob, image] of app.thumbs) {
     if (app.thumbs.size <= THUMBS_KEPT) break;
     if (shown.has(blob) || image === 0) continue;
@@ -1186,7 +1215,21 @@ async function loadThumbs(blobs) {
   }
 }
 
+// The address the opened failed entry's photo is shown from, while it is.
+let entryPhoto = null;
+
+// Shows photo INDEX of the opened note full screen: the opened entry's, or
+// recent row ROW's.
 function viewPhoto(row, index) {
+  const entry = app.entries.find((held) => held.id === app.entry);
+  if (entry) {
+    const images = entry.parts.filter((part) => part.kind === "image");
+    if (index >= images.length) return;
+    if (entryPhoto) URL.revokeObjectURL(entryPhoto);
+    entryPhoto = URL.createObjectURL(images[index].blob);
+    photos.viewPhoto(entryPhoto, `Photo ${index + 1} of ${images.length}`);
+    return;
+  }
   const item = app.recent?.[row];
   const blobs = item ? app.bodies.get(item.id)?.photos ?? [] : [];
   if (index < blobs.length) photos.viewPhoto(`/blobs/${blobs[index]}`, `Photo ${index + 1} of ${blobs.length}`);
@@ -1234,10 +1277,25 @@ function toggle(row) {
   const item = app.recent?.[row];
   if (!item) return;
   app.expanded = app.expanded === item.id ? null : item.id;
+  app.entry = null;
   render();
   // The body is asked for in a task of its own, so the tap's ends sooner.
   const opened = app.expanded;
   if (opened) setTimeout(() => loadBody(opened));
+}
+
+// The failed queue entry at ROW opened, or folded again; its photos'
+// thumbnails are made from the phone's copies.
+function toggleEntry(row) {
+  const entry = queued()[row];
+  if (!entry || !failed(entry)) return;
+  app.entry = app.entry === entry.id ? null : entry.id;
+  app.expanded = null;
+  render();
+  if (app.entry) {
+    const images = new Map(entry.parts.filter((part) => part.kind === "image").map((part) => [part.sha256, part.blob]));
+    setTimeout(() => loadThumbs([...images.keys()], (blob) => images.get(blob)));
+  }
 }
 
 // Something changed, or may have: fetch the list and the opened row again,
@@ -1354,15 +1412,20 @@ async function act(action, first, held = 0) {
       render();
       break;
     case RETRY:
-      for (const failed of app.entries) {
-        if (failed.state === "conflict" || failed.state === "refused") {
-          await queue.update(failed.id, {state: "ready", error: null});
-        }
+      for (const held of app.entries) {
+        if (failed(held) && curable(held)) await queue.update(held.id, {state: "ready", status: null, error: null});
       }
       await upload();
       break;
     case DISCARD:
-      if (entry) await queue.remove(entry.id);
+      if (entry) {
+        await queue.remove(entry.id);
+        announce("Note discarded");
+        await renderQueue();
+      }
+      break;
+    case ENTRY:
+      toggleEntry(row);
       break;
     case EXPAND:
       toggle(first + row);

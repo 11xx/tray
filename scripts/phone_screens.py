@@ -38,14 +38,17 @@ line are where each screen puts them. The screens:
   handled notes lying flat over Settings;
 - the-keyboard-open: three lines typed with the note field focused and the
   viewport shortened by a 300 px keyboard, as the keyboard leaves it;
-- the-upload-queue: a note the service refused, with the notice and
-  Retry, a recording sending, and a note with two photos waiting its turn,
-  over the pile;
+- the-upload-queue: a note the service refused as too large, which Retry
+  cannot send, with the notice saying so, a recording sending, and a note
+  with two photos waiting its turn, over the pile;
 - an-empty-tray-handled-off: no open notes, Handled off;
 - an-empty-tray-handled-on: no open notes, Handled on, the handled notes
   by day;
-- send-failed: a recording the service refused, at the top of the pile,
-  with the notice and Retry;
+- send-failed: a recording the service refused for the phone's login, at
+  the top of the pile, with the notice and Retry;
+- a-failed-note-opened: a note of text and two photos the service refused
+  as too large, opened, scrolled to its foot: why it failed, Discard and
+  Close;
 - offline: two notes sent with the service unreachable, waiting at the top
   of the pile, under the Offline notice;
 - transcription-failed: an opened note whose first recording was not
@@ -813,7 +816,7 @@ def the_upload_queue(s):
     (refused,) = s.queued()
     s.evaluate(
         f"""import('/queue.js').then((q) => q.update({json.dumps(refused["id"])},
-             {{state: 'refused', error: 'the manifest exceeds 1 MiB'}}))"""
+             {{state: 'refused', status: 413, error: 'the manifest exceeds 1 MiB'}}))"""
     )
     # Each note's manifest is held unanswered: the upload sending the
     # recording holds, and the note after it waits its turn.
@@ -860,10 +863,44 @@ def send_failed(s):
     (entry,) = s.queued()
     s.evaluate(
         f"""import('/queue.js').then((q) => q.update({json.dumps(entry["id"])},
-             {{state: 'refused', error: {json.dumps(f"a blob exceeds {MAX_BLOB // 2**20} MiB")}}}))"""
+             {{state: 'refused', status: 403, error: 'a login from allowed_logins is required'}}))"""
     )
     # Retry shows once the receipt has left the notice's place.
     s.wait(f"!!{control('Retry')}", what="Retry", timeout=10)
+
+
+REFUSED = "Plot plan for the spring beds, with the photos from the walk"
+
+
+def a_failed_note_opened(s):
+    s.open(PILE)
+    s.phone.proxy.fail_puts = True
+    s.type(REFUSED)
+    s.photos("rows", "tall")
+    s.press_exactly("garden")
+    s.press_exactly("Send")
+    s.wait(
+        "import('/queue.js').then((q) => q.list()).then((es) => es.length === 1"
+        " && es[0].state === 'ready' && es[0].error)",
+        what="the note waiting",
+    )
+    (entry,) = s.queued()
+    s.evaluate(
+        f"""import('/queue.js').then((q) => q.update({json.dumps(entry["id"])},
+             {{state: 'refused', status: 413,
+               error: {json.dumps(f"a blob exceeds {MAX_BLOB // 2**20} MiB")}}}))"""
+    )
+    # The notice shows once the receipt has left its place.
+    s.wait(
+        "[...document.querySelectorAll('#tree p')].some((e) =>"
+        " e.textContent.startsWith('1 note cannot be sent'))",
+        what="the notice",
+        timeout=10,
+    )
+    s.press(REFUSED)
+    s.wait(f"!!{control('Discard this note')}", what="the note opened")
+    time.sleep(2)
+    s.show_foot()
 
 
 def offline(s):
@@ -999,6 +1036,7 @@ SCREENS = [
     Design("an-empty-tray-handled-off", an_empty_tray_handled_off),
     Design("an-empty-tray-handled-on", an_empty_tray_handled_on),
     Design("send-failed", send_failed, {"undo_seconds": 2}),
+    Design("a-failed-note-opened", a_failed_note_opened, {"undo_seconds": 2}),
     Design("offline", offline, {"undo_seconds": 2}),
     Design("transcription-failed", transcription_failed),
     Design(

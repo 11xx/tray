@@ -761,7 +761,7 @@ def test_one_notice_at_a_time_the_receipt_first(node):
     """The notice slot holds one notice: the receipt over the failed
     captures' notice, which is over the offline notice. Rejects a receipt
     hidden by failed captures, and offline shown over a failure."""
-    failed = {"what": "x", "when": "4:12 PM", "state": "conflict", "error": "no"}
+    failed = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "no"}
     all_three, two, one = run(
         node,
         [

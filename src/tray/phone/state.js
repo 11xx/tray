@@ -36,7 +36,9 @@ export function appearance(theme, style, phoneDark) {
 export const appearanceFlags = (look) => (look === "light" ? 0 : FLAGS.dark | (look === "black" ? FLAGS.black : 0));
 // The kind of microphone chosen in the settings, by record.js's kind.
 export const MICROPHONES = {phone: 0, bluetooth: 1, wired: 2, usb: 3, other: 4};
-export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3, sending: 4};
+// A queue entry's state (kit_queue_state): failed, when Retry may yet send
+// it, and refused, when the service refused the note itself.
+export const QUEUE_STATES = {recording: 0, ready: 1, failed: 2, refused: 3, sending: 4};
 // A recent row's marks (kit_row_marks): it heads its day, and that heading
 // follows a row.
 export const ROW_MARKS = {day: 1, afterRow: 2};
@@ -57,7 +59,8 @@ const AT = {
   recentBefore: 13580, recentAfter: 13584, modes: 13588, attachmentCount: 13592, attachments: 13596,
   recordingCount: 13852, recordings: 13856, photoCount: 13984, photos: 13988, microphone: 14052,
   offer: 14056, holdAt: 14060, holdFor: 14064, openCount: 14068, version: 14072, label: 14080,
-  photoShapes: 14088, receipt: 14120, receiptMeta: 14128, undoAt: 14136, undoFor: 14144, pool: 14152,
+  photoShapes: 14088, receipt: 14120, receiptMeta: 14128, undoAt: 14136, undoFor: 14144, entry: 14148,
+  pool: 14152,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 96, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -109,7 +112,9 @@ function itemHash(id) {
  *   with undoAt, when it was offered, in ms on now_ms's clock, and undoFor,
  *   how long from then it lasts,
  *   queue: [{what, when, hint, error, recordings, photos, state,
- *            duration}], where voice: true stands for one recording,
+ *            duration}], where voice: true stands for one recording, and
+ *   ERROR is why a failed entry failed,
+ *   entry, the failed queue entry shown whole or -1,
  *   attachments: [{kind: "audio" | "image", image, duration}], the
  *   composer's parts, IMAGE a thumbnail's handle,
  *   recent: [{id, text, when, source, duration, hint, state, targets,
@@ -118,13 +123,14 @@ function itemHash(id) {
  *   recentFirst, the list's row it starts at, recentTotal, the list's rows
  *   in all, and recentBefore and recentAfter, the heights of the rows
  *   before and after it, which default to the window being the list,
- *   expanded, the window's row shown whole or -1, and for it body, stamp,
+ *   expanded, the window's row shown whole or -1, and for it, or for the
+ *   entry shown whole, body, stamp,
  *   bodyState ("shown", "loading" or "failed"), recordings: [{transcript,
  *   duration, state}] and photos, its thumbnails' handles, 0 for one not
  *   held yet, with shapes, each photo's height over its width, or 0 for
  *   one not known, and offer, what it offers to change: "discard",
  *   "restore", or none, "elsewhere" for an open note another device
- *   sent}. Every short detail is written first. The expanded row's
+ *   sent}. Every short detail is written first. The opened note's
  *  targets and note, up to WHOLE bytes each, then its body and its
  *  transcripts take the next BODY bytes; a text cut there is shown as
  *  cut. Free text (a row's words, error, targets and note) is cut to LONG
@@ -164,7 +170,6 @@ export function writeState(memory, address, view) {
   data.setUint32(AT.holdFor, view.holdFor ?? 0, true);
   data.setFloat64(AT.undoAt, view.undoAt ?? 0, true);
   data.setUint32(AT.undoFor, view.undoFor ?? 0, true);
-  data.setUint32(AT.undoFor + 4, 0, true);
   const destinations = (view.destinations ?? []).slice(0, DESTINATIONS);
   data.setUint32(AT.destinationCount, destinations.length, true);
   destinations.forEach((name, i) => text(AT.destinations + 8 * i, name));
@@ -176,7 +181,9 @@ export function writeState(memory, address, view) {
   data.setUint32(AT.openCount, view.openCount ?? 0, true);
   data.setUint32(AT.statusError, view.statusError ? 1 : 0, true);
   const queue = (view.queue ?? []).slice(0, QUEUE);
+  const entry = view.entry ?? -1;
   data.setUint32(AT.queueCount, queue.length, true);
+  data.setInt32(AT.entry, entry >= 0 && entry < queue.length ? entry : -1, true);
   queue.forEach((row, i) => {
     const at = AT.queue + QUEUE_ROW * i;
     long(at, row.what);
@@ -200,6 +207,8 @@ export function writeState(memory, address, view) {
   const recent = (view.recent ?? []).slice(0, RECENT);
   const expanded = view.expanded ?? -1;
   const shown = expanded >= 0 && expanded < recent.length ? expanded : -1;
+  // A note is opened: the expanded row, or the entry shown whole.
+  const opened = shown >= 0 || (entry >= 0 && entry < queue.length);
   const whole = [];
   data.setUint32(AT.recentCount, recent.length, true);
   data.setInt32(AT.expanded, shown, true);
@@ -220,10 +229,10 @@ export function writeState(memory, address, view) {
     data.setUint32(at + 88, row.marks ?? 0, true);
     data.setUint32(at + 92, 0, true);
   });
-  text(AT.stamp, shown >= 0 ? view.stamp : "");
+  text(AT.stamp, opened ? view.stamp : "");
   data.setUint32(AT.offer, shown >= 0 ? OFFERS[view.offer] ?? 0 : 0, true);
-  const recordings = shown >= 0 ? (view.recordings ?? []).slice(0, RECORDINGS) : [];
-  const photos = shown >= 0 ? (view.photos ?? []).slice(0, PHOTOS) : [];
+  const recordings = opened ? (view.recordings ?? []).slice(0, RECORDINGS) : [];
+  const photos = opened ? (view.photos ?? []).slice(0, PHOTOS) : [];
   data.setUint32(AT.recordingCount, recordings.length, true);
   data.setUint32(AT.photoCount, photos.length, true);
   photos.forEach((handle, i) => {
@@ -242,7 +251,7 @@ export function writeState(memory, address, view) {
     const read = put(offset, cut ? "" : whole, Math.max(0, allowance - used));
     if (!cut && read < whole.length) cut = true;
   };
-  room(AT.body, shown >= 0 ? view.body : "");
+  room(AT.body, opened ? view.body : "");
   recordings.forEach((recording, i) => {
     const at = AT.recordings + RECORDING * i;
     room(at, recording.transcript);

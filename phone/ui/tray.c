@@ -561,17 +561,20 @@ static void note_box(float width, int32_t parent) {
 
 static uint32_t queue_count(void) { return S->queue_count < KIT_QUEUE ? S->queue_count : KIT_QUEUE; }
 
-/* A queue entry failed: the service holds a different note under its ID, or
- * refused it. It is sent again only by Retry. */
-static bool failed(uint32_t st) { return st == KIT_QUEUE_CONFLICT || st == KIT_QUEUE_REFUSED; }
+/* A queue entry failed: it is sent again only by Retry, and only while the
+ * service may yet take it (KIT_QUEUE_FAILED). */
+static bool failed(uint32_t st) { return st == KIT_QUEUE_FAILED || st == KIT_QUEUE_REFUSED; }
 
-static uint32_t failed_count(void) {
+/* How many queue entries are in state ST. */
+static uint32_t count_of(uint32_t st) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < queue_count(); i++) {
-        n += failed(S->queue[i].state);
+        n += S->queue[i].state == st;
     }
     return n;
 }
+
+static uint32_t failed_count(void) { return count_of(KIT_QUEUE_FAILED) + count_of(KIT_QUEUE_REFUSED); }
 
 /* What the notice slot holds: the receipt while Undo is offered, else the
  * failed captures' notice while any capture has failed, else what the app
@@ -613,10 +616,12 @@ static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int
  * ink one. The receipt names what was sent in bold over what it held and
  * where it went, with Undo, and a line along its foot in paper that
  * shortens as the Undo window runs out; the failed captures' notice has
- * one Retry for every failed capture. Each is text in GROUP for a screen
- * reader. */
+ * one Retry for every failed capture, while any may yet go, and else says
+ * they cannot be sent and where to discard them. Each is text in GROUP for
+ * a screen reader. */
 static void notice(float width, int32_t group) {
     uint32_t kind = notice_kind(), n = failed_count();
+    bool retry = kind == FAILED && count_of(KIT_QUEUE_FAILED) > 0;
     if (kind == NO_NOTICE) {
         return;
     }
@@ -625,9 +630,11 @@ static void notice(float width, int32_t group) {
     Clay_String then = kind == RECEIPT ? text_of(S->receipt_meta) : (Clay_String){0};
     if (kind == FAILED) {
         scene_begin_string();
-        append_count(n, CLAY_STRING("note not sent"), CLAY_STRING("notes not sent"));
+        append_count(n, retry ? CLAY_STRING("note not sent") : CLAY_STRING("note cannot be sent"),
+                     retry ? CLAY_STRING("notes not sent") : CLAY_STRING("notes cannot be sent"));
         title = scene_end_string();
-        then = n == 1 ? CLAY_STRING("Tap Retry to send it") : CLAY_STRING("Tap Retry to send them");
+        then = retry ? (n == 1 ? CLAY_STRING("Tap Retry to send it") : CLAY_STRING("Tap Retry to send them"))
+                     : (n == 1 ? CLAY_STRING("Open it to discard it") : CLAY_STRING("Open them to discard them"));
     }
     scene_begin_string();
     scene_append_text(title);
@@ -650,7 +657,9 @@ static void notice(float width, int32_t group) {
                 scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, kind == SAID ? 2 : 1);
             } else {
                 two_lines(title, BASE.body, KIT_BOLD, then, fg, false, 0);
-                buttons(kind, back, ink, width, group);
+                if (kind == RECEIPT || retry) {
+                    buttons(kind, back, ink, width, group);
+                }
             }
         }
     }
@@ -700,14 +709,6 @@ static void heading(Clay_String title, Clay_ElementId id) {
     CLAY({.id = id}) {
         CLAY_TEXT(title, words(BASE.head, KIT_BOLD, tone(KIT_INK)));
     }
-}
-
-/* A button on a slip: LABEL in bold, framed in quiet, or STRONG in ink. */
-SHARED static void small_button(Clay_String label, Clay_String name, uint32_t action, int32_t parent, Clay_ElementId id,
-                         bool strong) {
-    scene_node(KIT_ROLE_BUTTON, 0, parent, action, name, id);
-    framed(id, CLAY_SIZING_FIT(88), pressed_tone(KIT_SLIP, scene_pressed() == action), strong ? KIT_INK : KIT_QUIET,
-           label, KIT_BOLD, strong ? KIT_INK : KIT_QUIET);
 }
 
 /* A heading over a run of the pile's slips, a day's or the queue's, TITLE in
@@ -812,84 +813,103 @@ static Clay_String queue_what(const kit_queue_row *q) {
     return scene_end_string();
 }
 
-/* Queue entry I as a slip of LIST: amber edged, and its word, while it waits
- * or is sent; tally edged once it failed, with Discard for a note the
- * service will not take. Its text, or what it holds, then its time, "text"
- * or its recordings' length and its photos, and its destination; the last
- * failed attempt, or why it was refused, on a line of its own. */
-static void queue_slip(uint32_t i, int32_t list) {
-    const kit_queue_row *q = &S->queue[i];
-    bool fail = failed(q->state), typed = q->what.length > 0;
-    uint32_t role = fail ? KIT_TALLY : KIT_AMBER;
-    Clay_String what = typed ? text_of(q->what) : queue_what(q), when = text_of(q->when), hint = text_of(q->hint);
-    Clay_String error = text_of(q->error);
-    Clay_String word = fail ? CLAY_STRING("failed") : q->state == KIT_QUEUE_SENDING ? CLAY_STRING("sending")
-                                                                                   : CLAY_STRING("waiting");
-    Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
+static const Clay_String FAILED_WORD = CLAY_STRING_CONST("failed");
+
+/* What queue entry Q's first line says: its text's, or what it holds. */
+static Clay_String queue_first(const kit_queue_row *q) { return q->what.length > 0 ? text_of(q->what) : queue_what(q); }
+
+/* Queue entry Q as one sentence, for its list item: WHAT, its time, its
+ * destination and its state's WORD. */
+static Clay_String queue_said(const kit_queue_row *q, Clay_String what, Clay_String word) {
+    Clay_String hint = text_of(q->hint);
     scene_begin_string();
     scene_append_text(what);
     scene_append_text(CLAY_STRING(", "));
-    scene_append_text(when);
+    scene_append_text(text_of(q->when));
     if (hint.length > 0) {
         scene_append_text(CLAY_STRING(", for "));
         scene_append_text(hint);
     }
     scene_append_text(CLAY_STRING(", "));
     scene_append_text(word);
-    if (error.length > 0) {
-        scene_append_text(CLAY_STRING(": "));
-        scene_append_text(error);
-    }
-    Clay_ElementId id = CLAY_IDI("queue-entry", i);
-    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, scene_end_string(), id);
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 0, BASE.slip_gap}}}) {
-        CLAY(slip_frame(id, true, false)) {
-            edge(role, BASE.edge, KIT_KEY);
-            slip_text(what, false, !typed && q->recordings == 1 && q->photos == 0);
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 2,
-                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                CLAY(meta_row()) {
-                    one_line(when, meta, false);
-                    if (typed && q->recordings == 0) {
-                        one_line(CLAY_STRING("text"), meta, false);
-                    }
-                    if (typed && q->recordings > 0 && q->duration >= 0) {
-                        scene_begin_string();
-                        clock_text((uint32_t)q->duration);
-                        marked(KIT_ICON_WAVE, scene_end_string());
-                    }
-                    if (typed && q->photos > 0) {
-                        marked_count(KIT_ICON_PHOTO, q->photos);
-                    }
-                    for_hint(hint, meta);
-                    state_word(word, role);
-                }
-                if (error.length > 0) {
-                    one_line(error, line(BASE.meta, KIT_BOLD, tone(role)), true);
-                }
+    return scene_end_string();
+}
+
+/* Queue entry Q's meta line: on its slip, WHEN, then what it holds that
+ * its first line does not say, "text", its recordings' length and its
+ * photos; opened, what it holds, "text" or its recordings and photos
+ * counted; then its destination, and its state's WORD in bold ROLE. */
+static void queue_meta(const kit_queue_row *q, Clay_String when, Clay_String word, uint32_t role) {
+    Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
+    bool slip = when.length > 0;
+    CLAY(meta_row()) {
+        if (slip) {
+            one_line(when, meta, false);
+        }
+        if (!slip || q->what.length > 0) {
+            if (q->recordings == 0 && (slip || q->photos == 0)) {
+                one_line(CLAY_STRING("text"), meta, false);
             }
-            if (fail) {
-                CLAY({.layout = {.padding = {0, 0, 8, 0}}}) {
+            if (q->recordings > 0) {
+                if (slip && q->duration >= 0) {
                     scene_begin_string();
-                    scene_append_text(CLAY_STRING("Discard "));
-                    scene_append_text(what);
-                    small_button(CLAY_STRING("Discard"), scene_end_string(), KIT_ACTION(KIT_DO_DISCARD, i), item,
-                                 CLAY_IDI("discard", i), false);
+                    clock_text((uint32_t)q->duration);
+                    marked(KIT_ICON_WAVE, scene_end_string());
+                } else {
+                    marked_count(KIT_ICON_WAVE, q->recordings);
                 }
             }
+            if (q->photos > 0) {
+                marked_count(KIT_ICON_PHOTO, q->photos);
+            }
+        }
+        for_hint(text_of(q->hint), meta);
+        state_word(word, role);
+    }
+}
+
+SHARED static void open_row(uint32_t i, int32_t list, bool queued);
+
+/* Queue entry I as a slip of LIST: amber edged, and its word, while it waits
+ * or is sent; tally edged once it failed, when the whole slip is the
+ * control that opens it, and why it failed shows opened. Its text, or what
+ * it holds, then its time, what else it holds and its destination. */
+static void queue_slip(uint32_t i, int32_t list) {
+    if (S->entry == (int32_t)i) {
+        open_row(i, list, true);
+        return;
+    }
+    const kit_queue_row *q = &S->queue[i];
+    bool fail = failed(q->state);
+    uint32_t role = fail ? KIT_TALLY : KIT_AMBER, action = KIT_ACTION(KIT_DO_ENTRY, i);
+    Clay_String what = queue_first(q);
+    Clay_String word = fail ? FAILED_WORD : q->state == KIT_QUEUE_SENDING ? CLAY_STRING("sending")
+                                                                          : CLAY_STRING("waiting");
+    Clay_ElementId id = CLAY_IDI("queue-entry", i);
+    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, queue_said(q, what, word), id);
+    if (fail) {
+        scene_node(KIT_ROLE_BUTTON, KIT_COLLAPSED, item, action, what, id);
+    }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                     .padding = {BASE.slip_margin, BASE.slip_margin, 0, BASE.slip_gap}}}) {
+        CLAY(slip_frame(id, true, fail && scene_pressed() == action)) {
+            edge(role, BASE.edge, KIT_KEY);
+            slip_text(what, false, q->what.length == 0 && q->recordings == 1 && q->photos == 0);
+            queue_meta(q, text_of(q->when), word, role);
         }
     }
 }
 
 /* The captures not yet received, at the top of the pile under their
- * heading, each a slip; a day's heading after them lies as far from their
- * last as from a row. */
+ * heading, each a slip, or the failed one opened across the screen; a day's
+ * heading after them lies as far from their last as from a row. */
 static void waiting(void) {
     Clay_String title = CLAY_STRING("Waiting to upload");
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                     .padding = {BASE.slip_margin, BASE.slip_margin, 0, BASE.day_gap - BASE.slip_gap},
-                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        pile_heading(title, 0, -1, CLAY_ID("waiting"));
+                     .padding = {0, 0, 0, BASE.day_gap - BASE.slip_gap}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {BASE.slip_margin, 0, 0, 0}}}) {
+            pile_heading(title, 0, -1, CLAY_ID("waiting"));
+        }
         Clay_ElementId id = CLAY_ID("queue");
         int32_t list = scene_node(KIT_ROLE_LIST, 0, -1, 0, title, id);
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
@@ -1158,8 +1178,9 @@ static const Clay_String NOT_TRANSCRIBED = CLAY_STRING_CONST("Not transcribed. T
 
 /* Recording K of the opened note's COUNT: its label, numbered when there
  * are several, "Recording 2 of 3, 0:42", over its transcript whole, or
- * what stands in for it. */
-static void transcript(uint32_t k, uint32_t count, int32_t item, float room) {
+ * what stands in for it; or, UNSENT, as the service never had it to
+ * transcribe, its label alone. */
+static void transcript(uint32_t k, uint32_t count, int32_t item, float room, bool unsent) {
     const kit_recording *r = &S->recordings[k];
     Clay_String text = text_of(r->transcript);
     scene_begin_string();
@@ -1176,7 +1197,7 @@ static void transcript(uint32_t k, uint32_t count, int32_t item, float room) {
     }
     Clay_String head = scene_end_string();
     bool failed = text.length == 0 && r->state == KIT_TRANSCRIPT_FAILED;
-    Clay_String stand_in = text.length > 0                         ? (Clay_String){0}
+    Clay_String stand_in = text.length > 0 || unsent               ? (Clay_String){0}
                            : failed                               ? NOT_TRANSCRIBED
                            : r->state == KIT_TRANSCRIPT_PENDING ? CLAY_STRING("(transcribing)")
                                                                 : CLAY_STRING("(no transcript)");
@@ -1194,7 +1215,7 @@ static void transcript(uint32_t k, uint32_t count, int32_t item, float room) {
         CLAY({.id = text_id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
             if (stand_in.length > 0) {
                 CLAY_TEXT(stand_in, words(failed ? BASE.meta : BASE.body, failed ? KIT_BOLD : KIT_REGULAR, tone(failed ? KIT_TALLY : KIT_QUIET)));
-            } else {
+            } else if (text.length > 0) {
                 wrapped(text, line(BASE.read, KIT_REGULAR, tone(KIT_INK)), room, 12, item, text);
             }
         }
@@ -1249,23 +1270,24 @@ static void photo_columns(uint32_t i, uint32_t count, int32_t item, float room) 
 
 /* The opened row I's foot row, BASE.touch tall under 8 more above it:
  * what it offers to change, at the left, Discard for this device's open
- * note, Restore for one this device discarded, or for a note sent from
- * elsewhere why it offers neither; and Close, filled with ink, at the
- * right. */
-static void note_actions(uint32_t i, int32_t item) {
+ * note or a failed QUEUED one, Restore for one this device discarded, or
+ * for a note sent from elsewhere why it offers neither; and Close, filled
+ * with ink, at the right. */
+static void note_actions(uint32_t i, int32_t item, bool queued) {
     Clay_ElementId row = CLAY_ID("note-actions");
     int32_t group = scene_node(KIT_ROLE_GROUP, 0, item, 0, CLAY_STRING("Actions"), row);
+    uint32_t offer = queued ? KIT_OFFER_DISCARD : S->offer;
     CLAY({.id = row, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 8, 0},
                                 .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        if (S->offer == KIT_OFFER_DISCARD || S->offer == KIT_OFFER_RESTORE) {
-            bool restore = S->offer == KIT_OFFER_RESTORE;
-            uint32_t action = KIT_ACTION(restore ? KIT_DO_RESTORE_NOTE : KIT_DO_DISCARD_NOTE, i);
+        if (offer == KIT_OFFER_DISCARD || offer == KIT_OFFER_RESTORE) {
+            bool restore = offer == KIT_OFFER_RESTORE;
+            uint32_t action = KIT_ACTION(restore ? KIT_DO_RESTORE_NOTE : queued ? KIT_DO_DISCARD : KIT_DO_DISCARD_NOTE, i);
             Clay_ElementId id = restore ? CLAY_ID("restore-note") : CLAY_ID("discard-note");
             scene_node(KIT_ROLE_BUTTON, 0, group, action,
                        restore ? CLAY_STRING("Restore this note") : CLAY_STRING("Discard this note"), id);
             framed(id, CLAY_SIZING_FIT(BASE.touch), pressed_tone(KIT_SLIP, scene_pressed() == action), KIT_QUIET,
                    restore ? CLAY_STRING("Restore") : CLAY_STRING("Discard"), KIT_BOLD, KIT_INK);
-        } else if (S->offer == KIT_OFFER_ELSEWHERE) {
+        } else if (offer == KIT_OFFER_ELSEWHERE) {
             Clay_String said = CLAY_STRING("Sent from another device");
             Clay_ElementId id = CLAY_ID("elsewhere");
             scene_node(KIT_ROLE_TEXT, 0, group, 0, said, id);
@@ -1274,7 +1296,7 @@ static void note_actions(uint32_t i, int32_t item) {
             }
         }
         CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0)}}}) {}
-        uint32_t action = KIT_ACTION_AT(KIT_DO_EXPAND, i, 1);
+        uint32_t action = KIT_ACTION_AT(queued ? KIT_DO_ENTRY : KIT_DO_EXPAND, i, 1);
         Clay_ElementId id = CLAY_ID("close-note");
         scene_node(KIT_ROLE_BUTTON, 0, group, action, CLAY_STRING("Close"), id);
         framed(id, CLAY_SIZING_FIT(BASE.touch), scene_pressed() == action ? faded(KIT_INK, 0.8f) : tone(KIT_INK),
@@ -1282,27 +1304,34 @@ static void note_actions(uint32_t i, int32_t item) {
     }
 }
 
-/* A row opened: a square slip across the screen, pulled out of the list,
- * its state's edge down its left. Its head, the date and time in full and
- * Close's cross, is the control that folds it again. Under it, in the
- * reading type, the note's whole text, each recording's transcript and
- * the photos; then its details, wrapped, and the foot row. The text, each
- * transcript, and the targets and the triage note at the foot can be
- * selected; the targets' and the note's nodes name nothing, as the item's
- * name says them. It is kept out of line, as the sections' layout it would
- * join is large enough that it costs the module a kilobyte there. */
-SHARED static void open_row(uint32_t i, int32_t list) {
-    const kit_recent_row *r = &S->recent[i];
+/* A row opened, recent row I of LIST, or with QUEUED the failed queue
+ * entry I: a square slip across the screen, pulled out of the list, its
+ * state's edge down its left, tally for the queued entry. Its head, the
+ * date and time in full and Close's cross, is the control that folds it
+ * again. Under it, in the reading type, the note's whole text, each
+ * recording's transcript and the photos; then its details, wrapped, why a
+ * queued entry failed, and the foot row. The text, each transcript, and
+ * the targets, the triage note and why it failed can be selected; the
+ * targets' and the note's nodes name nothing, as the item's name says
+ * them. It is kept out of line, as the sections' layout it would join is
+ * large enough that it costs the module a kilobyte there. */
+SHARED static void open_row(uint32_t i, int32_t list, bool queued) {
+    const kit_recent_row *r = queued ? NULL : &S->recent[i];
+    const kit_queue_row *q = queued ? &S->queue[i] : NULL;
     bool placeholder;
-    Clay_String first = first_of(r, &placeholder), stamp = text_of(S->stamp), body = text_of(S->body);
-    Clay_String note = text_of(r->note), st = text_of(r->state);
+    Clay_String first = queued ? queue_first(q) : first_of(r, &placeholder), stamp = text_of(S->stamp);
+    Clay_String body = text_of(S->body), when = stamp.length ? stamp : text_of(queued ? q->when : r->when);
     Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
     float room = width_now - BASE.open_edge - BASE.edge_gap - BASE.slip_right;
-    Clay_ElementId id = CLAY_IDI("recent-item", item_of(i)), head = CLAY_IDI("recent-head", item_of(i));
-    Clay_ElementId text = CLAY_IDI("recent-body", item_of(i));
-    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, stamp.length ? stamp : text_of(r->when)), id);
-    scene_position(item, S->recent_first + i + 1);
-    uint32_t action = KIT_ACTION(KIT_DO_EXPAND, i);
+    Clay_ElementId id = queued ? CLAY_IDI("queue-entry", i) : CLAY_IDI("recent-item", item_of(i));
+    Clay_ElementId head = queued ? CLAY_IDI("queue-head", i) : CLAY_IDI("recent-head", item_of(i));
+    Clay_ElementId text = queued ? CLAY_IDI("queue-body", i) : CLAY_IDI("recent-body", item_of(i));
+    int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, queued ? queue_said(q, first, FAILED_WORD) : details_said(r, when),
+                              id);
+    uint32_t action = KIT_ACTION(queued ? KIT_DO_ENTRY : KIT_DO_EXPAND, i);
+    if (!queued) {
+        scene_position(item, S->recent_first + i + 1);
+    }
     scene_node(KIT_ROLE_BUTTON, KIT_EXPANDED, item, action, first, head);
     bool pressed = scene_pressed() == action;
     uint32_t recordings = S->recording_count < KIT_RECORDINGS ? S->recording_count : KIT_RECORDINGS;
@@ -1320,11 +1349,11 @@ SHARED static void open_row(uint32_t i, int32_t list) {
                                    .padding = {BASE.open_edge + BASE.edge_gap, BASE.slip_right, 0, 14},
                                    .layoutDirection = CLAY_TOP_TO_BOTTOM},
               .backgroundColor = tone(KIT_SLIP)}) {
-            edge(state_mark(st), BASE.open_edge, KIT_KEY);
+            edge(queued ? KIT_TALLY : state_mark(text_of(r->state)), BASE.open_edge, KIT_KEY);
             CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.open_head)},
                                          .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
                   .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_SLIP, 0)}) {
-                one_line(stamp.length ? stamp : text_of(r->when), line(BASE.body, KIT_BOLD, tone(KIT_INK)), true);
+                one_line(when, line(BASE.body, KIT_BOLD, tone(KIT_INK)), true);
                 icon(KIT_ICON_REMOVE, BASE.icon, KIT_INK);
             }
             CLAY({.id = text, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
@@ -1336,7 +1365,7 @@ SHARED static void open_row(uint32_t i, int32_t list) {
                         wrapped(body, line(BASE.read, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
                     }
                     for (uint32_t k = 0; k < recordings; k++) {
-                        transcript(k, recordings, item, room);
+                        transcript(k, recordings, item, room, queued);
                     }
                     if (photos > 0) {
                         photo_columns(i, photos, item, room);
@@ -1349,14 +1378,23 @@ SHARED static void open_row(uint32_t i, int32_t list) {
             }
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 16, 0},
                              .childGap = 2, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                meta_line(r, (Clay_String){0});
-                if (r->targets.length > 0) {
-                    wrapped(targets_said(r), meta, room, 4, item, (Clay_String){0});
+                if (queued) {
+                    Clay_String why = text_of(q->error);
+                    queue_meta(q, (Clay_String){0}, FAILED_WORD, KIT_TALLY);
+                    if (why.length > 0) {
+                        wrapped(why, line(BASE.meta, KIT_BOLD, tone(KIT_TALLY)), room, 4, item, why);
+                    }
+                } else {
+                    Clay_String note = text_of(r->note);
+                    meta_line(r, (Clay_String){0});
+                    if (r->targets.length > 0) {
+                        wrapped(targets_said(r), meta, room, 4, item, (Clay_String){0});
+                    }
+                    if (note.length > 0) {
+                        wrapped(note, meta, room, 4, item, (Clay_String){0});
+                    }
                 }
-                if (note.length > 0) {
-                    wrapped(note, meta, room, 4, item, (Clay_String){0});
-                }
-                note_actions(i, item);
+                note_actions(i, item, queued);
             }
         }
     }
@@ -1496,7 +1534,7 @@ static void recent_row(uint32_t i) {
         }
     }
     if (open) {
-        open_row(i, KIT_SPAN);
+        open_row(i, KIT_SPAN, false);
         return;
     }
     folded_row(i, KIT_SPAN);
@@ -1701,6 +1739,21 @@ static uint64_t key_word(uint64_t key, uint32_t word) { return scene_key(key, &w
 /* Whether the pressed control is one of CONTROL's. */
 static bool pressing(uint32_t control) { return KIT_CONTROL(scene_pressed()) == control; }
 
+/* KEY with what the opened note shows, and which of its photos is pressed. */
+static uint64_t key_opened(uint64_t key) {
+    key = key_word(key_text(key_text(key, S->body), S->stamp), S->body_state);
+    key = key_word(key, S->recording_count);
+    for (uint32_t k = 0; k < S->recording_count && k < KIT_RECORDINGS; k++) {
+        const kit_recording *rec = &S->recordings[k];
+        key = key_word(key_word(key_text(key, rec->transcript), (uint32_t)rec->duration), rec->state);
+    }
+    key = key_word(key, S->photo_count);
+    for (uint32_t k = 0; k < S->photo_count && k < KIT_PHOTOS; k++) {
+        key = key_word(key_word(key, S->photos[k]), S->photo_shapes[k]);
+    }
+    return key_word(key, pressing(KIT_DO_VIEW) ? scene_pressed() & ~0xffu : 0);
+}
+
 kit_section ui_section_key(uint32_t i) {
     uint32_t kind = sections.kind[i];
     uint64_t key = key_word(14695981039346656037ULL, kind);
@@ -1714,7 +1767,13 @@ kit_section ui_section_key(uint32_t i) {
         key = key_word(key, S->queue_count);
         key = key_word(key, S->flags & (KIT_RECENT_LOADED | KIT_OFFLINE | KIT_SHOW_HANDLED));
         key = key_word(key_word(key, S->open_count), S->recent_total);
-        key = key_word(key, pressing(KIT_DO_HANDLED) || pressing(KIT_DO_DISCARD) ? scene_pressed() : 0);
+        key = key_word(key, (uint32_t)S->entry);
+        if (S->entry >= 0) {
+            key = key_opened(key);
+        }
+        key = key_word(key, pressing(KIT_DO_HANDLED) || pressing(KIT_DO_DISCARD) || pressing(KIT_DO_ENTRY)
+                                ? scene_pressed()
+                                : 0);
         break;
     case BEFORE:
         key = scene_key(key, &S->recent_before, sizeof S->recent_before);
@@ -1734,18 +1793,8 @@ kit_section ui_section_key(uint32_t i) {
         key = key_word(key_word(key_word(key, r->recordings), r->photos), r->marks);
         key = key_word(key_word(key, scene_pressed() == KIT_ACTION(KIT_DO_EXPAND, row)), has(KIT_SHOW_HANDLED));
         if (open) {
-            key = key_word(key_text(key_text(key, S->body), S->stamp), S->body_state);
-            key = key_word(key, S->recording_count);
-            for (uint32_t k = 0; k < S->recording_count && k < KIT_RECORDINGS; k++) {
-                const kit_recording *rec = &S->recordings[k];
-                key = key_word(key_word(key_text(key, rec->transcript), (uint32_t)rec->duration), rec->state);
-            }
-            key = key_word(key, S->photo_count);
-            for (uint32_t k = 0; k < S->photo_count && k < KIT_PHOTOS; k++) {
-                key = key_word(key_word(key, S->photos[k]), S->photo_shapes[k]);
-            }
+            key = key_opened(key);
             key = key_word(key, scene_pressed() == KIT_ACTION_AT(KIT_DO_EXPAND, row, 1));
-            key = key_word(key, pressing(KIT_DO_VIEW) ? scene_pressed() & ~0xffu : 0);
             key = key_word(key_word(key, S->offer), pressing(KIT_DO_DISCARD_NOTE) || pressing(KIT_DO_RESTORE_NOTE));
         }
         return (kit_section){key, row, S->recent_first + row + 1};

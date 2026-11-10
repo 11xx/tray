@@ -2,13 +2,14 @@
 // IndexedDB, shared by the page and the service worker.
 //
 // An entry is one note waiting for its receipt:
-//   {id, text, hint, created, device, parts, state, error, posted}
+//   {id, text, hint, created, device, parts, state, status, error, posted}
 // each part {kind: "audio" | "image", type, blob, sha256, size, duration,
 // width, height}, with state one of
 //   recording  a recording's chunks are still arriving in the chunks store;
 //   ready      waiting to upload (error holds the last failed attempt);
 //   conflict   the service holds a different note under this ID;
-//   refused    the service refused it (error holds why).
+//   refused    the service refused it (status holds the answer's status,
+//              and error the service's message).
 // device is this device's ID when the entry was queued, and posted is true
 // once its manifest went out without an answer, so the service may hold it.
 // A recording's chunks are written as they arrive, so a page that dies

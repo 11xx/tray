@@ -167,7 +167,7 @@ def test_the_notice_says_what_happened_and_offers_undo_first(node):
     Each grows the dock upward by its height and the gap, and moves nothing
     in it. Rejects a status drawn anywhere but the notice, a receipt the
     failed notice hides, and a notice that pushes the note box or Record."""
-    failed = {"what": "x", "when": "4:12 PM", "state": "conflict", "error": "no"}
+    failed = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "no"}
     long = "Could not queue: the phone's storage is full, so the note stays here " * 2
     calm, receipt, said, error = run(
         node,
@@ -250,8 +250,8 @@ def test_every_control_has_a_named_node(node):
     """Every control the module draws has a tree node with a button role
     and a name, and nothing else carries an action: each destination, the
     record bar, Send, the composer's tools and each part's remove, the
-    notice's one Retry for every failed entry and Discard of each, Handled,
-    an opened row's photos, and each choice of Photos, Theme and Dark style,
+    notice's one Retry for every failed entry and each failed slip, which
+    opens it, Handled, an opened row's photos, and each choice of Photos, Theme and Dark style,
     a radio, with Settings shown from the start as a heading, not a button.
     Rejects a control drawn on the canvas alone, and Settings shown or
     hidden by a control of its own."""
@@ -261,8 +261,8 @@ def test_every_control_has_a_named_node(node):
             "voice": True,
             "duration": 12,
             "when": "12:02",
-            "state": "conflict",
-            "error": "a different body",
+            "state": "failed",
+            "error": "The service is busy.",
         },
         {"what": "x", "when": "12:03", "state": "refused", "error": "too large"},
     ]
@@ -295,8 +295,8 @@ def test_every_control_has_a_named_node(node):
         (2, "Remove photo 1"),
         (2, "Remove photo 2"),
         (2, "Retry"),
-        (2, "Discard Recording 0:12"),
-        (2, "Discard x"),
+        (2, "Recording 0:12"),
+        (2, "x"),
         (3, "Show handled notes"),
         (2, "a note"),
         (2, "Photo 1 of 2"),
@@ -949,7 +949,8 @@ def test_the_waiting_heading_shows_only_while_something_waits(node):
     assert "Waiting to upload" in texts_in(one["content"]["commands"])
     assert node_named(one, "Waiting to upload", role=4)
     assert not [n for n in one["tree"] if "not sent" in n["name"]]
-    assert node_named(trouble, "1 note not sent. Tap Retry to send it")["role"] == 7
+    said = "1 note cannot be sent. Open it to discard it"
+    assert node_named(trouble, said)["role"] == 7
 
 
 def test_record_leaves_the_destination_to_its_chip(node):

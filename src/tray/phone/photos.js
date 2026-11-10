@@ -55,8 +55,10 @@ export const make = (file, keep) => ask({file, keep});
 /** The thumbnail of a part's photo BLOB. */
 export const thumbOf = async (held) => (await ask({held})).thumb;
 
-/** The thumbnail of the whole photo at URL, uncropped. */
-export const thumbAt = async (url) => (await ask({url, thumb: WHOLE, whole: true})).thumb;
+/** The thumbnail of the whole photo at the address SOURCE, or of the
+ *  photo Blob SOURCE, uncropped. */
+export const thumbAt = async (source) =>
+  (await ask({...(typeof source === "string" ? {url: source} : {held: source}), thumb: WHOLE, whole: true})).thumb;
 
 /** Holds keyboard focus inside DIALOG while it is shown: Tab from its
  *  last control goes to its first, and Shift Tab back. The page under it
