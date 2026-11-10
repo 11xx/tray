@@ -25,7 +25,7 @@ OLD = "2026.11.10a0.dev1+g" + "1" * 40
 NEW = "2026.11.10a0.dev2+g" + "2" * 40
 LATER = "2026.11.10a0.dev3+g" + "3" * 40
 LEGACY = Path(__file__).parents[1] / "fixtures" / "sw-tray-shell-6.js"
-# How long the page waits for a quiet moment to last, and some to spare.
+# How long the page waits for a quiet moment to last (app.js's QUIET).
 QUIET = 2.0
 # Counts the page's loads in the tab, a reload included.
 LOADS = "sessionStorage.setItem('loads', String(+(sessionStorage.getItem('loads') ?? 0) + 1));"
@@ -41,6 +41,19 @@ FETCHED = """Promise.all(%s.map(async (path) => {
   const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
   return [path, response.headers.get('Tray-Version'), hex];
 }))"""
+
+
+# Counts the page's asks for a new worker.
+CHECKS = """
+(() => {
+  window.__checks = 0;
+  const update = ServiceWorkerRegistration.prototype.update;
+  ServiceWorkerRegistration.prototype.update = function () {
+    window.__checks += 1;
+    return update.call(this);
+  };
+})();
+"""
 
 
 def page_modules():
@@ -143,18 +156,25 @@ def running(p, version, timeout=30):
 
 
 def test_an_open_app_finds_a_new_build_and_runs_it_whole_after_one_reload(phone):
-    """An open page whose stream names a build other than its own has its
-    worker download that build, and at a quiet moment reloads once into it:
-    its page, every module it runs and every shell file its worker answers
-    are the new build's, and the old build's cache is gone. Rejects an
-    update that shows only from the next open, and files refreshed one at
-    a time into the old build's cache."""
+    """An open page whose stream names a build other than its own asks the
+    browser for a new worker, which downloads that build, and at a quiet
+    moment the page reloads once into it: its page, every module it runs
+    and every shell file its worker answers are the new build's, and the
+    old build's cache is gone. Rejects an update left to the browser's own
+    schedule or the next open, and files refreshed one at a time into the
+    old build's cache."""
     p = phone()
+    p.inject(CHECKS)
     opened_on(p, OLD)
     runs_whole(p, OLD)
     assert caches(p) == [f"tray-shell-{OLD}"]
+    time.sleep(1)
+    asked = p.browser.evaluate("window.__checks")
     deploy(p, NEW)
     p.note("written as the service is deployed")
+    p.browser.wait_for(
+        f"window.__checks > {asked}", what="the page asking for the new build"
+    )
     running(p, NEW)
     assert loads(p) == 2
     runs_whole(p, NEW)
@@ -282,17 +302,6 @@ def test_a_draft_and_the_visit_are_there_after_the_update(phone, tmp_path):
     assert loads(p) == 2
 
 
-# Counts the page's asks for a new worker.
-CHECKS = """
-window.__checks = 0;
-const update = ServiceWorkerRegistration.prototype.update;
-ServiceWorkerRegistration.prototype.update = function () {
-  window.__checks += 1;
-  return update.call(this);
-};
-"""
-
-
 def test_offline_the_app_runs_from_its_cache_and_asks_for_no_update(phone):
     """With the phone offline and the service unreachable, the app opens
     from its worker's cache and runs, and neither opening nor coming back
@@ -314,6 +323,8 @@ def test_offline_the_app_runs_from_its_cache_and_asks_for_no_update(phone):
     )
     p.browser.reload()
     assert p.browser.evaluate("navigator.onLine") is False
+    p.browser.wait_for("navigator.serviceWorker.ready.then(() => true)")
+    time.sleep(1)
     p.browser.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     time.sleep(1)
     assert p.browser.evaluate(f"!!{control('Start recording')}")
