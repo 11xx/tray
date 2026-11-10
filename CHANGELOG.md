@@ -4,6 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- A note the service cannot store because of its own fault, such as a store of another
+  version or a data directory with the wrong permissions, now waits on the phone and goes
+  once the service is repaired, instead of being marked as a note the service could not
+  read. The service answers such faults with 503, or 500 for any other of its own, and
+  keeps 400 for a note that is malformed.
 - Emacs's read view shows a photo upright when its camera recorded the turn as a tag rather
   than in its pixels, as many phones' gallery photos and Settings' Photos at Original keep
   it: the photo is turned, and mirrored where the tag says so, and still fits the view.

@@ -230,6 +230,13 @@ every such request is refused, and `tray serve` warns on start.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
+A 4xx refuses the request: what it sends, or who sends it. A fault of the service's own is
+a 5xx with `{"error": "..."}`: 503 `the store is unavailable` while the store cannot be
+used, being of another version, its directory open to other users or a symlink where a
+store path should be, and 500 `internal error` for any other, a note file the store cannot
+read included. Either is logged with its cause, and the same request may go again once the
+fault is repaired.
+
 A note with a recording to transcribe wakes the transcription worker, which also runs on
 start and at each retry time.
 
@@ -532,9 +539,9 @@ send a note the service refused for what the note is: malformed or with text too
 (400), another note under its ID (409), too large (413), or a recording or photo of a type
 it does not take (415). Any other refusal, of the login, of the rate or from something
 between the phone and the service, concerns what may change, and Retry sends that note
-again. Anything else, an unreachable service included, is
-tried again later, each note on its own. The app opens from the phone's own copy, offline
-too, and an updated app shows from the next open.
+again. Anything else, an unreachable service or a fault of the service's own (5xx)
+included, is tried again later, each note on its own. The app opens from the phone's own
+copy, offline too, and an updated app shows from the next open.
 
 ## Emacs
 
