@@ -114,6 +114,19 @@ def click(name):
     return f"{{ const control = {button(name)}; {later('control.click()')}; }}"
 
 
+def record(verb):
+    """An expression for Record while it offers VERB, "Start" or "Stop",
+    whether the recording goes into the note or not."""
+    return (
+        "[...document.querySelectorAll('#tree button')]"
+        f".find((e) => e.textContent.startsWith('{verb} recording'))"
+    )
+
+
+def click_record(verb):
+    return f"{{ const control = {record(verb)}; {later('control.click()')}; }}"
+
+
 def covered(events, start, end):
     """Milliseconds of [START, END) that EVENTS cover, overlaps counted once."""
     spans = sorted(
@@ -420,8 +433,12 @@ def actions(phone, run, photo):
         ("discard a queue entry", refused, press("Discard " + entry)),
         ("send a note", typed, press("Send")),
         ("a live update", nothing, live),
-        ("start recording", nothing, press("Start recording")),
-        ("stop recording", lambda: time.sleep(1), press("Stop recording")),
+        ("start recording", nothing, lambda: browser.evaluate(click_record("Start"))),
+        (
+            "stop recording",
+            lambda: time.sleep(1),
+            lambda: browser.evaluate(click_record("Stop")),
+        ),
         ("turn Link on", nothing, press("Link recordings to this note")),
         ("turn Link off", nothing, press("Link recordings to this note")),
         ("a photo joins", nothing, choose, PHOTO_SETTLE),
@@ -637,9 +654,10 @@ def camera_photo(phone):
 
 
 def ticks(phone, measure):
-    """Every task while a recording runs, as one measurement."""
+    """Every task while a recording runs, as one measurement: into the note
+    when Link is on for what the composer holds."""
     browser = phone.browser
-    phone.press("Start recording")
+    browser.evaluate(f"{record('Start')}.click()")
     browser.wait_for("document.body.dataset.recording === 'true'")
     time.sleep(1)
     result = measure(
@@ -647,7 +665,7 @@ def ticks(phone, measure):
         lambda: browser.evaluate("performance.mark('act')"),
         settle=RECORDING_SECONDS,
     )
-    phone.press("Stop recording")
+    browser.evaluate(f"{record('Stop')}.click()")
     browser.wait_for("document.body.dataset.recording === 'false'")
     time.sleep(1)
     return result
