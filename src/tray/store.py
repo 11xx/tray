@@ -117,8 +117,21 @@ class UnknownHint(ValueError):
     """A hint label the list does not hold."""
 
 
-class VersionError(ValueError):
+class StoreFault(ValueError):
+    """A fault of the store itself, whatever the request that met it."""
+
+
+class StoreUnusable(StoreFault):
+    """A store that cannot be used at all until it is repaired: a root not
+    private to its owner, or a symlink where a store path should be."""
+
+
+class VersionError(StoreUnusable):
     """A data directory holding another version of the store."""
+
+
+class Damaged(StoreFault):
+    """A file in the store that does not read as what it should hold."""
 
 
 def sync_dir(path):
@@ -289,7 +302,7 @@ class Store:
         for part in ("", *parts):
             path = path / part
             if path.is_symlink():
-                raise ValueError(
+                raise StoreUnusable(
                     f"Symlinks are not supported in the tray store: {path}"
                 )
         return path
@@ -297,7 +310,9 @@ class Store:
     def check_root(self):
         root = self.path()
         if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
-            raise ValueError(f"{root} must be owned by the current user with mode 0700")
+            raise StoreUnusable(
+                f"{root} must be owned by the current user with mode 0700"
+            )
 
     def check_version(self, create=False):
         """Refuse a data directory holding another version of the store. A
@@ -373,7 +388,7 @@ class Store:
             if (path := self.path("items", f"{id}.{fmt}")).exists()
         ]
         if len(found) > 1:
-            raise ValueError(f"item {id} exists as both {found[0]} and {found[1]}")
+            raise Damaged(f"item {id} exists as both {found[0]} and {found[1]}")
         return found[0] if found else None
 
     def read(self, id):
@@ -388,9 +403,9 @@ class Store:
         try:
             item = parse(raw, path.suffix[1:])
         except ValueError as error:
-            raise ValueError(f"{path}: {error}") from error
+            raise Damaged(f"{path}: {error}") from error
         if item.id != path.stem:
-            raise ValueError(f"{path}: the ID property is {item.id}")
+            raise Damaged(f"{path}: the ID property is {item.id}")
         return raw, item
 
     def get(self, id):
@@ -589,7 +604,7 @@ class Store:
         except FileNotFoundError:
             return seed_hints(seed)
         except ValueError as error:
-            raise ValueError(f"{path}: {error}") from error
+            raise Damaged(f"{path}: {error}") from error
         if not isinstance(held, dict):
             held = {}
         labels = held.get("hints")
@@ -599,7 +614,7 @@ class Store:
             or not all(isinstance(label, str) and label for label in labels)
             or any(label != one_line(label) for label in labels)
         ):
-            raise ValueError(f"{path}: expected {HINTS_SCHEMA}, a list of labels")
+            raise Damaged(f"{path}: expected {HINTS_SCHEMA}, a list of labels")
         return labels
 
     def add_hint(self, label, seed=(), at=None):
@@ -811,9 +826,9 @@ class Store:
         except FileNotFoundError:
             return None
         except ValueError as error:
-            raise ValueError(f"{path}: {error}") from error
+            raise Damaged(f"{path}: {error}") from error
         if not isinstance(state, dict) or state.get("schema") != RETRY_SCHEMA:
-            raise ValueError(f"{path}: expected schema {RETRY_SCHEMA}")
+            raise Damaged(f"{path}: expected schema {RETRY_SCHEMA}")
         return {key: state.get(key) for key in RETRY_KEYS}
 
     def retries(self):

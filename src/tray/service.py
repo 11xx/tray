@@ -12,6 +12,10 @@ login may name any device.
 
 The hint labels are one list for every client, kept in the store: GET
 /settings serves it, and POST /hints/add and /hints/remove edit it.
+
+A 4xx refuses the request: what it sends, or who sends it. A fault of the
+service's own is a 5xx: 503 while the store cannot be used, 500 for any
+other, its cause logged and kept out of the answer.
 """
 
 import gzip
@@ -45,6 +49,8 @@ from .store import (
     MissingBlobs,
     NotThisDevice,
     StateRefused,
+    StoreFault,
+    StoreUnusable,
     TypeRefused,
     UnknownHint,
     UnknownItem,
@@ -259,6 +265,10 @@ class Handler(BaseHTTPRequestHandler):
         except Disconnected:
             self.close_connection = True
             self.log_line("aborted")
+        except StoreUnusable as error:
+            self.server.log(f"error: {error}")
+            self.close_connection = True
+            self.send_json(503, {"error": "the store is unavailable"})
         except (OSError, ValueError) as error:
             self.server.log(f"error: {error}")
             self.close_connection = True
@@ -294,6 +304,8 @@ class Handler(BaseHTTPRequestHandler):
             answer, created = self.server.store.put_blob(body, type, hex)
         except TypeRefused as error:
             raise HTTPError(415, str(error)) from None
+        except StoreFault:
+            raise
         except ValueError as error:
             raise HTTPError(400, str(error)) from None
         self.send_json(201 if created else 200, answer)
@@ -339,6 +351,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except ConflictError as error:
             raise HTTPError(409, str(error)) from None
+        except StoreFault:
+            raise
         except ValueError as error:
             raise HTTPError(400, str(error)) from None
         self.send_json(201 if created else 200, answer)

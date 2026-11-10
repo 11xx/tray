@@ -238,6 +238,72 @@ def test_a_manifest_with_a_missing_blob_is_422_until_the_blobs_arrive(service):
     )
 
 
+def unusable(store, how):
+    """Leave STORE in a state the service cannot use, as HOW names it."""
+    if how == "version":
+        (store.root / "version").write_text("tray-store/3\n")
+    elif how == "root":
+        store.root.chmod(0o755)
+    else:
+        elsewhere = store.root.parent / "elsewhere"
+        (store.root / "items").rename(elsewhere)
+        (store.root / "items").symlink_to(elsewhere)
+
+
+def repair(store, how):
+    if how == "version":
+        (store.root / "version").write_text("tray-store/2\n")
+    elif how == "root":
+        store.root.chmod(0o700)
+    else:
+        (store.root / "items").unlink()
+        (store.root.parent / "elsewhere").rename(store.root / "items")
+
+
+@pytest.mark.parametrize("how", ["version", "root", "symlink"])
+def test_a_store_the_service_cannot_use_is_503_and_the_note_still_goes(service, how):
+    """While the store is unusable, another version, a root open to others
+    or a symlink inside, every write answers 503 with an error that names
+    no path, and logs the cause, as does every read of a store of another
+    version or root; a malformed note or blob is still 400, and once the
+    store is repaired the same note is 201. Rejects the service's own fault answered as a 400, which the phone
+    reads as the note refused for good."""
+    store, port, lines = service()
+    photo = png()
+    assert put(port, OTHER, "held")[0] == 201
+    unusable(store, how)
+    status, answer = put(port, ID, "buy oat milk")
+    assert (status, answer) == (503, {"error": "the store is unavailable"})
+    assert put_blob(port, photo, "image/png") == (503, answer)
+    hint = json.dumps({"schema": "tray-hint/1", "hint": "arc"}).encode()
+    headers = [("Content-Type", "application/json")]
+    assert request(port, "POST", "/hints/add", hint, headers)[0] == 503
+    if how != "symlink":
+        for path in ("/items", f"/items/{OTHER}", "/settings"):
+            assert request(port, "GET", path)[0] == 503, path
+        assert request(port, "HEAD", f"/blobs/{digest(photo)}")[0] == 503
+    assert any(line.startswith("error: ") and str(store.root) in line for line in lines)
+    assert f"PUT /items/{ID} 503 {LOGIN}" in lines
+
+    assert put_note(port, ID, {**manifest("x"), "source": "cli"})[0] == 400
+    assert put_blob(port, photo, "image/png", hex="0" * 64)[0] == 400
+
+    repair(store, how)
+    assert put(port, ID, "buy oat milk")[0] == 201
+
+
+def test_a_damaged_note_under_the_id_is_500_not_a_refusal(service):
+    """A note file the store cannot read under the ID a manifest names is
+    the service's fault: 500, and the file is left as it was. Rejects a
+    damaged store answered as a malformed manifest."""
+    store, port, _ = service()
+    assert put(port, OTHER, "held")[0] == 201
+    damaged = store.root / "items" / f"{ID}.md"
+    damaged.write_text("not a note\n")
+    assert put(port, ID, "buy oat milk") == (500, {"error": "internal error"})
+    assert damaged.read_text() == "not a note\n"
+
+
 def test_a_blob_is_verified_and_stored_once(service, tmp_path):
     """PUT /blobs/<hex> refuses bytes that do not match the digest with 400,
     a type outside the list or bytes that are not the type named with 415,
