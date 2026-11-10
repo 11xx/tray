@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone's progress lines move smoothly: the line under the receipt that shortens while
+  Undo is offered, and the line that fills along Record while it is held to discard, no
+  longer step a few pixels at a time. With reduced motion they still stand still.
 - A note the service cannot store because of its own fault, such as a store of another
   version or a data directory with the wrong permissions, now waits on the phone and goes
   once the service is repaired, instead of being marked as a note the service could not

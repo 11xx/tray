@@ -342,9 +342,9 @@ It holds everything that makes a note:
   sent" or "Recording sent", which turns to "kept" while it waits on the phone because its
   upload failed or the phone is offline, over what it held and where it went,
   such as "0:07, for arc" or "2 photos, for garden", and offers **Undo** for
-  `undo_seconds`, until the app says something else; a line along its foot shortens as
-  the time runs out, and with reduced motion stays whole until the receipt leaves. Once
-  Undo has gone the slot holds the next notice there is, or nothing. Undo takes the note
+  `undo_seconds`, until the app says something else; a line along its foot shortens
+  smoothly as the time runs out, and with reduced motion stays whole until the receipt
+  leaves. Once Undo has gone the slot holds the next notice there is, or nothing. Undo takes the note
   back: one still waiting on the phone leaves the queue
   and never reaches the service, and one the service has is discarded there (see This
   device). Its text and parts come back to the composer, after anything it holds, as
@@ -411,7 +411,7 @@ It holds everything that makes a note:
   place: its dot squares off into a stop mark, beside the elapsed time over "Tap to send,
   hold to discard" ("Tap to add" while the recording joins the note), with the input level
   at its right end; a tap stops it. Holding Record discards: held past a tap, it says
-  what holding on and letting go do over a line filling along its foot; held for
+  what holding on and letting go do over a line filling smoothly along its foot; held for
   `discard_hold_ms`, it stops and keeps nothing of the recording, neither sent nor joined
   to the composer. Let go sooner, it goes on recording. With reduced motion the hold
   shows without its filling. Keys and screen readers have **Discard recording** for it,
@@ -424,8 +424,9 @@ edge while its text box has the focus. A tap on any control with the keyboard up
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll
 with the browser's own scrolling, and the dock on a layer of its own, the only part that redraws
-while recording. The text box and the microphone picker are the browser's own, placed where
-the module leaves room, the text box inside the box the module draws around it and its
+while recording. The receipt's line and the hold's are the page's own, placed where the module
+lays them out and run by the browser's compositor, so they move without the module redrawing.
+The text box and the microphone picker are the browser's own, placed where the module leaves room, the text box inside the box the module draws around it and its
 tools, and every control has an invisible element of its own for the keyboard
 and screen readers. The recording meter holds still when the phone asks for reduced motion.
 `phone/build.sh` needs clang and wasm-ld, and tray is built with 23.1.1 of both. Building the
