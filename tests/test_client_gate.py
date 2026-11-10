@@ -190,6 +190,8 @@ def test_tray_serve_warns_when_min_client_is_newer_than_itself(tmp_path, env):
     try:
         line = process.stderr.readline()
         assert "min_client 9999.12.31 is newer than this build" in line
+        assert "serving on" in process.stderr.readline()
+        assert request(port, "GET", "/readyz", login=None)[0] == 200
         process.send_signal(signal.SIGINT)
         process.communicate(timeout=30)
     finally:
