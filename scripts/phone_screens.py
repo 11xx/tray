@@ -15,7 +15,7 @@ Dark style Standard; black is Theme Dark with Dark style Black.
 
 Each screen starts from a service, a store and a browser profile of its
 own. The store holds generic notes: texts, recordings with transcripts,
-photos the script draws, and three destinations, arc, karst and garden.
+photos the script draws, and three hint labels, arc, karst and garden.
 The page reads a clock the script holds still at 4:05 PM on Tuesday,
 November 10, 2026, in UTC and the en-US locale, and moves only when a
 screen moves it, so a recording's length, the receipt's line and the hold's
@@ -53,7 +53,14 @@ line are where each screen puts them. The screens:
   of the pile, under the Offline notice;
 - transcription-failed: an opened note whose first recording was not
   transcribed, and a row of a recording that was not;
-- destinations-that-overflow: home with seven destinations;
+- destinations-that-overflow: home with seven hint labels;
+- hint-labels-with-add: home with garden picked, Add at the row's start;
+- adding-a-hint-label: Add tapped and "mahaf" typed into its field, the
+  keyboard open as in the-keyboard-open;
+- adding-a-duplicate-hint-label: "Garden" typed into Add's field and
+  refused, the notice saying garden is already a label;
+- a-hint-label-removed: karst held past a tap and removed, the receipt
+  with Undo, its line a third run;
 - settings-with-a-theme-chosen: Settings at the page's end, under the
   appearance's own Theme;
 - settings-following-the-system: Settings at the page's end with Theme
@@ -135,7 +142,7 @@ APPEARANCES = {
 # says, as the page opens.
 NOW = datetime(2026, 11, 10, 16, 5, tzinfo=UTC)
 START_MS = 1000
-DESTINATIONS = ["arc", "karst", "garden"]
+HINTS = ["arc", "karst", "garden"]
 KEYBOARD = 300
 # Long enough that a screen is captured well inside them.
 UNDO_SECONDS = 60
@@ -957,6 +964,60 @@ def destinations_that_overflow(s):
     s.open(PILE)
 
 
+def hint_labels_with_add(s):
+    s.open(PILE)
+    s.press_exactly("garden")
+
+
+HINT_FIELD = "document.getElementById('hint')"
+
+
+def open_hint_field(s, text):
+    """Taps Add and types TEXT into the field it opens."""
+    s.press_exactly("Add a label")
+    s.wait(f"document.activeElement === {HINT_FIELD}", what="the field")
+    s.evaluate(
+        f"""(() => {{ const field = {HINT_FIELD}; field.value = {json.dumps(text)};
+             field.dispatchEvent(new Event('input')); }})()"""
+    )
+
+
+def adding_a_hint_label(s):
+    s.open(PILE)
+    open_hint_field(s, "mahaf")
+    s.emulate(HEIGHT - KEYBOARD)
+    s.wait("document.body.dataset.keyboard === 'up'", what="the keyboard")
+
+
+def adding_a_duplicate_hint_label(s):
+    s.open(PILE)
+    open_hint_field(s, "Garden")
+    s.evaluate(
+        f"{HINT_FIELD}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter'}}))"
+    )
+    s.wait(
+        "document.getElementById('status').textContent === 'garden is already a label'",
+        what="the refusal",
+    )
+    s.emulate(HEIGHT - KEYBOARD)
+    s.wait("document.body.dataset.keyboard === 'up'", what="the keyboard")
+
+
+def a_hint_label_removed(s):
+    s.open(PILE)
+    x, y = s.evaluate(
+        f"(() => {{ const b = {button('karst')}.getBoundingClientRect();"
+        " return [b.x + b.width / 2, b.y + b.height / 2]; })()"
+    )
+    point = {"x": x, "y": y, "button": "left", "clickCount": 1}
+    s.browser.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    s.browser.call("Input.dispatchMouseEvent", {"type": "mousePressed", **point})
+    # The label goes a tap's length after the press, on the page's timers.
+    time.sleep(TAP_MS / 1000 + 0.4)
+    s.browser.call("Input.dispatchMouseEvent", {"type": "mouseReleased", **point})
+    s.receipt(1 / 3)
+
+
 def settings_with_a_theme_chosen(s):
     s.open(PILE)
     s.scroll_to_end()
@@ -1152,7 +1213,7 @@ SCREENS = [
         "destinations-that-overflow",
         destinations_that_overflow,
         {
-            "destinations": [
+            "hints": [
                 "arc",
                 "karst",
                 "garden",
@@ -1163,6 +1224,10 @@ SCREENS = [
             ]
         },
     ),
+    Design("hint-labels-with-add", hint_labels_with_add),
+    Design("adding-a-hint-label", adding_a_hint_label),
+    Design("adding-a-duplicate-hint-label", adding_a_duplicate_hint_label),
+    Design("a-hint-label-removed", a_hint_label_removed),
     Design("settings-with-a-theme-chosen", settings_with_a_theme_chosen),
     Design("settings-following-the-system", settings_following_the_system, system=True),
     Design(
@@ -1192,7 +1257,7 @@ def draw(design, appearance, out, scratch, tools, tone, media, scale):
     tmp.mkdir()
     config = {
         **defaults(),
-        "destinations": DESTINATIONS,
+        "hints": HINTS,
         "undo_seconds": UNDO_SECONDS,
         **design.config,
     }
