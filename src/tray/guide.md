@@ -266,13 +266,15 @@ The screen, top to bottom:
   its own. A note shows its first line, or what stands in for it, such as "Transcribing",
   "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
   an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
-  "for" its destination. A day's heading after a note lies a little further from it. Tapping
+  "for" its destination, and with Handled on, "open" at the end of an open note's line. A
+  day's heading after a note lies a little further from it. Tapping
   a note opens it in place, a slip across the screen with
   its state's edge, headed by its date and time and a cross. Under the head come its whole text, then each recording, labelled with
   its length and, when there are several, its number, "Recording 2 of 3, 0:42", over its
   transcript, or "Not transcribed. The recording is kept." when transcription failed; then
-  its photos, uncropped, one as wide as the text or more in two columns. Its destination,
-  state, targets and triage note follow, and a row with **Close** at the right. The cross,
+  its photos, uncropped, one as wide as the text or more in two columns. How many
+  recordings and photos it holds, its destination, state, targets and triage note follow,
+  and a row with **Close** at the right. The cross,
   the head and Close fold it again, and one note is open at a time. Its text, each
   transcript, and its targets and triage note can be selected as on any page: a long press
   selects a word, the phone's handles widen it, and its menu copies or shares it as

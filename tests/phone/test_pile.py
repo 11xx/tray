@@ -502,6 +502,35 @@ def test_the_destinations_row_scrolls_under_a_finger(phone):
     assert order == names
 
 
+def test_open_slips_say_open_while_handled_is_on(node):
+    """With Handled on, an open slip says "open" at the right end of its
+    meta line, in bold ink, as a handled row says its state, so the mixed
+    rows tell apart; with Handled off, where every row is open, it does
+    not. Rejects open slips with no state word among handled rows."""
+    recent = [
+        row("an open one", "4:03 PM", "Today", DAY, source="text"),
+        row("a filed one", "3:47 PM", "Today", state="filed", source="cli"),
+    ]
+    on, off = run(
+        node,
+        [
+            {"state": state(flags=LOADED | SHOW_HANDLED, recent=recent)},
+            {"layout": WIDTH},
+            {"state": state(flags=LOADED, recent=recent[:1])},
+            {"layout": WIDTH},
+        ],
+    )
+    slip = node_named(on, "an open one", role=2)
+    [word] = [
+        c
+        for c in on["content"]["commands"]
+        if c["kind"] == 3 and c["text"] == "open" and inside(c, slip)
+    ]
+    assert (word["weight"], word["color"]) == (700, INK)
+    assert abs(word["x"] + word["w"] - (slip["x"] + slip["w"] - 12)) < 0.5
+    assert "open" not in texts_in(off["content"]["commands"])
+
+
 def test_the_pile_starts_4_under_its_head(node):
     """What lies under Recent's head starts 4 px under it: the queue's
     heading, a full 28 px heading, puts the first slip at 92 px, and the

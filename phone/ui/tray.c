@@ -980,10 +980,11 @@ static Clay_String details_said(const kit_recent_row *r, Clay_String when) {
 
 static Clay_String targets_said(const kit_recent_row *r);
 
-/* The meta line: the time when WHEN is given, then what the note holds, its
- * source, or its recordings' lengths and its photos' count, and its
- * destination, and its state at the end, but for a folded row's open, which
- * its slip says. */
+/* The meta line: the time when WHEN is given, a folded row's, then what the
+ * note holds, its source, or its recordings, their lengths on a folded row
+ * and their count opened, and its photos' count, and its destination, and
+ * its state at the end, but for a folded row's open while open notes alone
+ * are listed, which its slip says. */
 static void meta_line(const kit_recent_row *r, Clay_String when) {
     Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
     Clay_String source = text_of(r->source), duration = text_of(r->duration), st = text_of(r->state);
@@ -1004,7 +1005,7 @@ static void meta_line(const kit_recent_row *r, Clay_String when) {
                 one_line(source, meta, false);
             }
             if (r->recordings > 0) {
-                if (duration.length > 0) {
+                if (duration.length > 0 && when.length > 0) {
                     marked(KIT_ICON_WAVE, duration);
                 } else {
                     marked_count(KIT_ICON_WAVE, r->recordings);
@@ -1015,7 +1016,7 @@ static void meta_line(const kit_recent_row *r, Clay_String when) {
             }
         }
         for_hint(text_of(r->hint), meta);
-        if (when.length == 0 || state_mark(st) != KIT_CANARY) {
+        if (when.length == 0 || state_mark(st) != KIT_CANARY || has(KIT_SHOW_HANDLED)) {
             state_word(st, KIT_INK);
         }
     }
@@ -1731,7 +1732,7 @@ kit_section ui_section_key(uint32_t i) {
         bool open = S->expanded == (int32_t)row;
         key = key_word(key_word(key_word(key, r->item), r->transcript), open);
         key = key_word(key_word(key_word(key, r->recordings), r->photos), r->marks);
-        key = key_word(key, scene_pressed() == KIT_ACTION(KIT_DO_EXPAND, row));
+        key = key_word(key_word(key, scene_pressed() == KIT_ACTION(KIT_DO_EXPAND, row)), has(KIT_SHOW_HANDLED));
         if (open) {
             key = key_word(key_text(key_text(key, S->body), S->stamp), S->body_state);
             key = key_word(key, S->recording_count);

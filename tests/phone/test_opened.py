@@ -373,3 +373,42 @@ def test_a_line_short_of_the_column_by_less_than_a_space_is_not_broken(node):
     lines = [c for c in commands(frame, TEXT) if c["size"] == 17 and c["h"] == 26]
     assert lines[0]["text"].strip() == first
     assert all(c["w"] <= COLUMN for c in lines)
+
+
+def test_the_meta_line_counts_recordings(node):
+    """An opened note's meta line counts its recordings beside their mark,
+    as it counts its photos, where a folded row gives their lengths; the
+    lengths stand in each recording's label. Rejects the lengths repeated
+    on the opened note's meta line, where three of them outgrow it."""
+    row = {
+        "text": "walk one",
+        "when": "3:31 PM",
+        "source": "",
+        "state": "open",
+        "recordings": 3,
+        "duration": "1:04, 0:21, 0:09",
+        "photos": 2,
+    }
+    [frame] = run(
+        node,
+        [
+            {
+                "state": state(
+                    recent=[row, {**row, "text": "walk two", "when": "3:30 PM"}],
+                    expanded=0,
+                    stamp="Tue, Nov 10, 3:31 PM",
+                    recordings=[
+                        {"transcript": "the gate", "duration": s} for s in (64, 21, 9)
+                    ],
+                )
+            },
+            {"layout": WIDTH},
+        ],
+    )
+    close = node_named(frame, "Close")
+    folded = node_named(frame, "walk two", role=BUTTON)
+    above = {"x": 0, "y": close["y"] - 80, "w": WIDTH, "h": 80}
+    meta = [c["text"] for c in commands(frame, TEXT) if inside(c, above)]
+    assert "3" in meta and "2" in meta
+    assert "1:04, 0:21, 0:09" not in meta
+    assert "1:04, 0:21, 0:09" in [c["text"] for c in texts(frame, folded)]
