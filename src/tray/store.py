@@ -26,10 +26,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .item import (
+    ACCEPTED_TAIL,
     CREATED_FORMAT,
     DEVICE,
     DIGEST,
-    ID_ALPHABET,
+    MINT_ALPHABET,
     SOURCES,
     STATES,
     TARGET,
@@ -52,7 +53,7 @@ STORE_VERSION = "tray-store/2"
 MIGRATION = "scripts/migrate_store.py"
 LEGACY = ("items", "audio", "state")
 DIRECTORIES = ("items", "blobs", "transcripts", "state")
-ITEM_FILE = re.compile(r"(\d{8}T\d{6}Z-[0-9a-z]{4})\.(md|org)")
+ITEM_FILE = re.compile(rf"(\d{{8}}T\d{{6}}Z-{ACCEPTED_TAIL})\.(md|org)")
 BLOB_FILE = re.compile(r"([0-9a-f]{64})\.([0-9a-z]+)")
 HEX = re.compile(r"[0-9a-f]{64}")
 EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
@@ -147,7 +148,7 @@ def utc_now(now=None):
 
 
 def mint_id(now):
-    suffix = "".join(secrets.choice(ID_ALPHABET) for _ in range(4))
+    suffix = "".join(secrets.choice(MINT_ALPHABET) for _ in range(4))
     return f"{now:%Y%m%dT%H%M%SZ}-{suffix}"
 
 

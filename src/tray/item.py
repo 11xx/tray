@@ -11,8 +11,12 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-ID = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-z]{4}")
-ID_ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz"
+# An ID is its capture time in UTC and a four-character tail. A tail is minted
+# from lowercase Crockford base32, which leaves out i, l, o and u so a tail read
+# aloud is not mistaken; any tail of the accepted alphabet stays valid.
+MINT_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"
+ACCEPTED_TAIL = "[0-9a-z]{4}"
+ID = re.compile(rf"(\d{{8}}T\d{{6}}Z)-{ACCEPTED_TAIL}")
 # A target is <kind>:<address>, the address one token in the destination's own
 # grammar, which tray does not parse further.
 TARGET = re.compile(r"[a-z][a-z0-9-]*:\S+")

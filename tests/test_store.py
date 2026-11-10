@@ -1,4 +1,5 @@
 import os
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -13,6 +14,7 @@ from tray.store import (
     Store,
     TypeRefused,
     VersionError,
+    mint_id,
 )
 
 ID = "20261103T231620Z-7f3k"
@@ -232,6 +234,27 @@ def test_minted_ids_are_valid_and_distinct(store):
     ids = {store.create(manifest(f"note {n}"), now=NOW)[0]["id"] for n in range(50)}
     assert len(ids) == 50
     assert all(value.startswith("20261103T231620Z-") for value in ids)
+
+
+def test_minted_tails_leave_out_the_look_alike_letters():
+    """A minted ID's tail is drawn from all 32 characters of 0-9 and a-z
+    without i, l, o and u. Rejects a tail that can hold a letter read as 0, 1
+    or v, and an alphabet that never draws some of its characters."""
+    drawn = Counter("".join(mint_id(NOW)[-4:] for _ in range(4000)))
+    assert set(drawn) == set("0123456789abcdefghjkmnpqrstvwxyz")
+
+
+@pytest.mark.parametrize("fmt", ["md", "org"])
+def test_an_id_with_a_look_alike_letter_stays_usable(tmp_path, fmt):
+    """An ID whose tail holds a letter no longer minted is still valid, and
+    its note is listed, read and triaged. Rejects narrowing the accepted
+    tail to the minted alphabet, which would strand notes made before."""
+    store = Store(tmp_path / "data", format=fmt)
+    old = "20261110T175956Z-o9fa"
+    note(store, "call the bank", id=old)
+    assert [item.id for item in store.scan()] == [old]
+    assert store.get(old).body == "call the bank"
+    assert store.triage(old, state="done", now=NOW).state == "done"
 
 
 def test_hint_is_collapsed_to_one_line(store):
