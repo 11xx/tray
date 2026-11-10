@@ -1796,13 +1796,14 @@ void ui_dock(const tray_state *state, float width) {
 }
 
 /* A recording's timer and level redraw the dock each display frame, or
- * under reduced motion ten times a second; the receipt's line shortens
- * each display frame while Undo is offered, and stands still under
- * reduced motion. */
+ * under reduced motion ten times a second. The receipt's line shortens ten
+ * times a second while Undo is offered, a few pixels a step, which spares
+ * the frames between the dock's layout; under reduced motion it stands
+ * still. */
 double ui_wake(const tray_state *state) {
     bool still = state->flags & KIT_REDUCED_MOTION;
     if (state->flags & KIT_RECORDING) {
         return still ? 100 : 0;
     }
-    return state->flags & KIT_UNDO && state->undo_for > 0 && !still ? 0 : -1;
+    return state->flags & KIT_UNDO && state->undo_for > 0 && !still ? 100 : -1;
 }

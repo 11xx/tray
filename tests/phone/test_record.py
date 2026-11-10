@@ -508,11 +508,11 @@ def test_the_receipt_names_what_was_sent_and_its_line_shortens(node, flags):
     """The receipt rests 9 px above the dock, inset 8 px, 64 px tall and
     filled with ink, with no canary: its title in bold BODY over its meta
     line in META, Undo, and a 3 px line in paper along its foot, as long as
-    Undo has left, whole at first and half at half time; under reduced
-    motion whole throughout, and the module asks for no redrawing for it.
-    It grows the dock upward and moves nothing in it. Rejects a line that
-    does not shorten, one that moves under reduced motion, and a receipt
-    that pushes Record."""
+    Undo has left, whole at first and half at half time, redrawn ten times
+    a second; under reduced motion whole throughout, and the module asks
+    for no redrawing for it. It grows the dock upward and moves nothing in
+    it. Rejects a line that does not shorten, one that moves under reduced
+    motion, and a receipt that pushes Record."""
     view = receipt_view(flags=UNDO | flags)
     calm, first, half = run(
         node,
@@ -549,7 +549,7 @@ def test_the_receipt_names_what_was_sent_and_its_line_shortens(node, flags):
     [whole], [later] = lines
     assert whole["w"] == WIDTH - 16 and whole["x"] == 8
     assert later["w"] == pytest.approx((WIDTH - 16) * (1 if flags else 0.5))
-    assert half["wake"] == (-1 if flags else 0)
+    assert half["wake"] == (-1 if flags else 100)
     assert calm["wake"] == -1
 
 
