@@ -325,7 +325,12 @@ The screen, top to bottom:
   transcript, and its targets and triage note can be selected as on any page: a long press
   selects a word, the phone's handles widen it, and its menu copies or shares it as
   written. Nothing else on the screen can be selected. A photo opens whole over the screen,
-  and Back closes it.
+  the photo itself at its full size, from a tap or from two fingers spreading over it,
+  which go on zooming it. There it zooms as in a phone's gallery: a pinch zooms about the
+  fingers, as far as each of the photo's own pixels two of the screen's across and at least
+  three times the whole photo; one finger drags it while zoomed, inside its edges; a double
+  tap zooms in about the tap, and another out again. Let go smaller than whole or past the
+  most, it springs back; with reduced motion it jumps. Close and Back close it.
   An open note this phone sent offers **Discard** at the left of that row, which discards
   it on the service at once, without asking: the notice above the dock then offers Undo,
   which restores it. A note this phone discarded offers **Restore** there, under Handled, while

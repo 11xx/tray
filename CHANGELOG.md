@@ -4,6 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone's photos zoom. A photo shown whole zooms as in a phone's gallery: pinch to zoom
+  in about your fingers, drag it while zoomed, double tap to zoom in and again to zoom out,
+  and it springs back to whole when let go smaller. It shows the photo at its full size, so
+  zooming in shows its detail. On an opened note, spreading two fingers over a photo opens
+  it whole and keeps zooming it under the same fingers.
 - A note's four-character tail stands for its ID in `tray show`, `tray path`, `tray triage`,
   `tray transcribe` and Emacs's `tray-view`: `tray show o9fa` shows the note whose ID ends
   in `-o9fa`. The tail is matched in any case, and `o`, `i` and `l` are read as `0` and `1`
