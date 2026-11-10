@@ -652,6 +652,50 @@ def test_holding_says_what_holding_and_letting_go_do_over_its_line(node, flags):
         assert done["color"] == ON_TALLY and done["w"] == pytest.approx(track["w"] / 2)
 
 
+def bar_texts(frame, bar):
+    """The texts drawn in BAR, each as (text, top, bottom) from its top."""
+    return [
+        (c["text"], c["y"] - bar["y"], c["y"] + c["h"] - bar["y"])
+        for c in frame["dock"]["commands"]
+        if c["kind"] == 3 and inside(c, bar)
+    ]
+
+
+def test_the_held_bars_words_sit_clear_of_its_line(node):
+    """Held to discard, the timer's 34 px line starts 13 px under the bar's
+    top and the words' first line 9 px under it, the second riding 4 px up
+    into the first, so the words end 49 px down, 11 px clear of the hold's
+    line 60 px down: the pair lifted over the line rather than centred on
+    the bar. Rejects words that end 2 px over the line."""
+    [frame] = run(
+        node,
+        states({"flags": RECORDS | HOLDING, "holdAt": 2000, "holdFor": 2000}),
+    )
+    bar = node_named(frame, "Stop recording")
+    assert bar_texts(frame, bar) == [
+        ("0:03", 13, 47),
+        ("Keep holding to discard", 9, 33),
+        ("Let go to keep recording", 29, 49),
+    ]
+    track = max((c for c in fills(frame, bar) if c["h"] == 4), key=lambda c: c["w"])
+    assert track["y"] - bar["y"] == 60
+
+
+def test_records_second_line_rides_4_up_into_its_first(node):
+    """Wherever the record bar has two lines, at rest with Link on, on a
+    test copy and recording, the second rides 4 px up into the first's 34
+    px line: the pair is 50 px tall, centred in the 72 px bar, the first
+    from 11 px down and the second from 41. Rejects the pair 4 px looser,
+    from 9 and 43."""
+    frames = run(
+        node,
+        states({"modes": LINKED}, {"label": LABEL}, {"flags": RECORDS}),
+    )
+    for frame in frames:
+        [first, second] = bar_texts(frame, record_node(frame))
+        assert (first[1:], second[1:]) == ((11, 45), (41, 61)), (first, second)
+
+
 def receipt_view(**changes):
     return {
         "flags": UNDO,

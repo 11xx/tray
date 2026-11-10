@@ -376,8 +376,10 @@ static void mark(Clay_Color fg, bool stop) {
 
 /* FIRST in TOP's step and FONT over SECOND, if any, in META, in FG: a
  * column that takes the record bar's room left, or with FIT no more than
- * its texts need. */
-static void two_lines(Clay_String first, type_step top, uint16_t font, Clay_String second, Clay_Color fg, bool fit) {
+ * its texts need. With PULL, the second line rides that much up into the
+ * first's line, as the record bar's lines do. */
+static void two_lines(Clay_String first, type_step top, uint16_t font, Clay_String second, Clay_Color fg, bool fit,
+                      uint16_t pull) {
     float wide = 0;
     if (fit) {
         float under = second.length > 0 ? scene_width(second, BASE.meta.size, KIT_REGULAR) : 0;
@@ -388,17 +390,23 @@ static void two_lines(Clay_String first, type_step top, uint16_t font, Clay_Stri
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
         scene_line(first, line(top, font, fg), !fit, 1);
         if (second.length > 0) {
-            scene_line(second, line(BASE.meta, KIT_REGULAR, fg), !fit, 1);
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.meta.line - pull)},
+                             .childAlignment = {.y = CLAY_ALIGN_Y_BOTTOM}}}) {
+                scene_line(second, line(BASE.meta, KIT_REGULAR, fg), !fit, 1);
+            }
         }
     }
 }
 
 static void level_meter(double elapsed);
 
+/* How far the record bar's second line rides up into its first. */
+enum { BAR_PULL = 4 };
+
 /* The record bar while recording, INNER wide: Stop, the timer over what a
  * tap and a hold do, and the input level at the right end. While Record is
- * held to discard, the timer, then what holding on and letting go do, over
- * the hold's line along the bar's foot. */
+ * held to discard, the timer, then what holding on and letting go do, both
+ * lifted clear of the hold's line along the bar's foot. */
 static void recording_face(float inner) {
     double elapsed = now_ms() - S->started;
     uint32_t seconds = elapsed > 0 ? (uint32_t)(elapsed / 1000) : 0;
@@ -407,18 +415,19 @@ static void recording_face(float inner) {
     clock_text(seconds);
     Clay_String timer = scene_end_string();
     if (has(KIT_HOLDING)) {
-        two_lines(timer, BASE.label, KIT_BOLD, (Clay_String){0}, fg, true);
+        CLAY({.layout = {.padding = {0, 0, 0, 12}}}) {
+            two_lines(timer, BASE.label, KIT_BOLD, (Clay_String){0}, fg, true, 0);
+        }
         CLAY({.id = CLAY_ID("holding"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                                                  .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-            one_line(HOLDING, line(BASE.body, KIT_BOLD, fg), true);
-            one_line(LET_GO, line(BASE.meta, KIT_REGULAR, fg), true);
+                                                  .padding = {0, 0, 0, 14}}}) {
+            two_lines(HOLDING, BASE.body, KIT_BOLD, LET_GO, fg, false, BAR_PULL);
         }
         foot_line(inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_above, BASE.fuse, fg, true,
                   has(KIT_REDUCED_MOTION) ? 0 : hold_progress(elapsed));
         return;
     }
     mark(fg, true);
-    two_lines(timer, BASE.label, KIT_BOLD, mode(KIT_INTO) ? ADD_HINT : SEND_HINT, fg, false);
+    two_lines(timer, BASE.label, KIT_BOLD, mode(KIT_INTO) ? ADD_HINT : SEND_HINT, fg, false, BAR_PULL);
     /* The level, in a box at least BASE.touch tall for Discard recording's node. */
     CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(BASE.meter), CLAY_SIZING_FIT(BASE.touch)},
                                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
@@ -496,7 +505,8 @@ static void record_bar(float inner, int32_t parent) {
             mark(fg, false);
             /* The destination is the picked chip's to show. */
             two_lines(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), BASE.label, KIT_BOLD,
-                      saving ? (Clay_String){0} : linked ? INTO : copy ? INTO_COPY : (Clay_String){0}, fg, true);
+                      saving ? (Clay_String){0} : linked ? INTO : copy ? INTO_COPY : (Clay_String){0}, fg, true,
+                      BAR_PULL);
         }
     }
 }
@@ -639,7 +649,7 @@ static void notice(float width, int32_t group) {
             if (kind == SAID || kind == OFFLINE) {
                 scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, kind == SAID ? 2 : 1);
             } else {
-                two_lines(title, BASE.body, KIT_BOLD, then, fg, false);
+                two_lines(title, BASE.body, KIT_BOLD, then, fg, false, 0);
                 buttons(kind, back, ink, width, group);
             }
         }
