@@ -22,7 +22,9 @@
 // The dock is drawn on a canvas of its own, fixed to the bottom of the
 // viewport over the content, over the dock's mirror node, which takes its
 // taps through it. While a recording runs it alone redraws, at most once a
-// display frame. While the software keyboard is up for the note field the
+// display frame. Its destinations' row scrolls sideways as its mirror group
+// does, natively: a scroll draws the dock again from its last layout, the
+// row moved by the scroll, and lays nothing out. While the software keyboard is up for the note field the
 // dock and its controls are hidden: typing needs the room, and the field is
 // brought into view above the keyboard. They come back only once the
 // keyboard has gone, never as the field loses focus: a tap elsewhere takes
@@ -45,10 +47,12 @@
 //
 // The recent list may be any length: the state block holds its window,
 // the rows within REACH of the viewport, above and below, and the room the
-// rest take (kit.h). Every folded row is as tall as the next, and the open
-// row's height is known once it has been laid out, so the host places
-// every row without laying it out. A scroll that stays clear of the
-// window's edges by half the reach does nothing more than a scroll does;
+// rest take (kit.h). A row's height is reckoned from what it shows, its
+// text's lines measured as the module measures them, its day's heading and
+// whether it is handled, until a layout lays it out, and taken from the
+// layout from then on, so the host places every row without laying it
+// out. A scroll that stays clear of the window's edges by half the reach
+// does nothing more than a scroll does;
 // one that comes nearer moves the window, which lays out only the rows it
 // brings in and moves the rest. The window follows focus as it follows
 // the scroll: the browser brings a focused row into view, keyboard focus
@@ -77,7 +81,7 @@
 // field's content changes its height.
 
 import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
-import {FLAGS, RECENT, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
+import {FLAGS, RECENT, ROW_MARKS, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
 const FAMILY = "Tray";
@@ -88,15 +92,24 @@ export const TILE = 256, AHEAD = 256, KEEP = 512;
 // The keyboard is up when the visual viewport is less than this share of
 // the tallest it has been at this width.
 const KEYBOARD = 0.8;
-const CONTENT = 1, DOCK = 2, TILES = 4; // kit_press's answer, and the parts to draw
+// kit_press's answer, and the parts to draw: SCROLL the dock moved by its
+// row's scroll, from its last layout.
+const CONTENT = 1, DOCK = 2, TILES = 4, SCROLL = 8;
 // How long a pointer rests on a control before it is drawn pressed: a touch
 // that starts a scroll is cancelled sooner, and so costs no layout.
 const PRESS_DELAY = 100;
 // The recent window reaches this far past the viewport, above and below:
 // two viewports, and no less than REACH_LEAST.
 const REACH_LEAST = 1200;
-// A folded row's height until a layout has laid one out.
-const ROW_GUESS = 80;
+// A recent row's parts as tray.c lays them out: a row's padding above and
+// below, a line of its text, its meta line with the gap above it, the line
+// where a handled row went, the gap under a slip, a day's heading and the
+// more it lies from a slip, and the margins its text lies within. A row's
+// text is in BODY, regular.
+const ROW = {pad: 12, line: 24, meta: 4 + 20, went: 2 + 20, gap: 2, day: 28, dayGap: 10, margins: 40,
+             font: "400 17px"};
+// Rows' heights kept from layouts, at most.
+const HEIGHTS_KEPT = 4096;
 const NO_ROW = 0xffffffff;
 // How long the worker may take to answer before the host takes it for gone.
 const ANSWER_WAIT = 5000;
@@ -189,6 +202,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const live = new Map(); // tile index -> {canvas, renderer, key}
   const spare = []; // tiles gone far, hidden, for the next tile to come near
   let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's canvas shows, or is to
+  let dockScroll = 0; // how far the dock's destinations' row is scrolled
   // The request being assembled, and the one the worker is drawing:
   // {id, content, tiles, dock, shown: what to change in the page with its
   // answer}.
@@ -226,46 +240,98 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const width = () => viewport.width;
   const density = () => window.devicePixelRatio || 1;
 
-  // The recent list's rows as the last layout laid them out: where its
-  // first row would start, a folded row's height, and the open row's.
-  let rows = {top: 0, folded: 0, open: 0};
+  // Where the recent list's first row would start, as the last layout laid
+  // it out, and each row's height as a layout laid it out, by what the row
+  // shows (heightKey), at the width the heights were laid out at.
+  let listTop = 0;
+  const heights = new Map();
+  let heightsWidth = 0;
+  // Lines of a row's text, by row, at the width they were measured at.
+  const lined = new WeakMap();
+  // Where each row lies, for the list, the opened row, the day and the
+  // width it was placed at, and the heights layouts have learnt (learnt
+  // counts their changes): {tops, the top of each row and the list's end;
+  // used, the height each row was placed by; marks; keys}.
+  let placed = {items: null};
+  let learnt = 0;
   // The window as last written: {first, count, before}.
   let windowed = {first: 0, count: 0, before: 0};
   const reach = () => Math.max(2 * viewport.height, REACH_LEAST);
 
-  // Where row I of the list starts, from the list's top, with row
-  // EXPANDED open, or -1.
-  const rowTop = (i, expanded) => {
-    const folded = rows.folded || ROW_GUESS;
-    return i * folded + (expanded >= 0 && i > expanded ? (rows.open || folded) - folded : 0);
+  // ROW's text on one line or two, as tray.c's slip_text decides.
+  const linesOf = (row) => {
+    const was = lined.get(row);
+    if (was?.width === width()) return was.lines;
+    measurer.font = `${ROW.font} ${family}`;
+    const lines = row.text && measurer.measureText(row.text).width > width() - ROW.margins ? 2 : 1;
+    lined.set(row, {width: width(), lines});
+    return lines;
+  };
+  const heightKey = (row, marks, open) => `${row.id} ${marks} ${open ? 1 : 0} ${row.text}`;
+  // The rows' places: from the heights layouts have learnt, else reckoned.
+  const placement = () => {
+    const items = view.recent ?? [], expanded = view.expanded ?? -1;
+    if (placed.items === items && placed.expanded === expanded && placed.width === width() &&
+        placed.today === view.today && placed.learnt === learnt) {
+      return placed;
+    }
+    if (heightsWidth !== width()) {
+      heights.clear();
+      heightsWidth = width();
+    }
+    const rowOf = view.row ?? ((item) => item);
+    const total = items.length;
+    const tops = new Float64Array(total + 1), used = new Float64Array(total), marks = new Uint8Array(total);
+    const keys = new Array(total);
+    let day = null, slip = false, top = 0;
+    for (let i = 0; i < total; i++) {
+      const row = rowOf(items[i]);
+      const mark = row.day !== day ? ROW_MARKS.day | (i > 0 && slip ? ROW_MARKS.afterSlip : 0) : 0;
+      const open = row.state === "open";
+      keys[i] = heightKey(row, mark, i === expanded);
+      used[i] = heights.get(keys[i]) ?? (mark ? ROW.day + (mark & ROW_MARKS.afterSlip ? ROW.dayGap : 0) : 0) +
+        2 * ROW.pad + ROW.line * linesOf(row) + ROW.meta + (open ? ROW.gap : row.targets || row.note ? ROW.went : 0);
+      marks[i] = mark;
+      tops[i] = top;
+      top += used[i];
+      day = row.day;
+      slip = open || i === expanded;
+    }
+    tops[total] = top;
+    placed = {items, expanded, width: width(), today: view.today, learnt, tops, used, marks, keys};
+    return placed;
   };
   // The row at Y from the list's top.
-  const rowAt = (y, expanded) => {
-    const folded = rows.folded || ROW_GUESS;
-    if (expanded >= 0 && y >= rowTop(expanded + 1, expanded)) {
-      return expanded + 1 + Math.floor((y - rowTop(expanded + 1, expanded)) / folded);
+  const rowAt = (y) => {
+    const {tops} = placement();
+    let low = 0, high = tops.length - 2;
+    while (low < high) {
+      const middle = (low + high + 1) >> 1;
+      if (tops[middle] <= y) low = middle;
+      else high = middle - 1;
     }
-    return expanded >= 0 && y >= rowTop(expanded, expanded) ? expanded : Math.floor(y / folded);
+    return low;
   };
   // The rows of TOTAL within MARGIN of the viewport, at most RECENT of
   // them, around the viewport's middle when more would be.
-  const windowFor = (total, expanded, margin) => {
+  const windowFor = (total, margin) => {
     if (total === 0) return {first: 0, count: 0};
     const clamp = (i) => Math.max(0, Math.min(total - 1, i));
-    const top = scrolled - rows.top;
-    let first = clamp(rowAt(top - margin, expanded));
-    let last = clamp(rowAt(top + viewport.height + margin, expanded));
+    const top = scrolled - listTop;
+    let first = clamp(rowAt(top - margin));
+    let last = clamp(rowAt(top + viewport.height + margin));
     if (last - first + 1 > RECENT) {
-      first = clamp(rowAt(top + viewport.height / 2, expanded) - RECENT / 2);
+      first = clamp(rowAt(top + viewport.height / 2) - RECENT / 2);
       last = Math.min(total - 1, first + RECENT - 1);
     }
     return {first, count: last - first + 1};
   };
   // Whether the window holds every row within half the reach of the
   // viewport, and so need not move.
-  const holds = (total, expanded) => {
+  const holds = () => {
+    const total = (view.recent ?? []).length;
     if (total === 0 || windowed.first + windowed.count > total) return total === windowed.count;
-    const near = windowFor(total, expanded, reach() / 2);
+    const near = windowFor(total, reach() / 2);
     return near.first >= windowed.first && near.first + near.count <= windowed.first + windowed.count;
   };
 
@@ -273,49 +339,53 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const windowView = () => {
     const items = view.recent ?? [];
     const total = items.length, expanded = view.expanded ?? -1;
-    const at = holds(total, expanded) ? windowed : windowFor(total, expanded, reach());
+    const {tops, marks} = placement();
+    const at = holds() ? windowed : windowFor(total, reach());
     const end = at.first + at.count;
-    const before = rowTop(at.first, expanded);
+    const before = tops[at.first];
     windowed = {first: at.first, count: at.count, before};
-    const open = expanded >= at.first && expanded < end ? expanded - at.first : -1;
+    const rowOf = view.row ?? ((row) => row);
     return {
-      recent: items.slice(at.first, end).map(view.row ?? ((row) => row)),
+      recent: items.slice(at.first, end).map((item, k) => ({...rowOf(item), marks: marks[at.first + k]})),
       recentFirst: at.first,
       recentTotal: total,
       recentBefore: before,
-      recentAfter: rowTop(total, expanded) - rowTop(end, expanded),
-      expanded: open,
-      flags: expanded === at.first - 1 && expanded >= 0 ? FLAGS.openBefore : 0,
+      recentAfter: tops[total] - tops[end],
+      expanded: expanded >= at.first && expanded < end ? expanded - at.first : -1,
     };
   };
 
-  // The rows' heights and place from the last layout. Answers whether they
-  // differ from what placed the window.
+  // The rows' heights and place from the last layout. Answers whether a
+  // row is not as tall as the window was placed by, and whether the list
+  // starts elsewhere.
   const measureRows = () => {
     const at = kit.kit_sections();
     const [count] = new Uint32Array(memory.buffer, at, 1);
     const floats = new Float32Array(memory.buffer, at + 8, count * 4);
     const words = new Uint32Array(memory.buffer, at + 8, count * 4);
-    const was = rows;
-    rows = {...rows};
-    let first = true;
+    const was = listTop;
+    const {used, keys} = placed;
+    let first = true, resized = false;
     for (let i = 0; i < count; i++) {
       const row = words[i * 4 + 2];
       if (row === NO_ROW) continue;
-      if (first) rows.top = floats[i * 4] - windowed.before;
+      if (first) listTop = floats[i * 4] - windowed.before;
       first = false;
-      if (row + windowed.first === (view.expanded ?? -1)) rows.open = floats[i * 4 + 1];
-      else rows.folded = floats[i * 4 + 1];
+      const index = row + windowed.first, height = floats[i * 4 + 1];
+      if (keys === undefined || index >= keys.length) continue;
+      if (heights.size >= HEIGHTS_KEPT) heights.clear();
+      heights.set(keys[index], height);
+      if (used[index] !== height) resized = true;
     }
-    return rows.top !== was.top || rows.folded !== was.folded || rows.open !== was.open;
+    if (resized) learnt += 1;
+    return {resized, moved: listTop !== was};
   };
 
   // Writes the state, and says whether it differs from what was written last.
   const write = () => {
     const shown = windowView();
     look = appearance(view.theme, view.darkStyle, dark.matches);
-    const flags = (view.flags ?? 0) | shown.flags | appearanceFlags(look) |
-                  (still.matches ? FLAGS.reducedMotion : 0);
+    const flags = (view.flags ?? 0) | appearanceFlags(look) | (still.matches ? FLAGS.reducedMotion : 0);
     const size = writeState(memory, kit.kit_state(), {...view, ...shown, flags});
     const now = new Uint32Array(memory.buffer, kit.kit_state(), Math.ceil(size / 4));
     let i = 0;
@@ -356,7 +426,10 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     pressing = null;
     if (down) pressing = setTimeout(() => whenShown(() => press(key, true)), PRESS_DELAY);
     else whenShown(() => pressed && press(key, false));
-  }, fields);
+  }, fields, (left) => {
+    dockScroll = left;
+    request(SCROLL);
+  });
 
   // The page takes the palette of the layout it shows: the custom
   // properties the mirror, the fields and the camera are drawn with, the
@@ -439,9 +512,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     // Rows taller or shorter than the window was placed by: place it again.
     // Rows that only moved, as under a field that grew, move the window
     // only when it no longer holds the rows near the viewport.
-    const was = rows;
-    if (measureRows() && (rows.folded !== was.folded || rows.open !== was.open ||
-                          !holds((view.recent ?? []).length, view.expanded ?? -1))) {
+    const {resized, moved} = measureRows();
+    if (resized || (moved && !holds())) {
       viewed = true;
       wanted |= CONTENT;
     }
@@ -524,17 +596,17 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     return changed;
   }
 
-  // Asks for the dock to be drawn: laid out again, or as the layout this
-  // frame left it.
+  // Asks for the dock to be drawn: laid out again, or as the last layout
+  // left it, its row moved by its scroll.
   function drawDock(laidOut) {
     const at = laidOut && docked !== null ? docked : (docked = kit.kit_dock());
     const header = readHeader(memory, at);
     const hashes = readHashes(memory, header);
-    const look = `${laid.width} ${laid.density} ${header.background} ${header.height}`;
+    const look = `${laid.width} ${laid.density} ${header.background} ${header.height} ${dockScroll}`;
     if (look !== drawn.look || !same(hashes, drawn.hashes)) {
       assemble().dock = {...copyCommands(memory, header), hashes: hashes.slice().buffer,
                          background: header.background, height: header.height,
-                         width: laid.width, density: laid.density};
+                         width: laid.width, density: laid.density, scroll: dockScroll};
       drawn = {look, hashes};
     }
     const wake = kit.kit_wake();
@@ -638,12 +710,13 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     if (parts & CONTENT) layout();
     else if (parts & TILES) placeTiles();
     if (parts & (CONTENT | DOCK)) drawDock((parts & CONTENT) !== 0);
+    else if (parts & SCROLL) drawDock(true);
     send();
   }
 
   function request(parts) {
     wanted |= parts;
-    if (parts & (CONTENT | DOCK)) {
+    if (parts & (CONTENT | DOCK | SCROLL)) {
       clearTimeout(timer);
       timer = null;
     }
@@ -691,7 +764,7 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
 
   scroller.addEventListener("scroll", () => {
     scrolled = scroller.scrollTop;
-    if (!holds((view.recent ?? []).length, view.expanded ?? -1)) {
+    if (!holds()) {
       viewed = true;
       wanted |= CONTENT;
     }

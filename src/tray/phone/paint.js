@@ -13,7 +13,8 @@
 //     content's commands from now on ({copyCommands' fields, background,
 //     width, density, tile}); TILES, [{index, key}], the tiles to draw from
 //     them; DOCK, when present, the dock's commands ({copyCommands' fields,
-//     hashes, background, height, width, density}).
+//     hashes, background, height, width, density, scroll}, SCROLL how far
+//     the destinations' row is scrolled).
 // It answers each request, whatever fails, with {id, tiles: [{index, key,
 // bitmap}], dock, error} (draw.js's painting): DOCK the dock's bitmap or
 // null, ERROR what failed, or null.

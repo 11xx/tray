@@ -155,7 +155,9 @@ enum kit_command_kind {
                        too wide for w, on at most cut lines that share h, broken after
                        a space, else at a character, the last cut at a character
                        with an ellipsis after it */
-    KIT_CLIP = 4,   /* draw only inside x, y, w, h until the matching KIT_UNCLIP */
+    KIT_CLIP = 4,   /* draw only inside x, y, w, h until the matching KIT_UNCLIP; with
+                       scrolls, what it holds moved left by the scroll of the node
+                       that scrolls sideways (KIT_SCROLLS) */
     KIT_UNCLIP = 5,
     KIT_ICON = 6,   /* the icon icon (kit_icon) stroked in color, fitted to x, y, w, h */
     KIT_IMAGE = 7,  /* the image image, cropped to fill x, y, w, h, corners rounded by
@@ -166,7 +168,7 @@ enum kit_command_kind {
  * grid and stroked 2 units wide with round ends, so an icon of any size
  * keeps the set's weight. */
 enum kit_icon { KIT_ICON_LINK = 1, KIT_ICON_PHOTO = 2, KIT_ICON_CAMERA = 3, KIT_ICON_REMOVE = 4,
-                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7 };
+                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7, KIT_ICON_TRAY = 8 };
 
 typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
@@ -175,6 +177,7 @@ typedef struct kit_command {   /* 48 bytes */
     union {
         float radius;          /* 24: KIT_RECT, KIT_BORDER and KIT_IMAGE */
         uint32_t cut;          /* 24: KIT_TEXT, the lines to cut it to w on, else 0 */
+        uint32_t scrolls;      /* 24: KIT_CLIP, 1 when it scrolls sideways, else 0 */
         uint32_t icon;         /* 24: KIT_ICON, its kit_icon */
     };
     float size;                /* 28: KIT_BORDER line width, KIT_TEXT font size */
@@ -227,6 +230,10 @@ enum kit_node_flags {
     KIT_SELECTABLE = 64,  /* text a reader may select and copy, drawn by the content's
                              text commands whose middles lie in its box; its name, when
                              it has one, is that text whole */
+    KIT_SCROLLS = 128,    /* a group of the dock whose nodes scroll sideways in it, as
+                             the mirror scrolls them: they are placed as if unscrolled,
+                             and the host draws what the scrolling clip holds moved by
+                             the scroll */
 };
 
 typedef struct kit_node {      /* 48 bytes */
@@ -275,7 +282,7 @@ enum kit_control {
     KIT_DO_DESTINATION = 1, /* row: the destination's index */
     KIT_DO_RECORD = 2,      /* start or stop recording */
     KIT_DO_SEND = 3,        /* send the note */
-    KIT_DO_RETRY = 4,       /* row: the queue entry */
+    KIT_DO_RETRY = 4,       /* send every queue entry that failed again */
     KIT_DO_DISCARD = 5,     /* row: the queue entry */
     KIT_DO_SETTINGS = 6,    /* the settings were opened or closed */
     KIT_DO_EXPAND = 7,      /* row: the recent row to show whole, or to fold again */
@@ -322,9 +329,10 @@ enum kit_error { KIT_OK = 0, KIT_ERROR_ARENA = 1, KIT_ERROR_ELEMENTS = 2, KIT_ER
  * near the viewport, at most KIT_RECENT of them: recent_count rows from row
  * recent_first, of recent_total in all. The rows before the window and
  * after it are laid out as room alone, recent_before and recent_after
- * pixels tall, so a layout costs the same however long the list is. Every
- * folded row is as tall as every other, and the host learns that height,
- * and the open row's, from kit_sections. */
+ * pixels tall, so a layout costs the same however long the list is. A row
+ * is as tall as its text's lines, its heading and its handled state make
+ * it: the host reckons each row's height from what it holds, and learns
+ * the heights of the rows laid out from kit_sections. */
 
 enum { KIT_DESTINATIONS = 8, KIT_QUEUE = 24, KIT_RECENT = 128, KIT_BODY = 16384, KIT_POOL = 98304 };
 
@@ -343,7 +351,6 @@ enum kit_flags {
     KIT_OFFLINE = 64,        /* the service could not be reached for recent */
     KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
-    KIT_OPEN_BEFORE = 512,   /* the row just before the window is shown whole */
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
     KIT_UNDO = 2048,         /* the status line offers Undo */
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
@@ -373,8 +380,11 @@ enum kit_microphone {
     KIT_MIC_OTHER = 4,       /* an input the browser names */
 };
 
+/* A queue entry's state: recording, waiting, being sent, or failed, as the
+ * service holds a different note under its ID or refused it. A failed entry
+ * is sent again only when asked to (KIT_DO_RETRY). */
 enum kit_queue_state { KIT_QUEUE_RECORDING = 0, KIT_QUEUE_READY = 1, KIT_QUEUE_CONFLICT = 2,
-                       KIT_QUEUE_REFUSED = 3 };
+                       KIT_QUEUE_REFUSED = 3, KIT_QUEUE_SENDING = 4 };
 
 typedef struct kit_queue_row { /* 48 bytes */
     kit_text what;             /*  0: the note's text's first line, or empty */
@@ -410,9 +420,14 @@ enum kit_transcript { KIT_TRANSCRIPT_NONE = 0, KIT_TRANSCRIPT_PENDING = 1, KIT_T
 enum kit_body { KIT_BODY_SHOWN = 0, KIT_BODY_LOADING = 1, KIT_BODY_FAILED = 2,
                 KIT_BODY_CUT = 3 /* shown up to KIT_BODY bytes of their own */ };
 
-typedef struct kit_recent_row { /* 80 bytes */
+/* A recent row's marks: it is the first of its day's rows, so its day heads
+ * it, and that heading follows a slip, an open note's or the note shown
+ * whole, so it lies further from it. */
+enum kit_row_marks { KIT_ROW_DAY = 1, KIT_ROW_AFTER_SLIP = 2 };
+
+typedef struct kit_recent_row { /* 96 bytes */
     kit_text text;              /*  0: the first line, or empty */
-    kit_text when;              /*  8 */
+    kit_text when;              /*  8: its time of day */
     kit_text source;            /* 16: "text", "emacs", ..., or empty for a phone note
                                        with parts, which they say */
     kit_text duration;          /* 24: its recordings' length, "0:42", or empty */
@@ -420,11 +435,14 @@ typedef struct kit_recent_row { /* 80 bytes */
     kit_text state;             /* 40: open, filed, done or discarded */
     kit_text targets;           /* 48: comma-separated; whole on the expanded row */
     kit_text note;              /* 56: whole on the expanded row */
-    uint32_t transcript;        /* 64: kit_transcript, when text is empty */
-    uint32_t item;              /* 68: a hash of the item's id, the same for as
+    kit_text day;               /* 64: its day: "Today", "Yesterday" or its date */
+    uint32_t transcript;        /* 72: kit_transcript, when text is empty */
+    uint32_t item;              /* 76: a hash of the item's id, the same for as
                                        long as the row shows the same item */
-    uint32_t recordings;        /* 72: its recordings */
-    uint32_t photos;            /* 76: its photos */
+    uint32_t recordings;        /* 80: its recordings */
+    uint32_t photos;            /* 84: its photos */
+    uint32_t marks;             /* 88: kit_row_marks */
+    uint32_t reserved;          /* 92 */
 } kit_recent_row;
 
 typedef struct tray_state {
@@ -441,32 +459,35 @@ typedef struct tray_state {
     uint32_t recent_count;                     /*   1256: the window's rows */
     int32_t expanded;                          /*   1260: the window's row shown whole, or -1 */
     kit_recent_row recent[KIT_RECENT];         /*   1264: the window */
-    kit_text body;                             /*  11504: the expanded row's text, whole */
-    kit_text stamp;                            /*  11512: its date and time in full */
-    uint32_t body_state;                       /*  11520: kit_body */
-    uint32_t recent_first;                     /*  11524: the list's row the window starts at */
-    uint32_t recent_total;                     /*  11528: the list's rows in all */
-    float recent_before;                       /*  11532: the height of the rows before the window */
-    float recent_after;                        /*  11536: the height of the rows after it */
-    uint32_t modes;                            /*  11540: kit_modes */
-    uint32_t attachment_count;                 /*  11544 */
-    kit_attachment attachments[KIT_ATTACHMENTS]; /* 11548: the composer's parts */
-    uint32_t recording_count;                  /*  11804 */
-    kit_recording recordings[KIT_RECORDINGS];  /*  11808: the expanded row's recordings */
-    uint32_t photo_count;                      /*  11936 */
-    uint32_t photos[KIT_PHOTOS];               /*  11940: the expanded row's photos'
+    kit_text body;                             /*  13552: the expanded row's text, whole */
+    kit_text stamp;                            /*  13560: its date and time in full */
+    uint32_t body_state;                       /*  13568: kit_body */
+    uint32_t recent_first;                     /*  13572: the list's row the window starts at */
+    uint32_t recent_total;                     /*  13576: the list's rows in all */
+    float recent_before;                       /*  13580: the height of the rows before the window */
+    float recent_after;                        /*  13584: the height of the rows after it */
+    uint32_t modes;                            /*  13588: kit_modes */
+    uint32_t attachment_count;                 /*  13592 */
+    kit_attachment attachments[KIT_ATTACHMENTS]; /* 13596: the composer's parts */
+    uint32_t recording_count;                  /*  13852 */
+    kit_recording recordings[KIT_RECORDINGS];  /*  13856: the expanded row's recordings */
+    uint32_t photo_count;                      /*  13984 */
+    uint32_t photos[KIT_PHOTOS];               /*  13988: the expanded row's photos'
                                                           thumbnails' handles, 0 for one
                                                           the host does not hold yet */
-    uint32_t microphone;                       /*  12004: kit_microphone, chosen in the settings */
-    uint32_t offer;                            /*  12008: kit_offer */
-    uint32_t hold_at;                          /*  12012: ms after started that a hold
+    uint32_t microphone;                       /*  14052: kit_microphone, chosen in the settings */
+    uint32_t offer;                            /*  14056: kit_offer */
+    uint32_t hold_at;                          /*  14060: ms after started that a hold
                                                           to discard shows, while holding */
-    uint32_t hold_for;                         /*  12016: ms from then until it discards */
-    uint32_t reserved;                         /*  12020 */
-    kit_text version;                          /*  12024: the version line, shown under
+    uint32_t hold_for;                         /*  14064: ms from then until it discards */
+    uint32_t open_count;                       /*  14068: the service's open notes, all of
+                                                          them, once recent is loaded */
+    kit_text version;                          /*  14072: the version line, shown under
                                                           the settings when not empty */
-    char pool[KIT_POOL];                       /*  12032 */
-} tray_state;                                  /* 110336 bytes */
+    kit_text label;                            /*  14080: the instance's label, shown in a
+                                                          band atop the dock when not empty */
+    char pool[KIT_POOL];                       /*  14088 */
+} tray_state;                                  /* 112392 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -476,31 +497,33 @@ KIT_CHECK(queue, 104);
 KIT_CHECK(recent_count, 1256);
 KIT_CHECK(expanded, 1260);
 KIT_CHECK(recent, 1264);
-KIT_CHECK(body, 11504);
-KIT_CHECK(stamp, 11512);
-KIT_CHECK(body_state, 11520);
-KIT_CHECK(recent_first, 11524);
-KIT_CHECK(recent_total, 11528);
-KIT_CHECK(recent_before, 11532);
-KIT_CHECK(recent_after, 11536);
-KIT_CHECK(modes, 11540);
-KIT_CHECK(attachment_count, 11544);
-KIT_CHECK(attachments, 11548);
-KIT_CHECK(recording_count, 11804);
-KIT_CHECK(recordings, 11808);
-KIT_CHECK(photo_count, 11936);
-KIT_CHECK(photos, 11940);
-KIT_CHECK(microphone, 12004);
-KIT_CHECK(offer, 12008);
-KIT_CHECK(hold_at, 12012);
-KIT_CHECK(hold_for, 12016);
-KIT_CHECK(version, 12024);
-KIT_CHECK(pool, 12032);
-_Static_assert(sizeof(tray_state) == 110336, "tray_state size");
+KIT_CHECK(body, 13552);
+KIT_CHECK(stamp, 13560);
+KIT_CHECK(body_state, 13568);
+KIT_CHECK(recent_first, 13572);
+KIT_CHECK(recent_total, 13576);
+KIT_CHECK(recent_before, 13580);
+KIT_CHECK(recent_after, 13584);
+KIT_CHECK(modes, 13588);
+KIT_CHECK(attachment_count, 13592);
+KIT_CHECK(attachments, 13596);
+KIT_CHECK(recording_count, 13852);
+KIT_CHECK(recordings, 13856);
+KIT_CHECK(photo_count, 13984);
+KIT_CHECK(photos, 13988);
+KIT_CHECK(microphone, 14052);
+KIT_CHECK(offer, 14056);
+KIT_CHECK(hold_at, 14060);
+KIT_CHECK(hold_for, 14064);
+KIT_CHECK(open_count, 14068);
+KIT_CHECK(version, 14072);
+KIT_CHECK(label, 14080);
+KIT_CHECK(pool, 14088);
+_Static_assert(sizeof(tray_state) == 112392, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");
-_Static_assert(sizeof(kit_recent_row) == 80, "kit_recent_row size");
+_Static_assert(sizeof(kit_recent_row) == 96, "kit_recent_row size");
 _Static_assert(sizeof(kit_attachment) == 16, "kit_attachment size");
 _Static_assert(sizeof(kit_recording) == 16, "kit_recording size");
 

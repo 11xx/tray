@@ -54,6 +54,14 @@ static const struct skin_base {
     uint16_t chip_pad;     /* a pill's padding either side of its name */
     uint16_t chip_gap;     /* between destinations, across and down */
     uint16_t for_gap;      /* between "For" and the first destination */
+    uint16_t slip_margin;  /* a slip's inset from the page's sides */
+    uint16_t slip_pad;     /* a slip's padding above, below and right of its text */
+    uint16_t slip_gap;     /* between slips; flat rows lie with none */
+    uint16_t day;          /* a heading over the pile's slips, a day's or the queue's */
+    uint16_t day_gap;      /* more above such a heading where it follows a slip */
+    uint16_t notice;       /* the notice above the dock, failed */
+    uint16_t notice_gap;   /* between the notice and the dock */
+    uint16_t band;         /* the instance's band atop the dock, and the offline notice */
     /* The type scale: meta, body, an opened note's reading text, heading
      * and the record label, which the timer shares. */
     type_step meta, body, read, head, label;
@@ -62,7 +70,8 @@ static const struct skin_base {
     .dock_gap = 12, .dock_bottom = 18, .bar_radius = 24, .pitch = 6, .stroke = 3, .trace = 64, .edge = 4,
     .open_edge = 6, .edge_gap = 6, .slip_right = 16, .inset = 8, .tool = 56, .tool_gap = 8, .tool_pill = 44,
     .send_gap = 20, .icon = 24, .small_icon = 16, .tile = 80, .tile_gap = 10, .badge = 28, .pill_pad = 14, .fuse = 6,
-    .chip_pad = 16, .chip_gap = 8, .for_gap = 12,
+    .chip_pad = 16, .chip_gap = 8, .for_gap = 12, .slip_margin = 8, .slip_pad = 12, .slip_gap = 2, .day = 28,
+    .day_gap = 10, .notice = 64, .notice_gap = 9, .band = 40,
     .meta = {14, 20}, .body = {17, 24}, .read = {17, 26}, .head = {21, 28}, .label = {28, 34},
 };
 

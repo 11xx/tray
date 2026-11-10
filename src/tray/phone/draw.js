@@ -7,6 +7,8 @@
 // broken into the lines its command allows, the last cut with an ellipsis
 // (cut). Icons are the vector paths of ICONS, and images
 // the bitmaps the host hands over by handle, kept until it lets them go.
+// What a clip marked as scrolling holds is drawn moved left by how far the
+// page has scrolled it.
 // It runs in the drawing worker (paint.js), on commands the host copies out
 // of the module's memory, on the page itself once that worker has failed,
 // and in the tests' node harness, which reads them in place.
@@ -40,6 +42,8 @@ export const ICONS = {
   6: "M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5",
   // A choice that opens downward: a chevron.
   7: "M6 9l6 6 6-6",
+  // The mark's tray, empty: its sides and its rounded floor.
+  8: "M2 8.4V13.93Q2 15.6 3.67 15.6H20.33Q22 15.6 22 13.93V8.4",
 };
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const MAX_CLIPS = 32; // clips open at once
@@ -90,13 +94,14 @@ function command(words, floats, i, text) {
   return {kind, x: floats[at + 1], y: floats[at + 2], w: floats[at + 3], h: floats[at + 4],
           color: words[at + 5], radius: kind === TEXT || kind === ICON ? 0 : floats[at + 6],
           cut: kind === TEXT ? words[at + 6] : 0, icon: kind === ICON ? words[at + 6] : 0,
+          scrolls: kind === CLIP ? words[at + 6] : 0,
           size: floats[at + 7], weight: words[at + 8], text: kind === TEXT ? text(words[at + 9], words[at + 10]) : "",
           image: kind === IMAGE ? words[at + 9] : 0, hash: words[at + 11]};
 }
 
 /** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
- *  cut, icon, size, weight, text, image, hash}, CUT the lines a text is cut
- *  to, or 0. */
+ *  cut, icon, scrolls, size, weight, text, image, hash}, CUT the lines a text
+ *  is cut to, or 0, and SCROLLS 1 for a clip that scrolls sideways. */
 export function readCommand(memory, header, i) {
   const words = new Uint32Array(memory.buffer, header.at + COMMAND * i, WORDS);
   const floats = new Float32Array(words.buffer, words.byteOffset, WORDS);
@@ -261,8 +266,9 @@ export function drawer(family, images = new Map()) {
   /** Draws COMMANDS on CANVAS, which shows the band of their plane from y
    *  TOP that is WIDTH by HEIGHT, at DENSITY device pixels a CSS pixel, over
    *  BACKGROUND. The canvas is opaque. With DIRTY, {x, y, w, h} in the
-   *  plane, only that part is drawn again, the rest left as it was. */
-  return function draw(canvas, commands, background, top, width, height, density, dirty = null) {
+   *  plane, only that part is drawn again, the rest left as it was. What a
+   *  clip that scrolls holds is drawn SCROLL pixels to the left. */
+  return function draw(canvas, commands, background, top, width, height, density, dirty = null, scroll = 0) {
     const w = Math.round(width * density), h = Math.round(height * density);
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
@@ -292,7 +298,11 @@ export function drawer(family, images = new Map()) {
       ctx.clip();
       ctx.fillRect(dirty.x, dirty.y, dirty.w, dirty.h);
     }
-    const away = (c) => dirty !== null && (c.x > dirty.x + dirty.w || c.x + c.w < dirty.x ||
+    // How far the commands drawn now are moved left, by the scrolling clips
+    // open, each clip's shift kept to be undone at its end.
+    let shift = 0;
+    const shifts = [];
+    const away = (c) => dirty !== null && (c.x - shift > dirty.x + dirty.w || c.x - shift + c.w < dirty.x ||
                                            c.y > dirty.y + dirty.h || c.y + c.h < dirty.y);
     // Opaque rects of one colour in a row fill as one path.
     let filling = null;
@@ -379,11 +389,17 @@ export function drawer(family, images = new Map()) {
           ctx.beginPath();
           ctx.rect(c.x, c.y, c.w, c.h);
           ctx.clip();
+          shifts.push(shift);
+          if (c.scrolls) {
+            ctx.translate(-scroll, 0);
+            shift += scroll;
+          }
           break;
         case UNCLIP:
           if (clips > 0) {
             ctx.restore();
             clips -= 1;
+            shift = shifts.pop();
           }
           break;
       }
@@ -452,13 +468,13 @@ export function painting(family, images = new Map()) {
     const list = copiedCommands(sent);
     const commands = Array.from({length: list.count}, (_, i) => list.at(i));
     const hashes = new Uint32Array(sent.hashes);
-    const look = `${sent.width} ${sent.density} ${sent.background} ${sent.height}`;
+    const look = `${sent.width} ${sent.density} ${sent.background} ${sent.height} ${sent.scroll ?? 0}`;
     const w = Math.round(sent.width * sent.density), h = Math.round(sent.height * sent.density);
     const fresh = dock.canvas.width !== w || dock.canvas.height !== h;
     const dirty = look === dock.look && !fresh ? changed(dock, commands, hashes) : null;
     // Forgotten until drawn, so a drawing that fails is drawn whole next time.
     dock.look = "";
-    draw(dock.canvas, commands, sent.background, 0, sent.width, sent.height, sent.density, dirty);
+    draw(dock.canvas, commands, sent.background, 0, sent.width, sent.height, sent.density, dirty, sent.scroll ?? 0);
     Object.assign(dock, {look, hashes, commands});
     if (dock.out.width !== w || dock.out.height !== h) {
       dock.out.width = w;

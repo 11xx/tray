@@ -13,7 +13,6 @@ export const FLAGS = {
   offline: 64,
   more: 128,
   loadingOlder: 256,
-  openBefore: 512,
   showHandled: 1024,
   undo: 2048,
   holding: 4096,
@@ -35,7 +34,10 @@ export function appearance(theme, style, phoneDark) {
 export const appearanceFlags = (look) => (look === "light" ? 0 : FLAGS.dark | (look === "black" ? FLAGS.black : 0));
 // The kind of microphone chosen in the settings, by record.js's kind.
 export const MICROPHONES = {phone: 0, bluetooth: 1, wired: 2, usb: 3, other: 4};
-export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3};
+export const QUEUE_STATES = {recording: 0, ready: 1, conflict: 2, refused: 3, sending: 4};
+// A recent row's marks (kit_row_marks): it heads its day, and that heading
+// follows a slip.
+export const ROW_MARKS = {day: 1, afterSlip: 2};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
@@ -49,12 +51,13 @@ const DESTINATIONS = 8, QUEUE = 24, RECORDINGS = 8, PHOTOS = 16, POOL = 98304;
 const AT = {
   flags: 0, picked: 4, started: 8, bitrate: 16, destinationCount: 20, destinations: 24,
   status: 88, statusError: 96, queueCount: 100, queue: 104, recentCount: 1256, expanded: 1260,
-  recent: 1264, body: 11504, stamp: 11512, bodyState: 11520, recentFirst: 11524, recentTotal: 11528,
-  recentBefore: 11532, recentAfter: 11536, modes: 11540, attachmentCount: 11544, attachments: 11548,
-  recordingCount: 11804, recordings: 11808, photoCount: 11936, photos: 11940, microphone: 12004,
-  offer: 12008, holdAt: 12012, holdFor: 12016, version: 12024, pool: 12032,
+  recent: 1264, body: 13552, stamp: 13560, bodyState: 13568, recentFirst: 13572, recentTotal: 13576,
+  recentBefore: 13580, recentAfter: 13584, modes: 13588, attachmentCount: 13592, attachments: 13596,
+  recordingCount: 13852, recordings: 13856, photoCount: 13984, photos: 13988, microphone: 14052,
+  offer: 14056, holdAt: 14060, holdFor: 14064, openCount: 14068, version: 14072, label: 14080,
+  pool: 14088,
 };
-const QUEUE_ROW = 48, RECENT_ROW = 80, ATTACHMENT = 16, RECORDING = 16;
+const QUEUE_ROW = 48, RECENT_ROW = 96, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
 // The most of one long text the pool takes, in bytes: more than a line or
 // two of the screen shows, and few enough that every row fits.
@@ -91,7 +94,8 @@ function itemHash(id) {
 
 /** Writes VIEW into the state block at ADDRESS of MEMORY. VIEW holds
  *  {flags, modes, picked, started, bitrate, destinations, status, statusError,
- *   version, the line naming the service's version,
+ *   version, the line naming the service's version, label, the instance's
+ *   label, openCount, the service's count of open notes,
  *   holdAt and holdFor, while Record is held to discard: when, in ms after
  *   started, the hold shows, and how long from then until it discards,
  *   queue: [{what, when, hint, error, recordings, photos, state,
@@ -99,7 +103,8 @@ function itemHash(id) {
  *   attachments: [{kind: "audio" | "image", image, duration}], the
  *   composer's parts, IMAGE a thumbnail's handle,
  *   recent: [{id, text, when, source, duration, hint, state, targets,
- *             note, transcript, recordings, photos}], the recent list's window,
+ *             note, day, transcript, recordings, photos, marks}], the recent
+ *   list's window, MARKS its ROW_MARKS,
  *   recentFirst, the list's row it starts at, recentTotal, the list's rows
  *   in all, and recentBefore and recentAfter, the heights of the rows
  *   before and after it, which default to the window being the list,
@@ -150,6 +155,8 @@ export function writeState(memory, address, view) {
   destinations.forEach((name, i) => text(AT.destinations + 8 * i, name));
   text(AT.status, view.status);
   text(AT.version, view.version);
+  text(AT.label, view.label);
+  data.setUint32(AT.openCount, view.openCount ?? 0, true);
   data.setUint32(AT.statusError, view.statusError ? 1 : 0, true);
   const queue = (view.queue ?? []).slice(0, QUEUE);
   data.setUint32(AT.queueCount, queue.length, true);
@@ -185,14 +192,16 @@ export function writeState(memory, address, view) {
   data.setFloat32(AT.recentAfter, view.recentAfter ?? 0, true);
   recent.forEach((row, i) => {
     const at = AT.recent + RECENT_ROW * i;
-    ["text", "when", "source", "duration", "hint", "state", "targets", "note"].forEach((key, k) => {
+    ["text", "when", "source", "duration", "hint", "state", "targets", "note", "day"].forEach((key, k) => {
       if (i === shown && RECENT_WHOLE.has(key)) whole.push([at + 8 * k, row[key]]);
       else (RECENT_FREE.has(key) ? long : text)(at + 8 * k, row[key]);
     });
-    data.setUint32(at + 64, TRANSCRIPT[row.transcript] ?? 0, true);
-    data.setUint32(at + 68, itemHash(row.id), true);
-    data.setUint32(at + 72, row.recordings ?? 0, true);
-    data.setUint32(at + 76, row.photos ?? 0, true);
+    data.setUint32(at + 72, TRANSCRIPT[row.transcript] ?? 0, true);
+    data.setUint32(at + 76, itemHash(row.id), true);
+    data.setUint32(at + 80, row.recordings ?? 0, true);
+    data.setUint32(at + 84, row.photos ?? 0, true);
+    data.setUint32(at + 88, row.marks ?? 0, true);
+    data.setUint32(at + 92, 0, true);
   });
   text(AT.stamp, shown >= 0 ? view.stamp : "");
   data.setUint32(AT.offer, shown >= 0 ? OFFERS[view.offer] ?? 0 : 0, true);

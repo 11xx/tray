@@ -46,8 +46,12 @@ def state(**changes):
     }
 
 
-def node_named(frame, name):
-    [found] = [n for n in frame["tree"] if n["name"] == name]
+def node_named(frame, name, role=None):
+    [found] = [
+        n
+        for n in frame["tree"]
+        if n["name"] == name and (role is None or n["role"] == role)
+    ]
     return found
 
 
@@ -214,10 +218,10 @@ def test_the_note_field_is_the_gap_the_canvas_leaves(node):
 def test_every_control_has_a_named_node(node):
     """Every control the module draws has a tree node with a button role
     and a name, and nothing else carries an action: each destination, the
-    record bar, Send, the composer's tools and each part's remove, Retry
-    and Discard of each refused or conflicting entry, Handled, an opened
-    row's photos, Settings, its switch and each choice of Theme and Dark
-    style, a radio. Rejects a control drawn on the canvas alone."""
+    record bar, Send, the composer's tools and each part's remove, the
+    notice's one Retry for every failed entry and Discard of each, Handled,
+    an opened row's photos, Settings, its switch and each choice of Theme
+    and Dark style, a radio. Rejects a control drawn on the canvas alone."""
     queue = [
         {"what": "buy oat milk", "when": "12:01", "state": "ready"},
         {
@@ -265,9 +269,8 @@ def test_every_control_has_a_named_node(node):
         (2, "Remove recording 1, 0:42"),
         (2, "Remove photo 1"),
         (2, "Remove photo 2"),
-        (2, "Retry Voice note 0:12"),
-        (2, "Discard Voice note 0:12"),
-        (2, "Retry x"),
+        (2, "Retry"),
+        (2, "Discard Recording 0:12"),
         (2, "Discard x"),
         (3, "Show handled notes"),
         (2, "a note"),
@@ -883,10 +886,10 @@ def test_recording_shows_no_hold_hint_and_keeps_discard_recording(node, flags):
 
 def test_the_waiting_heading_shows_only_while_something_waits(node):
     """With nothing waiting the content says nothing about the queue and
-    the note field keeps its place when captures come to wait; the waiting
-    section's heading then counts them, the ones needing a decision first.
-    Rejects a "Nothing waiting" line in the default state, and a line whose
-    coming pushes the composer down."""
+    the note field keeps its place when captures come to wait; the queue
+    then lies under its heading, "Waiting to upload", and a failed capture
+    adds the notice above the dock. Rejects a "waiting" line in the default
+    state, and a queue whose coming pushes the composer down."""
     ready = {"what": "buy oat milk", "when": "12:01", "state": "ready"}
     refused = {"what": "x", "when": "12:03", "state": "refused", "error": "too large"}
     idle, one, trouble = run(
@@ -903,9 +906,10 @@ def test_the_waiting_heading_shows_only_while_something_waits(node):
     said = texts_in(idle["content"]["commands"]) + [n["name"] for n in idle["tree"]]
     assert not [t for t in said if "waiting" in t.lower()], said
     assert one["fields"][0] == idle["fields"][0] == trouble["fields"][0]
-    assert "1 waiting to upload" in texts_in(one["content"]["commands"])
-    assert node_named(one, "1 waiting to upload")["role"] == 4  # heading
-    assert "1 to retry or discard" in texts_in(trouble["content"]["commands"])
+    assert "Waiting to upload" in texts_in(one["content"]["commands"])
+    assert node_named(one, "Waiting to upload", role=4)
+    assert not [n for n in one["tree"] if "not sent" in n["name"]]
+    assert node_named(trouble, "1 note not sent. Tap Retry to send it")["role"] == 7
 
 
 def test_record_leaves_the_destination_to_its_chip(node):

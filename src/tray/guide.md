@@ -284,16 +284,20 @@ The screen, top to bottom:
   so redoing a note is fixing it and sending it again. Undo needs the service once the service may have the note; when it cannot be
   reached, Undo says so and the note stays as it is. An upload on its way is let finish
   first, so a note is never both back in the composer and open on the service.
+- **Recent**, with the number of open notes in the whole store and **Handled** at the end
+  of its row.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
-  with its state, and Retry and Discard for one the service refused or holds differently.
-  Its heading counts the captures that need a decision, or else those waiting. It shows
-  under the composer, so its coming and going moves nothing above it.
-- **Recent**: the 20 newest open notes, each with an edge down its left in its state's
-  colour, yellow while open, green once filed or done and grey once discarded. A note shows
-  its first line, or what stands in for it, such as "(transcribing)" or "(2 photos)", over
-  as much as two lines, cut short with an ellipsis; then its time, what it holds (its
-  recordings' lengths and its photos' count, "text", or the source for others),
-  destination, targets and triage note, cut to the line, and its state. Tapping a note opens
+  as a slip with what it is (its first line, or "Recording" and its length) and its
+  state: amber and "waiting" or "sending", red and "failed" for one the service refused
+  or holds differently, with the reason on a line of its own and **Discard**.
+- The notes: the 20 newest open notes under the day they arrived ("Today", "Yesterday", or
+  the date). An open note is a white slip with a yellow edge; a filed, done or discarded
+  one lies flat on the page with a green or grey edge and a rule along its foot, its state
+  in bold at the end of its meta line, and where it went, or its triage note, on a line of
+  its own. A note shows its first line, or what stands in for it, such as "Transcribing",
+  "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
+  an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
+  "for" its destination. Tapping a note opens
   it in place to its whole text, each recording's transcript and its photos, with its date
   and time, destination, state, targets and triage note; tapping its date folds it again,
   and one note is open at a time. Its text, each transcript, and its targets and triage
@@ -309,14 +313,23 @@ The screen, top to bottom:
   as they go. **Handled**, beside the heading, is a toggle that adds the filed, done and
   discarded notes to the list; the phone remembers it from one launch to the next. With it
   off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
-  was open, and an empty list says there are no open notes.
+  was open, and an empty list shows an empty tray, "Nothing waiting", what to do, and what
+  Handled shows; with it on and no notes at all, it says "No notes yet."
 - **Settings**: the microphone, the bitrate in use, **Keep original photos**, **Theme** and
   **Dark style**, then a quiet line naming the service's version, such as `tray 2026.11.9`.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
 
-- **For**: one button per `destinations` entry, none picked at first. The picked one is the
-  hint of whatever is recorded or typed next; tapping it again clears it.
+- One notice at a time sits on top of the dock. While any capture failed, a red notice
+  says how many notes were not sent and offers **Retry**, which sends every failed one
+  again; a refused or conflicting note is never retried on its own, so the notice stays
+  until nothing has failed. Offline, a dark line says notes wait on the phone.
+- When the configuration sets `instance_label`, an amber band across the top of the dock
+  shows it, on one line, and Record says "into the test copy" while Link is off.
+- **For**: one button per `destinations` entry, none picked at first, on one row that
+  scrolls sideways when they do not fit; a button the screen's edge cuts shows that more
+  follow. The picked one is the hint of whatever is recorded or typed next; tapping it
+  again clears it. Picking one never reorders the row.
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
   It says "into the note" while Link is on; the destination picked shows on its chip, not
   on Record. While recording, holding Record discards: held past a tap, it shows the hold

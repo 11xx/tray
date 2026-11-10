@@ -138,14 +138,21 @@ export function exclusive(work) {
   return navigator.locks.request(LOCK, work);
 }
 
-/** Uploads every ready entry. Resolves to the number still waiting for a
+/** Uploads every ready entry, telling SENDING(id) the ID of each as it
+ *  goes, and null once done. Resolves to the number still waiting for a
  *  later attempt: unreachable, a 5xx, a blob the service lacks, or a
  *  receipt that does not match. */
-export function drain() {
+export function drain(sending = () => {}) {
   return navigator.locks.request(LOCK, async () => {
     let waiting = 0;
-    for (const entry of await list()) {
-      if (entry.state === "ready" && (await send(entry))) waiting += 1;
+    try {
+      for (const entry of await list()) {
+        if (entry.state !== "ready") continue;
+        sending(entry.id);
+        if (await send(entry)) waiting += 1;
+      }
+    } finally {
+      sending(null);
     }
     return waiting;
   });

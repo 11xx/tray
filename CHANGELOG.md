@@ -4,6 +4,16 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.9
 
+- The phone's notes lie as a pile. Open notes are white slips with a yellow edge, under the
+  day they came in, and handled ones lie flat with their state in bold and where they went
+  on a line of their own. Recent counts the open notes in the whole store. Notes waiting to
+  upload are slips too, under "Waiting to upload", saying waiting, sending or failed and why.
+  One notice above the dock says how many notes were not sent, and its Retry sends them all
+  again. Offline, a dark line says notes
+  wait on the phone. The destinations sit on one row that scrolls sideways, and an empty
+  tray says what to do. A copy of the service set up for testing can name itself with
+  `instance_label`, shown in an amber band on the phone, whose Record then says "into the
+  test copy".
 - The phone app takes on its new look. The page is a deeper grey green, notes are square
   paper with an edge in their state's colour, yellow while open, and the buttons are slimmer
   pills with darker outlines that still take a full finger's tap. In light, the yellow edge

@@ -36,9 +36,9 @@ def cut(node, text, lines, width, size=17):
 
 
 def open_edges(node, appearance):
-    """A frame in APPEARANCE that draws every open edge: an opened open
-    note, a folded one, a capture waiting to upload and the note box
-    holding a note."""
+    """A frame in APPEARANCE that draws every open edge, an opened open
+    note, a folded one and the note box holding a note, beside a capture
+    waiting to upload, whose edge is amber."""
     recent = [
         {"text": f"note {i}", "when": "12:00", "source": "text", "state": "open"}
         for i in range(2)
@@ -57,16 +57,16 @@ def open_edges(node, appearance):
 
 @pytest.mark.parametrize("appearance", list(APPEARANCES))
 def test_an_open_edge_has_its_keyline_in_light_alone(node, appearance):
-    """Every canary open edge, on an opened note, a folded row, a capture
-    waiting to upload and the note box holding a note, has in light a 1 px
-    keyline in the key right against its inner side and as tall as it;
-    dark and black draw the canary alone. Rejects a light open edge left at
-    canary's 1.4 to 1 on the page, and a keyline where canary needs none."""
+    """Every canary open edge, on an opened note, a folded row and the note
+    box holding a note, has in light a 1 px keyline in the key right against
+    its inner side and as tall as it; dark and black draw the canary alone.
+    Rejects a light open edge left at canary's 1.4 to 1 on the page, and a
+    keyline where canary needs none."""
     frame = open_edges(node, appearance)
     canary, key = frame["palette"][CANARY], frame["palette"][KEY]
     rects = commands(frame, RECT)
     edges = [c for c in rects if c["color"] == canary]
-    assert sorted(c["w"] for c in edges) == [4, 4, 4, 6], edges
+    assert sorted(c["w"] for c in edges) == [4, 4, 6], edges
 
     def keyline(edge):
         return [
@@ -121,9 +121,14 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     assert [b["radius"] for b in commands(frame, BORDER) if inside(b, box)] == [0]
     images = commands(frame, IMAGE)
     assert len(images) == 3 and all(c["radius"] == 0 for c in images)
-    for name in ("Retry x", "Discard x", "Show handled notes", "Send"):
+    for name, part in (
+        ("Retry", "dock"),
+        ("Discard x", "content"),
+        ("Show handled notes", "content"),
+        ("Send", "content"),
+    ):
         control = node_named(frame, name)
-        rings = [b for b in commands(frame, BORDER) if inside(b, control)]
+        rings = [b for b in commands(frame, BORDER, part) if inside(b, control)]
         assert [b["radius"] for b in rings] == [b["h"] / 2 for b in rings] != [], name
 
 
@@ -133,7 +138,7 @@ def test_paper_is_square_and_controls_are_full_pills(node):
         ("arc", "dock"),
         ("Show handled notes", "content"),
         ("Send", "content"),
-        ("Retry x", "content"),
+        ("Retry", "dock"),
         ("System", "content"),
         ("Show older items", "content"),
     ],
@@ -165,8 +170,9 @@ def test_a_recent_row_keeps_two_lines_cut_on_the_second(node):
     """A folded row's text too long for a line is one text command two body
     lines tall, cut to two lines, which the drawing breaks at a space and
     ends with an ellipsis on the second; a short row's text is drawn whole
-    on the first line, uncut; both rows are as tall. Rejects a row cut to
-    one line, and a short text cut or set between the lines."""
+    on the first line, uncut; the long row is a line taller than the short
+    one, 96 px to 72. Rejects a row cut to one line, a short text cut or
+    set between the lines, and a row as tall as its longest neighbour."""
     recent = [
         {"text": LONG, "when": "12:00", "source": "text", "state": "open"},
         {"text": "a short note", "when": "12:01", "source": "text", "state": "open"},
@@ -177,7 +183,7 @@ def test_a_recent_row_keeps_two_lines_cut_on_the_second(node):
         for n in frame["tree"]
         if n["role"] == 2 and n["flags"] & 4 and n["name"] != "Settings"
     ]  # the folded rows
-    assert rows[0]["h"] == rows[1]["h"]
+    assert (rows[0]["h"], rows[1]["h"]) == (96, 72)
     long, short = (
         [c for c in commands(frame, TEXT) if inside(c, row) and c["size"] == 17]
         for row in rows

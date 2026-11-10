@@ -1,7 +1,8 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a destination, Record, Send,
-// Link, Photo, Camera, a part's remove, a queue entry's Retry or Discard,
+// Link, Photo, Camera, a part's remove, Retry for every capture that failed,
+// a failed capture's Discard,
 // a recent row or one of its photos, Discard or Restore on an opened row,
 // Undo, Handled, Show older items, or a setting: Photos, Theme or Dark
 // style. The settings are kept on the phone.
@@ -13,7 +14,8 @@
 // was. Send queues it as one note and empties it, and Link turns off.
 //
 // The recent list holds the open items, or with Handled pressed every
-// item; the choice is kept on the phone. It follows the service's event
+// item; the choice is kept on the phone. The service counts the open items
+// with each page it sends, and the screen shows the count. It follows the service's event
 // stream while the page is visible: each new generation, each reconnection
 // and each return to the page fetches it again, as many rows as it shows,
 // and the opened row's item with it, so an item triaged elsewhere leaves
@@ -61,7 +63,8 @@ const THEME_KEY = "tray.theme";
 const DARK_STYLE_KEY = "tray.dark-style";
 const THEMES = ["system", "light", "dark"], DARK_STYLES = ["standard", "black"];
 const SYNC_TAG = "tray-upload";
-const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500, version: ""};
+const FALLBACK_SETTINGS = {bitrate: 24000, destinations: [], undo_seconds: 8, discard_hold_ms: 1500, version: "",
+                           instance_label: ""};
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21;
@@ -123,7 +126,11 @@ const app = {
   busy: false,
   status: {text: "", error: false},
   entries: [],
+  // The queue entry an upload is sending now, by ID, or null.
+  sending: null,
   recent: null,
+  // The service's count of open items, with the last page it sent.
+  openCount: 0,
   more: false,
   loadingOlder: false,
   offline: false,
@@ -142,8 +149,10 @@ const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).p
 
 // Dates as the screen shows them, formatted once each: formatting is slow,
 // and every render shows every row's. The formats and what counts as today
-// are made again when the day changes.
-const formats = {day: "", until: 0, time: null, date: null, full: null, done: new Map()};
+// are made again when the day changes. A recent row shows its time, under
+// its day's heading: "Today", "Yesterday" or the date.
+const formats = {day: "", yesterday: "", until: 0, time: null, date: null, weekday: null, full: null,
+                 done: new Map()};
 
 // Starts the day's formats once the day has changed.
 function newDay() {
@@ -153,8 +162,10 @@ function newDay() {
   const today = now.toDateString();
   if (formats.day !== today) {
     formats.day = today;
+    formats.yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString();
     formats.time = new Intl.DateTimeFormat([], {hour: "numeric", minute: "2-digit"});
     formats.date = new Intl.DateTimeFormat([], {month: "short", day: "numeric"});
+    formats.weekday = new Intl.DateTimeFormat([], {weekday: "short", month: "short", day: "numeric"});
     formats.full = new Intl.DateTimeFormat([], {
       weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
     });
@@ -169,9 +180,14 @@ function formatted(kind, iso) {
   let text = formats.done.get(key);
   if (text === undefined) {
     const date = new Date(iso);
-    if (kind === "when") {
+    if (kind === "when" || kind === "time") {
       const time = formats.time.format(date);
-      text = date.toDateString() === today ? time : `${formats.date.format(date)} ${time}`;
+      text = kind === "time" || date.toDateString() === today ? time : `${formats.date.format(date)} ${time}`;
+    } else if (kind === "day") {
+      const day = date.toDateString();
+      text = day === today ? "Today" : day === formats.yesterday ? "Yesterday"
+        : date.getFullYear() === new Date().getFullYear() ? formats.weekday.format(date)
+        : date.toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"});
     } else if (date.getFullYear() === new Date().getFullYear()) {
       text = formats.full.format(date);
     } else {
@@ -186,6 +202,8 @@ function formatted(kind, iso) {
 }
 
 const when = (iso) => formatted("when", iso);
+const time = (iso) => formatted("time", iso);
+const dayOf = (iso) => formatted("day", iso);
 const stamp = (iso) => formatted("stamp", iso);
 
 // The screen
@@ -256,7 +274,9 @@ function view() {
     status: app.status.text,
     statusError: app.status.error,
     version: app.settings.version ? `tray ${shownVersion(app.settings.version)}` : "",
-    queue: app.entries.map((entry) => {
+    label: app.settings.instance_label,
+    openCount: app.openCount,
+    queue: queued().map((entry) => {
       const audio = entry.parts.filter((part) => part.kind === "audio");
       return {
         what: firstLine(entry.text ?? ""),
@@ -265,7 +285,7 @@ function view() {
         error: entry.error,
         recordings: audio.length,
         photos: entry.parts.length - audio.length,
-        state: entry.state,
+        state: entry.id === app.sending ? "sending" : entry.state,
         duration: audio.length ? audio.reduce((sum, part) => sum + (part.duration ?? 0), 0) : null,
       };
     }),
@@ -276,11 +296,17 @@ function view() {
     photos: (fetched?.photos ?? []).map((blob) => app.thumbs.get(blob) ?? 0),
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
     offer: expanded >= 0 ? offerOf(recent[expanded]) : null,
-    // Every item; the host makes rows of those it shows.
+    // Every item; the host makes rows of those it shows, and places them
+    // again once TODAY is another day.
     recent,
     row,
+    today: formats.day,
   };
 }
+
+// The queue's entries the screen shows: a recording still being made is
+// Record's to show, not the queue's.
+const queued = () => app.entries.filter((entry) => entry.state !== "recording");
 
 // Each recent item as a row, made once for each item the service sends and
 // each day it is shown on, so a render reuses the rows it showed before.
@@ -300,7 +326,8 @@ function row(item) {
     made = {
       id: item.id,
       text: item.first_line,
-      when: when(item.created),
+      when: time(item.created),
+      day: dayOf(item.created),
       source: item.source !== "phone" ? item.source : item.parts.length ? "" : "text",
       duration: timed.length ? clocks(timed.map((part) => part.duration)) : null,
       recordings: audio.length,
@@ -373,8 +400,8 @@ async function refreshSettings() {
   try {
     const response = await fetch("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
-      const {bitrate, destinations, undo_seconds, discard_hold_ms, version} = await response.json();
-      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations, version,
+      const {bitrate, destinations, undo_seconds, discard_hold_ms, version, instance_label} = await response.json();
+      app.settings = {...FALLBACK_SETTINGS, bitrate, destinations, version, instance_label: instance_label ?? "",
                       ...(undo_seconds ? {undo_seconds} : {}), ...(discard_hold_ms ? {discard_hold_ms} : {})};
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
     }
@@ -413,9 +440,16 @@ function requestSync() {
     .catch(() => {});
 }
 
+// Each entry an upload sends shows as being sent while it is, with the
+// queue as it stands then.
+function sending(id) {
+  app.sending = id;
+  renderQueue();
+}
+
 async function upload({recent = true} = {}) {
   try {
-    const waiting = await drain();
+    const waiting = await drain(sending);
     if (waiting === 0 && app.status.error) say("");
   } catch (error) {
     say(`Upload failed: ${error.message}`, "error");
@@ -849,14 +883,14 @@ async function restoreNote(row) {
 
 // The queue and recent items
 
-let queued = 0;
+let entriesKnown = 0;
 
 async function renderQueue() {
   const entries = await queue.list();
   // Fewer entries means some reached the service, maybe through another
   // page or the service worker.
-  if (entries.length < queued) renderRecent();
-  queued = entries.length;
+  if (entries.length < entriesKnown) renderRecent();
+  entriesKnown = entries.length;
   app.entries = entries;
   render();
 }
@@ -869,20 +903,23 @@ async function fetchJSON(path) {
 
 // Up to WANT items older than BEFORE (an item ID, or null for the newest),
 // in pages of at most MOST, and whether older ones follow: every item with
-// HANDLED, else the open ones.
+// HANDLED, else the open ones. The service's count of open items comes
+// with them.
 async function fetchItems(want, handled, before = null) {
   const items = [];
   let more = true;
+  let open = 0;
   const states = handled ? "" : "&state=open";
   while (more && items.length < want) {
     const room = Math.min(want - items.length, MOST - 1);
     const after = items.at(-1)?.id ?? before;
     const query = after === null ? "" : `&before=${encodeURIComponent(after)}`;
-    const {items: page} = await fetchJSON(`/items?recent=${room + 1}${states}${query}`);
-    items.push(...page.slice(0, room));
-    more = page.length > room;
+    const answer = await fetchJSON(`/items?recent=${room + 1}${states}${query}`);
+    items.push(...answer.items.slice(0, room));
+    more = answer.items.length > room;
+    open = answer.open;
   }
-  return {items, more};
+  return {items, more, open};
 }
 
 // The newest items, as many as are shown, and whether older ones follow.
@@ -890,7 +927,7 @@ async function fetchRecent() {
   const wanted = () => Math.max(app.recent?.length ?? 0, PAGE);
   const want = wanted(), handled = app.showHandled;
   try {
-    const {items, more} = await fetchItems(want, handled);
+    const {items, more, open} = await fetchItems(want, handled);
     // Older rows shown, or Handled pressed, while this was fetched: fetch
     // again, rather than show fewer or the other list.
     if (wanted() > want || app.showHandled !== handled) {
@@ -899,6 +936,7 @@ async function fetchRecent() {
     }
     app.recent = items;
     app.more = more;
+    app.openCount = open;
     app.offline = false;
     closeGone();
   } catch {
@@ -933,7 +971,8 @@ async function showOlder() {
   app.loadingOlder = true;
   render();
   try {
-    const {items: older, more} = await fetchItems(PAGE, handled, shown.at(-1).id);
+    const {items: older, more, open} = await fetchItems(PAGE, handled, shown.at(-1).id);
+    app.openCount = open;
     for (let at = 0; at < older.length && app.showHandled === handled; at += OLDER_STEP) {
       const known = new Set(app.recent.map((item) => item.id));
       app.recent = [...app.recent, ...older.slice(at, at + OLDER_STEP).filter((item) => !known.has(item.id))];
@@ -1085,7 +1124,7 @@ function unlisten() {
 // down for HELD milliseconds.
 async function act(action, first, held = 0) {
   const control = (action >> 8) & 0xff, row = action & 0xff, at = action >>> 16;
-  const entry = app.entries[row];
+  const entry = queued()[row];
   switch (control) {
     case DESTINATION: {
       const name = app.settings.destinations[row];
@@ -1148,10 +1187,12 @@ async function act(action, first, held = 0) {
       render();
       break;
     case RETRY:
-      if (entry) {
-        await queue.update(entry.id, {state: "ready", error: null});
-        await upload();
+      for (const failed of app.entries) {
+        if (failed.state === "conflict" || failed.state === "refused") {
+          await queue.update(failed.id, {state: "ready", error: null});
+        }
       }
+      await upload();
       break;
     case DISCARD:
       if (entry) await queue.remove(entry.id);

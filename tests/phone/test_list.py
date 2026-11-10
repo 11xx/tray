@@ -5,9 +5,12 @@ by paging and by keyboard focus, in order."""
 
 import itertools
 import math
+from datetime import UTC, datetime, timedelta
 
 from conftest import control, listed
 from test_frames import PROBE, SCROLLER, emulate, frames
+
+from tray.store import NOTE_SCHEMA
 
 BUILT = """[...document.querySelectorAll('#tree ul[aria-label=Recent] > li')].map((li) => {
   const box = li.getBoundingClientRect();
@@ -33,14 +36,17 @@ LABELS = """Object.fromEntries([...document.querySelectorAll('#tree ul[aria-labe
 ABOUT = "about the garden, the beans and the south fence"
 
 
-def open_list(phone, count):
+def open_list(phone, count, note=None):
     """The page on a list of COUNT notes, "note 0" the oldest, every page of
-    them loaded."""
+    them loaded; NOTE(p, n) stores note n, when given."""
     p = phone()
     p.inject(PROBE)
     emulate(p)
     for n in range(count):
-        p.note(f"note {n}: {ABOUT}")
+        if note is None:
+            p.note(f"note {n}: {ABOUT}")
+        else:
+            note(p, n)
     p.open()
     p.browser.wait_for(f"{listed()} >= {min(count, 20)}", what="the first page")
     while p.browser.evaluate(listed()) < count:
@@ -170,3 +176,47 @@ def test_an_open_row_holds_its_place_anywhere_in_a_long_list(phone):
     scroll_to(p, opened_at - 100)
     assert place_of(101) == opened_at
     assert p.browser.evaluate(expanded) == "true"
+
+
+def test_rows_of_their_own_heights_lie_where_the_list_placed_them(phone):
+    """A list whose rows differ in height, one line of text or two, some
+    under their day's heading, is as tall before its rows are laid out as
+    after: scrolled through to its end and back, the content's height and
+    every row's place hold, the rows in view are built, and no row overlaps
+    the next. Rejects a window that places rows by one height, which moves
+    the rows and the scroll's end as rows come to be laid out."""
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def note(p, n):
+        text = f"note {n}" if n % 3 else f"note {n}: {ABOUT}, and the fence"
+        created = (now - timedelta(hours=3 * (160 - n))).strftime("%Y-%m-%dT%H:%M:%SZ")
+        p.store.create(
+            {
+                "schema": NOTE_SCHEMA,
+                "source": "phone",
+                "text": text,
+                "parts": [],
+                "created": created,
+            }
+        )
+
+    p = open_list(phone, 160, note)
+    scroll_to(p, 0)
+    height = p.browser.evaluate(f"{SCROLLER}.scrollHeight")
+    viewport = p.browser.evaluate(f"{SCROLLER}.clientHeight")
+    places = {}
+    for top in [
+        *range(0, height - viewport, viewport // 2),
+        height - viewport,
+        0,
+        height // 2,
+    ]:
+        scroll_to(p, top)
+        assert p.browser.evaluate(f"{SCROLLER}.scrollHeight") == height, top
+        rows = p.browser.evaluate(BUILT)
+        heights = {round(h) for _, _, h in rows}
+        assert {72, 96} <= heights or top > 0, heights
+        for (a, y, h), (b, next_y, _) in itertools.pairwise(rows):
+            assert b == a + 1 and next_y >= y + h, (a, y, h, next_y)
+        for at, y, _ in rows:
+            assert places.setdefault(at, y) == y, (top, at)

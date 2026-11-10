@@ -12,7 +12,10 @@
 // the page is written. A list's items say their place in it and its length
 // (aria-posinset, aria-setsize), so a list whose rows are built only near
 // the viewport reads as the whole list. A control for keys and screen
-// readers alone lets a pointer through to what lies under it.
+// readers alone lets a pointer through to what lies under it. A group whose
+// nodes scroll sideways (the destinations' row) is a scroller of its own:
+// its nodes lie in it as if unscrolled, the browser scrolls them under a
+// finger with its own momentum, and the drawing follows its scroll.
 //
 // No node's own text can be selected. A selectable node's text is selected
 // in its lines instead: an element for each text command the content draws
@@ -28,7 +31,8 @@
 
 const GROUP = 1, BUTTON = 2, TOGGLE = 3, HEADING = 4, LIST = 5, ITEM = 6, TEXT = 7, FIELD = 8, RADIOS = 9,
       RADIO = 10;
-const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32, SELECTABLE = 64;
+const PRESSED = 1, EXPANDED = 2, COLLAPSED = 4, DISABLED = 8, OVER = 16, UNTOUCHED = 32, SELECTABLE = 64,
+      SCROLLS = 128;
 const NODE = 48, HEADER = 8;
 const DRAWN_TEXT = 3, COMMAND = 12; // a text command's kind (kit.h), and a command's words
 const LINES_AT_ONCE = 8;
@@ -99,8 +103,9 @@ function lineUp([x, y, w, h], words, floats, count, text, source) {
  *  the event; the mirror's indexOf(key) is that node's index in the last
  *  tree shown, or undefined once it has gone. FIELDS are the native fields, by
  *  kit_field: each takes its node's place and order, and is hidden, not
- *  removed, while its node is absent, so it keeps its value. */
-export function mirror(root, activate, press, fields) {
+ *  removed, while its node is absent, so it keeps its value. SCROLLED(left)
+ *  hears where a group that scrolls sideways is scrolled to as it moves. */
+export function mirror(root, activate, press, fields, scrolled = () => {}) {
   const shown = new Map();
   let indexOf = new Map();
 
@@ -112,7 +117,9 @@ export function mirror(root, activate, press, fields) {
       shown.set(key, e);
     } else if (e === undefined) {
       e = document.createElement(TAGS[role] ?? "div");
-      e.className = `node${flags & OVER ? " dock" : ""}${flags & UNTOUCHED ? " untouched" : ""}`;
+      e.className = `node${flags & OVER ? " dock" : ""}${flags & UNTOUCHED ? " untouched" : ""}` +
+                    `${flags & SCROLLS ? " scrolls" : ""}`;
+      if (flags & SCROLLS) e.addEventListener("scroll", () => scrolled(e.scrollLeft), {passive: true});
       if (role === GROUP) e.setAttribute("role", "group");
       if (role === RADIOS) e.setAttribute("role", "radiogroup");
       if (role === RADIO) e.setAttribute("role", "radio");

@@ -183,6 +183,16 @@ body[data-keyboard] #tree .dock {
   z-index: 4;
 }
 
+/* A group whose nodes scroll sideways scrolls them itself, under a finger,
+   with no bar and no pull past its ends. */
+#tree .node.scrolls {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
 /* A control for keys and screen readers alone, over a control a pointer
    takes, lets the pointer through to it. */
 #tree .node.untouched {

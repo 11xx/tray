@@ -621,9 +621,14 @@ static void emit_all(Clay_RenderCommandArray commands) {
             }
             break;
         }
-        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START:
-            emit(KIT_CLIP, box);
+        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
+            /* A clip whose element carries user data scrolls sideways. */
+            kit_command *c = emit(KIT_CLIP, box);
+            if (c != NULL) {
+                c->scrolls = r->userData != NULL;
+            }
             break;
+        }
         case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
             emit(KIT_UNCLIP, (Clay_BoundingBox){0});
             break;

@@ -536,8 +536,9 @@ INTERACTIVE = {
 
 def test_every_control_has_an_accessible_name(phone):
     """Every control in the accessibility tree has a role and a name: each
-    destination, the record control, the note field, Send, the queue's
-    per-entry actions, the settings disclosure and the microphone picker.
+    destination, the record control, the note field, Send, the failed
+    notice's Retry, a queue entry's Discard, the settings disclosure and the
+    microphone picker.
     Rejects controls a screen reader cannot find or announce, such as one
     drawn on the canvas alone."""
     p = phone()
@@ -549,7 +550,7 @@ def test_every_control_has_an_accessible_name(phone):
              await q.update(id, {state: 'refused', error: 'refused for the test'});
            })"""
     )
-    p.browser.wait_for(f"!!{control('Retry x')}", what="the refused entry's Retry")
+    p.browser.wait_for(f"!!{control('Retry')}", what="the notice's Retry")
     p.press("Settings")
     p.browser.wait_for("!!document.querySelector('#tree [aria-expanded=true]')")
     p.browser.wait_for("!document.getElementById('mic-choice').hidden")
@@ -569,7 +570,7 @@ def test_every_control_has_an_accessible_name(phone):
         ("button", "Start recording"),
         ("textbox", "Note"),
         ("button", "Send"),
-        ("button", "Retry x"),
+        ("button", "Retry"),
         ("button", "Discard x"),
         ("button", "Settings"),
         ("combobox", "Microphone"),
@@ -648,7 +649,7 @@ VOICE = "20261108T120000Z-v01c"
 
 def test_a_transcript_reaches_an_open_page_without_a_reload(phone):
     """An open page, under its service worker, shows a voice note as
-    (transcribing) and then, once the transcript lands in the store, its
+    Transcribing and then, once the transcript lands in the store, its
     first line, with no reload and nothing else asking it to fetch. Rejects
     a list that refreshes only on open, upload or online."""
     p = phone()
@@ -657,14 +658,14 @@ def test_a_transcript_reaches_an_open_page_without_a_reload(phone):
     p.open()
     p.browser.wait_for("navigator.serviceWorker.controller !== null")
     p.browser.reload()
-    p.browser.wait_for(f"!!{control('(transcribing)')}", what="(transcribing)")
+    p.browser.wait_for(f"!!{control('Transcribing')}", what="Transcribing")
     p.browser.evaluate("window.__same = true")
     blob = hashlib.sha256(audio).hexdigest()
     p.store.set_transcript(blob, "Remember the oat milk.\n\nAnd the bread.\n")
     p.browser.wait_for(
         f"!!{control('Remember the oat milk.')}", timeout=10, what="the first line"
     )
-    assert not p.browser.evaluate(f"!!{control('(transcribing)')}")
+    assert not p.browser.evaluate(f"!!{control('Transcribing')}")
     assert p.browser.evaluate("window.__same") is True
 
 

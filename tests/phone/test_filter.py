@@ -88,21 +88,19 @@ def test_a_note_triaged_elsewhere_leaves_the_open_view_live(phone):
 
 
 def test_the_empty_open_view_points_to_handled(phone):
-    """With every note handled, the list says there are no open notes and
-    names Handled as the way to the rest. Rejects an empty state that says
-    there are no items at all, or offers nothing."""
+    """With every note handled, the list says nothing is waiting and names
+    Handled as the way to the rest. Rejects an empty state that says there
+    are no notes at all, or offers nothing."""
     p = phone()
     [done] = ids(p, "already done")
     p.store.triage(done, state="done")
     p.open()
-    p.browser.wait_for(
-        f"{mirrored_text()}.some((t) => t?.startsWith('No open notes'))",
-        what="the empty open view",
-    )
-    said = p.browser.evaluate(
-        f"{mirrored_text()}.find((t) => t?.startsWith('No open notes'))"
-    )
-    assert "Tap Handled" in said
+    empty = f"{mirrored_text()}.find((t) => t?.startsWith('Record or type a note'))"
+    p.browser.wait_for(f"!!{empty}", what="the empty open view")
+    headings = "[...document.querySelectorAll('#tree h2')].map((e) => e.textContent)"
+    assert "Nothing waiting" in p.browser.evaluate(headings)
+    said = p.browser.evaluate(empty)
+    assert said.endswith("Handled shows notes already filed, done or discarded.")
     p.press(TOGGLE)
     p.browser.wait_for(f"!!{control('already done')}", what="the handled note")
 
