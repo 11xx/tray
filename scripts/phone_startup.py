@@ -1,7 +1,7 @@
 """Measure how fast the phone app opens: cold, with nothing cached, and warm,
 with its service worker installed.
 
-    uv run python scripts/phone_startup.py OUT.json [--runs 3] [--rate 4]
+    uv run python scripts/phone_startup.py OUT.json [--runs 3] [--rate 4] [--static DIR]
 
 runs the app against the real service, as the browser tests do
 (tests/phone/conftest.py), in a headless Chromium-family browser emulating a
@@ -19,7 +19,9 @@ run it records, from the navigation's start:
   whether the service worker answered it.
 
 The browser composites on SwiftShader's software GPU, as a phone does on
-its own. It writes the numbers to OUT.json and prints the medians.
+its own. STATIC serves the page from another copy of src/tray/phone, to
+measure an earlier revision against the same service. It writes the
+numbers to OUT.json and prints the medians.
 """
 
 import argparse
@@ -103,6 +105,12 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--rate", type=float, default=4)
+    parser.add_argument(
+        "--static",
+        type=Path,
+        metavar="DIR",
+        help="serve the page from another copy of src/tray/phone",
+    )
     args = parser.parse_args()
     browser = find_browser()
     if browser is None:
@@ -118,6 +126,8 @@ def main():
             out.writeframes(bytes(96000))
         config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
         phone = Phone(tmp, (browser, shutil.which("node")), tone, config, GPU)
+        if args.static:
+            phone.server.static_dir = args.static.resolve()
         try:
             for n in range(20):
                 phone.note(f"Note {n}: " + WORDS * 6)

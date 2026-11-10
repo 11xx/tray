@@ -2,13 +2,16 @@
 main thread's work per frame, what a scroll frame calls, and dropped frames.
 
     uv run python scripts/phone_perf.py OUT.json [--rates 4 6] [--rows N] [--open BYTES]
+        [--media transcript|photos] [--static DIR]
 
 runs the app against the real service, as the browser tests do
 (tests/phone/conftest.py), in a headless Chromium-family browser emulating a
 412 by 915 phone at a device pixel ratio of 3.5 with touch. The page holds 20
 recent items with long texts (or --rows of them, paged in with Show older
 items), three queue entries and three destinations, and with --open a note
-of that many bytes opened to its whole text.
+of that many bytes opened to its whole text, or with --media a note whose
+recording has a transcript of about 450 words, or one with three photos,
+opened.
 For each CPU throttling rate it drives fast and slow flings, down and up,
 with touch events, and records:
 
@@ -24,17 +27,22 @@ with touch events, and records:
 
 The browser composites on SwiftShader's software GPU, as a phone does on
 its own, unless given --software. It writes the numbers to OUT.json and
-prints a summary. Timings vary from run to run and machine to machine;
+prints a summary. STATIC serves the page from another copy of
+src/tray/phone, to measure an earlier revision against the same service.
+Timings vary from run to run and machine to machine;
 compare runs made on one machine.
 """
 
 import argparse
+import hashlib
 import json
 import shutil
+import struct
 import sys
 import tempfile
 import time
 import wave
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +53,14 @@ import itertools
 from conftest import Phone, find_browser
 
 from tray.config import defaults
+from tray.store import NOTE_SCHEMA
 
 WIDTH, HEIGHT, DENSITY = 412, 915, 3.5
 OPENED = "The opened note: "
+# The first lines of the notes media_notes stores.
+TRANSCRIBED = "The transcribed note: "
+PHOTOGRAPHED = "The photographed note: "
+MEDIA = {"transcript": TRANSCRIBED, "photos": PHOTOGRAPHED}
 # A phone composites and draws canvases on its GPU. Headless Chromium
 # composites in software unless given a GPU, and then copies every canvas's
 # pixels at each commit, which a phone does not; SwiftShader stands in.
@@ -243,10 +256,69 @@ def gesture(phone, name, distance, step):
     }
 
 
-def populate(phone, rows, opened):
+def png(width, height, rgb):
+    """A PNG WIDTH by HEIGHT of the colour RGB, banded so it is no flat fill."""
+    rows = b"".join(
+        b"\0" + bytes(c * (6 + y % 40) // 46 for c in rgb) * width
+        for y in range(height)
+    )
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+def media_notes(phone):
+    """A note whose one recording has a transcript of about 450 words, and
+    a note with three photos, a wide one, a tall one and a square one."""
+    store = phone.store
+    audio = b"\x1aE\xdf\xa3 opus" * 64
+    store.put_blob(audio, "audio/webm")
+    blob = hashlib.sha256(audio).hexdigest()
+    part = {"kind": "audio", "blob": f"sha256:{blob}", "type": "audio/webm"}
+    manifest = {
+        "schema": NOTE_SCHEMA,
+        "source": "cli",
+        "text": TRANSCRIBED + "the fence line, walked end to end",
+        "parts": [part],
+    }
+    store.create(manifest)
+    store.set_transcript(blob, (WORDS * 15).strip() + "\n\n" + (WORDS * 4).strip())
+    parts = []
+    for size, rgb in (
+        ((1600, 1200), (90, 140, 110)),
+        ((900, 1600), (140, 110, 80)),
+        ((1200, 1200), (110, 120, 150)),
+    ):
+        data = png(*size, rgb)
+        store.put_blob(data, "image/png")
+        hex = hashlib.sha256(data).hexdigest()
+        parts.append({"kind": "image", "blob": f"sha256:{hex}", "type": "image/png"})
+    manifest = {
+        "schema": NOTE_SCHEMA,
+        "source": "cli",
+        "text": PHOTOGRAPHED + "the beds as they stand now",
+        "parts": parts,
+    }
+    store.create(manifest)
+
+
+def populate(phone, rows, opened, media=False):
+    """ROWS notes, the last of them OPENED bytes long when OPENED is not 0,
+    with media_notes's notes before it when MEDIA."""
     for n in range(rows - (1 if opened else 0)):
         body = f"Note {n}: " + WORDS * 6 + "\n\n" + WORDS * 4
         phone.note(body)
+    if media:
+        media_notes(phone)
     if opened:
         phone.note(OPENED + (WORDS * 200)[: opened - len(OPENED)])
     phone.proxy.fail_puts = True
@@ -274,8 +346,23 @@ def button(name):
     )
 
 
-def show(phone, rows, opened):
-    """Pages the recent list back to ROWS rows and opens the long note."""
+def reveal(browser, name):
+    """Scrolls to the row whose first line starts with NAME. A row is built
+    once it is near the viewport, wherever notes made in the same second
+    put it: the list is scrolled through until it is."""
+    scroller = "document.getElementById('scroller')"
+    end = browser.evaluate(f"{scroller}.scrollHeight")
+    for top in range(0, int(end) + 600, 600):
+        browser.evaluate(f"{scroller}.scrollTo(0, {top})")
+        time.sleep(0.2)
+        if browser.evaluate(f"!!{button(name)}"):
+            break
+    browser.wait_for(f"!!{button(name)}", what=name)
+
+
+def show(phone, rows, opened, name=OPENED):
+    """Pages the recent list back to ROWS rows and, when OPENED, opens the
+    note whose first line starts with NAME."""
     browser = phone.browser
     # The list's length, built or not: its rows are built near the viewport.
     count = (
@@ -295,18 +382,8 @@ def show(phone, rows, opened):
         )
         browser.wait_for(f"!{button('Loading older items')}", what="older rows")
     if opened:
-        # Its row is built once it is near the viewport, wherever notes
-        # made in the same second put it: the list is scrolled through
-        # until it is.
-        scroller = "document.getElementById('scroller')"
-        end = browser.evaluate(f"{scroller}.scrollHeight")
-        for top in range(0, int(end) + 600, 600):
-            browser.evaluate(f"{scroller}.scrollTo(0, {top})")
-            time.sleep(0.2)
-            if browser.evaluate(f"!!{button(OPENED)}"):
-                break
-        browser.wait_for(f"!!{button(OPENED)}", what="the long note")
-        browser.evaluate(f"{button(OPENED)}.click()")
+        reveal(browser, name)
+        browser.evaluate(f"{button(name)}.click()")
         browser.wait_for(
             "![...document.querySelectorAll('#tree p')].some((e) => e.textContent === '(loading)')",
             what="the opened note",
@@ -343,6 +420,17 @@ def main():
         "--open", type=int, default=0, metavar="BYTES", help="open a note this long"
     )
     parser.add_argument(
+        "--media",
+        choices=sorted(MEDIA),
+        help="open a note with a long transcript or with three photos",
+    )
+    parser.add_argument(
+        "--static",
+        type=Path,
+        metavar="DIR",
+        help="serve the page from another copy of src/tray/phone",
+    )
+    parser.add_argument(
         "--software",
         action="store_true",
         help="composite in software, as headless Chromium does by default",
@@ -362,6 +450,8 @@ def main():
         config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
         flags = [] if args.software else GPU
         phone = Phone(tmp, (browser, shutil.which("node")), tone, config, flags)
+        if args.static:
+            phone.server.static_dir = args.static.resolve()
         try:
             phone.inject(PROBE)
             phone.browser.call(
@@ -377,13 +467,16 @@ def main():
                 "Emulation.setTouchEmulationEnabled",
                 {"enabled": True, "maxTouchPoints": 5},
             )
-            populate(phone, args.rows, args.open)
+            populate(phone, args.rows, args.open, media=bool(args.media))
             phone.browser.reload()
             phone.browser.wait_for(
                 "[...document.querySelectorAll('#tree li')].length >= 23",
                 what="the queue and recent rows",
             )
-            show(phone, args.rows, args.open)
+            if args.media:
+                show(phone, args.rows, True, MEDIA[args.media])
+            else:
+                show(phone, args.rows, args.open)
             content = phone.browser.evaluate(
                 "document.getElementById('content').offsetHeight"
             )
@@ -416,6 +509,7 @@ def main():
         "content_height": content,
         "rows": args.rows,
         "opened_note_bytes": args.open,
+        "opened_media": args.media,
         "runs": runs,
         "updates": updates,
         "at_rest_2s_calls": idle["calls"],

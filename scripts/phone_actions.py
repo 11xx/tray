@@ -12,10 +12,11 @@ own. Each action runs REPEAT times:
 
 - Settings opened and closed, the Dark theme picked in it and System again,
   the phone turning dark and light again, a destination picked and
-  unpicked, a note closed and opened, Handled pressed and released, a
-  queue entry added, the failed ones retried and one discarded, a note
-  sent, a live update (an item written to the store), and a recording
-  started and stopped;
+  unpicked, a note closed and opened, a note whose recording has a
+  transcript of about 450 words opened and closed, and one with three
+  photos, Handled pressed and released, a queue entry added, the failed
+  ones retried and one discarded, a note sent, a live update (an item
+  written to the store), and a recording started and stopped;
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
@@ -56,7 +57,19 @@ sys.path.insert(0, str(ROOT / "tests" / "phone"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from conftest import Phone, find_browser
-from phone_perf import DENSITY, GPU, HEIGHT, OPENED, WIDTH, button, populate, show
+from phone_perf import (
+    DENSITY,
+    GPU,
+    HEIGHT,
+    OPENED,
+    PHOTOGRAPHED,
+    TRANSCRIBED,
+    WIDTH,
+    button,
+    populate,
+    reveal,
+    show,
+)
 from phone_use import _tone
 
 from tray.config import defaults
@@ -344,8 +357,24 @@ def actions(phone, run, photo):
             browser.evaluate(f"{button('Remove photo')}.click()")
             time.sleep(0.3)
 
+    def found(name):
+        def setup():
+            reveal(browser, name)
+            time.sleep(0.5)
+
+        return setup
+
+    def reopened():
+        """The long note open again, as each run starts with it."""
+        opened = f"{button(note)}?.getAttribute('aria-expanded') === 'true'"
+        if not browser.evaluate(opened):
+            reveal(browser, note)
+            browser.evaluate(f"{button(note)}.click()")
+            browser.wait_for(opened, what="the long note open")
+            time.sleep(0.5)
+
     return [
-        ("open Settings", nothing, press("Settings")),
+        ("open Settings", reopened, press("Settings")),
         ("pick the Dark theme", nothing, press("Dark")),
         ("pick the System theme", nothing, press("System")),
         ("close Settings", nothing, press("Settings")),
@@ -380,6 +409,15 @@ def actions(phone, run, photo):
         ("type a line that grows the box", field_at(four), key("\nline 5")),
         ("send a grown note", field_at(six), press("Send")),
         ("tap Photo", picker, press("Add photos")),
+        ("open the transcribed note", found(TRANSCRIBED), press(TRANSCRIBED)),
+        ("close the transcribed note", found(TRANSCRIBED), press(TRANSCRIBED)),
+        (
+            "open the photographed note",
+            found(PHOTOGRAPHED),
+            press(PHOTOGRAPHED),
+            PHOTO_SETTLE,
+        ),
+        ("close the photographed note", found(PHOTOGRAPHED), press(PHOTOGRAPHED)),
     ]
 
 
@@ -632,7 +670,7 @@ def main():
         try:
             b = phone.browser
             emulate(phone, 1)
-            populate(phone, args.rows, args.open)
+            populate(phone, args.rows, args.open, media=True)
             phone.proxy.fail_puts = True
             b.reload()
             show(phone, args.rows, args.open)
