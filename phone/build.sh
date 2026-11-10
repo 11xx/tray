@@ -7,8 +7,10 @@
 # import its measurement under names of Clay's; the kit exports what kit.h
 # lists and imports only kit.h's imports. It is optimised for size (-Os),
 # which keeps it near two thirds of its 150 KB budget where -O2 fills it.
-# The committed tray.wasm is what this script makes with the clang named in
-# TOOLCHAIN; another clang may make different bytes.
+# The module is a build product, never committed: the package build and the
+# tests run this script. The same sources and clang make the same bytes;
+# TOOLCHAIN names the clang tray is built with, and another may make
+# different bytes.
 set -euo pipefail
 
 TOOLCHAIN="clang version 23.1.1"

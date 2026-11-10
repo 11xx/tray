@@ -55,6 +55,11 @@ def find_browser():
     return next(filter(None, map(shutil.which, BROWSERS)), None)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _built_screen_module(screen_module):
+    """Every phone test runs the module phone/build.sh makes."""
+
+
 @pytest.fixture(scope="session")
 def tools():
     browser, node = find_browser(), shutil.which("node")

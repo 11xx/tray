@@ -534,7 +534,9 @@ def test_static_files_types_and_headers(service, tmp_path):
         ("cantarell-OFL.txt", "text/plain; charset=utf-8"),
     ],
 )
-def test_the_screen_module_font_and_licence_get_their_types(service, name, media):
+def test_the_screen_module_font_and_licence_get_their_types(
+    service, screen_module, name, media
+):
     """The screen module, the typeface and its licence are served with
     their own content types: application/wasm, which WebAssembly streaming
     needs, font/woff2 and text/plain. Rejects application/octet-stream,
@@ -702,7 +704,9 @@ def test_tray_serve_refuses_a_tray_store_1_data_dir(tmp_path, env):
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
 
 
-def test_static_files_go_gzipped_and_revalidate_for_a_round_trip(service):
+def test_static_files_go_gzipped_and_revalidate_for_a_round_trip(
+    service, screen_module
+):
     """A client that takes gzip gets the screen module and the scripts
     gzipped, decoding to the files' bytes, and the font as it is; sending an
     answer's ETag back gets 304 with no body, and the gzipped answer's ETag

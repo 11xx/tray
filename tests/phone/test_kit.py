@@ -13,7 +13,6 @@ ROOT = Path(__file__).parents[2]
 PHONE = ROOT / "src" / "tray" / "phone"
 WASM = PHONE / "tray.wasm"
 KIT_H = ROOT / "phone" / "kit" / "kit.h"
-BUILD = ROOT / "phone" / "build.sh"
 HARNESS = Path(__file__).parent / "kit.mjs"
 WIDTH, HEIGHT = 412, 915
 BUDGET = 150 * 1024
@@ -731,27 +730,53 @@ def test_the_page_chrome_takes_the_module_palette(node):
     assert f"STEEL = (0x{red:02X}, 0x{green:02X}, 0x{blue:02X})" in icons
 
 
-def recorded_toolchain():
-    return re.search(r'^TOOLCHAIN="(.+)"$', BUILD.read_text(), re.MULTILINE).group(1)
-
-
-def test_the_committed_module_is_what_the_sources_build(tmp_path):
-    """phone/build.sh, run on the committed sources with the recorded clang,
-    makes the committed tray.wasm byte for byte. Rejects a module edited or
-    built from sources other than the committed ones."""
-    recorded = recorded_toolchain()
-    clang, linker = shutil.which("clang"), shutil.which("wasm-ld")
-    if clang is None or linker is None:
-        pytest.skip(
-            f"clang or wasm-ld is not installed; the module is built with {recorded}"
+def test_two_builds_of_the_sources_make_the_same_bytes(tmp_path):
+    """phone/build.sh, run on copies of phone/ in two places, makes the
+    same bytes both times, within the module's budget. Rejects a build that
+    takes in where or when it ran, such as debug information naming its
+    directory, and a module grown past its budget."""
+    if not (shutil.which("clang") and shutil.which("wasm-ld")):
+        pytest.skip("clang or wasm-ld is not installed")
+    built = []
+    for place in ("one", "two"):
+        sources = tmp_path / place / "phone"
+        shutil.copytree(ROOT / "phone", sources)
+        subprocess.run(
+            ["bash", str(sources / "build.sh"), str(tmp_path / place / "out")],
+            check=True,
+            capture_output=True,
         )
-    installed = subprocess.run(
-        [clang, "--version"], capture_output=True, text=True, check=True
-    ).stdout.splitlines()[0]
-    if recorded not in installed:
-        pytest.skip(f"installed {installed!r}, the module is built with {recorded!r}")
-    subprocess.run(["bash", str(BUILD), str(tmp_path)], check=True, capture_output=True)
-    assert (tmp_path / "tray.wasm").read_bytes() == WASM.read_bytes()
+        built.append((tmp_path / place / "out" / "tray.wasm").read_bytes())
+    assert built[0] == built[1]
+    assert len(built[0]) <= BUDGET, len(built[0])
+
+
+def test_git_keeps_no_built_module():
+    """In a Git checkout, tray.wasm is ignored and untracked, a build
+    product of phone/build.sh. Rejects a committed module, which every
+    change to the C sources would have to rebuild and commit by hand."""
+    git = shutil.which("git")
+    module = "src/tray/phone/tray.wasm"
+    inside = git and subprocess.run(
+        [git, "-C", str(ROOT), "rev-parse", "--show-toplevel"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if not inside or Path(inside.stdout.strip()).resolve() != ROOT.resolve():
+        pytest.skip("not a Git checkout of tray")
+    listed = subprocess.run(
+        [git, "-C", str(ROOT), "ls-files", "--", module],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert listed.stdout == ""
+    ignored = subprocess.run(
+        [git, "-C", str(ROOT), "check-ignore", "--no-index", "--quiet", module],
+        check=False,
+    )
+    assert ignored.returncode == 0
 
 
 def long_rows(count):

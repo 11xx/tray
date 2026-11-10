@@ -7,3 +7,4 @@ __pycache__/
 src/tray/_build_version.json
 src/tray/.build-version-*
 .build-version-*/
+src/tray/phone/tray.wasm
