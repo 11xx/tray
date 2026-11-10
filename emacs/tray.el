@@ -46,6 +46,7 @@
 (require 'tabulated-list)
 (require 'text-property-search)
 (require 'iso8601)
+(require 'exif)
 
 (defgroup tray nil
   "Capture and review tray items."
@@ -564,14 +565,43 @@ The match ignores case.  An empty FILTER shows every row."
   "Insert TEXT as a heading line."
   (insert (propertize text 'face 'bold) "\n"))
 
+(defconst tray--exif-orientations
+  '((2 0 t) (3 180 nil) (4 180 t) (5 90 t) (6 90 nil) (7 270 t) (8 270 nil))
+  "Each Exif orientation code that turns a photo, with its clockwise
+rotation in degrees and whether the turned photo is then mirrored
+left to right, the order Emacs applies `:rotation' and `:flip' in.")
+
+(defun tray--photo-orientation (file)
+  "Return the Exif orientation of the JPEG FILE as (DEGREES FLIP), or nil.
+Nil when FILE has no orientation tag, an upright one, or Exif that
+cannot be parsed.  A tag's two-byte value read from its four-byte
+slot lands in the high half when the file is big-endian, so a value
+above #xffff is shifted down."
+  (when-let* ((exif (ignore-errors (exif-parse-file file)))
+              (code (exif-field 'orientation exif))
+              ((natnump code)))
+    (cdr (assq (if (> code #xffff) (ash code -16) code)
+               tray--exif-orientations))))
+
+(defun tray--photo-image (file type width height)
+  "Return an image of the photo FILE of TYPE fitting WIDTH by HEIGHT as shown.
+A JPEG is turned and mirrored as its Exif orientation says, and the
+sides it fits are swapped with a quarter turn."
+  (pcase-let ((`(,degrees ,flip) (and (eq type 'jpeg)
+                                      (tray--photo-orientation file))))
+    (when (memql degrees '(90 270))
+      (setq width (prog1 height (setq height width))))
+    (apply #'create-image file type nil :max-width width :max-height height
+           (append (and degrees (list :rotation degrees))
+                   (and flip (list :flip t))))))
+
 (defun tray-view--image (part)
   "Insert the photo PART inline when Emacs can display it, else a line
 naming its file."
   (let* ((file (alist-get 'path part))
          (type (and file (image-supported-file-p file))))
     (if (and type (display-images-p) (image-type-available-p type))
-        (insert-image (create-image file type nil :max-width 800 :max-height 600)
-                      "[photo]")
+        (insert-image (tray--photo-image file type 800 600) "[photo]")
       (insert (format "[photo: %s]" (or file "purged"))))
     (insert "\n")))
 
