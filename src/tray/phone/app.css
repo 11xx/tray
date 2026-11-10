@@ -694,10 +694,27 @@ html {
   outline-offset: 3px;
 }
 
+/* A photo shown whole takes every touch on it: pinch, drag and double
+   tap are its zoom (zoom.js), which places the photo, laid out at its own
+   size, by a transform alone. It shows once it is decoded and placed. */
+#viewer {
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
 #viewer-image {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  will-change: transform;
+  visibility: hidden;
+}
+
+#viewer-image[data-shown] {
+  visibility: visible;
 }
 
 #viewer-close {

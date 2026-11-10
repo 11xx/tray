@@ -1,8 +1,10 @@
 // Photos on the page's side: the photo worker (encode.js) that makes parts
 // and thumbnails, the handles thumbnails are drawn by (host.js's images),
-// and the full-screen view of a photo, which Back closes.
+// and the full-screen view of a photo at its own size, which zooms
+// (zoom.js) and which Back closes.
 
 import {GRID, GRID_STROKE, ICONS} from "./draw.js";
+import {zoomer} from "./zoom.js";
 
 /** The side in pixels of a photo's thumbnail among the note box's parts,
  *  48 CSS pixels at a phone's density of 3.5. */
@@ -101,11 +103,13 @@ const REMOVE = 4;
 // The full-screen view
 
 let viewing = null; // {back: the element focus returns to}
+let zoom = null;
 
 function closeView() {
   const viewer = document.getElementById("viewer");
   if (viewing === null) return;
   viewer.hidden = true;
+  zoom.hide();
   document.getElementById("viewer-image").removeAttribute("src");
   const {back} = viewing;
   viewing = null;
@@ -113,8 +117,9 @@ function closeView() {
 }
 
 /** Shows the photo at URL full screen, named NAME, until Back, Escape or
- *  its close control. */
-export function viewPhoto(url, name) {
+ *  its close control: at fit, or with FROM as the pinch that opens it
+ *  has it (zoom.js's show). */
+export function viewPhoto(url, name, from = null) {
   const viewer = document.getElementById("viewer");
   const image = document.getElementById("viewer-image");
   const close = document.getElementById("viewer-close");
@@ -126,12 +131,13 @@ export function viewPhoto(url, name) {
     });
     window.addEventListener("popstate", closeView);
     holdFocus(viewer);
+    zoom = zoomer(viewer, image);
   }
   if (viewing === null) history.pushState({photo: true}, "");
   viewing ??= {back: document.activeElement};
   image.alt = name;
-  image.src = url;
   viewer.setAttribute("aria-label", name);
   viewer.hidden = false;
+  zoom.show(url, from);
   requestAnimationFrame(() => setTimeout(() => viewing !== null && close.focus()));
 }
