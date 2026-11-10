@@ -87,7 +87,8 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   x, y, width and height of a native field in the last layout, in content
  *   coordinates; all zero while the field is not shown. The content's
  *   commands draw inside it only what encloses it whole, as the fill and
- *   the frame of a box it lies in.
+ *   the frame of a box it lies in, and what the field leaves room for, as
+ *   a choice's chevron.
  *
  * kit_field_content(field, height) -> changed
  *   The height the native field FIELD's content takes at the field's
@@ -150,8 +151,10 @@ uint32_t kit_error(void);
 enum kit_command_kind {
     KIT_RECT = 1,   /* fill x, y, w, h with color, corners rounded by radius */
     KIT_BORDER = 2, /* stroke inside x, y, w, h, size pixels wide, rounded by radius */
-    KIT_TEXT = 3,   /* one line of text, its line box at x, y, w, h; with cut, cut at
-                       a character, an ellipsis after it, where it is wider than w */
+    KIT_TEXT = 3,   /* a line of text, its line box at x, y, w, h; with cut, the text
+                       too wide for w, on at most cut lines that share h, broken after
+                       a space, else at a character, the last cut at a character
+                       with an ellipsis after it */
     KIT_CLIP = 4,   /* draw only inside x, y, w, h until the matching KIT_UNCLIP */
     KIT_UNCLIP = 5,
     KIT_ICON = 6,   /* the icon icon (kit_icon) stroked in color, fitted to x, y, w, h */
@@ -163,7 +166,7 @@ enum kit_command_kind {
  * grid and stroked 2 units wide with round ends, so an icon of any size
  * keeps the set's weight. */
 enum kit_icon { KIT_ICON_LINK = 1, KIT_ICON_PHOTO = 2, KIT_ICON_CAMERA = 3, KIT_ICON_REMOVE = 4,
-                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6 };
+                KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7 };
 
 typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
@@ -171,7 +174,7 @@ typedef struct kit_command {   /* 48 bytes */
     uint32_t color;            /* 20: 0xRRGGBBAA */
     union {
         float radius;          /* 24: KIT_RECT, KIT_BORDER and KIT_IMAGE */
-        uint32_t cut;          /* 24: KIT_TEXT, 1 to cut it to w, else 0 */
+        uint32_t cut;          /* 24: KIT_TEXT, the lines to cut it to w on, else 0 */
         uint32_t icon;         /* 24: KIT_ICON, its kit_icon */
     };
     float size;                /* 28: KIT_BORDER line width, KIT_TEXT font size */
@@ -582,11 +585,12 @@ void scene_append_uint(uint32_t value);
 Clay_String scene_end_string(void);
 /* LENGTH bytes at CHARS, as a Clay_String. */
 Clay_String scene_string(const char *chars, uint32_t length);
-/* One line of TEXT in CONFIG's type that gives way when its row is short of
- * room, drawn cut at a character with an ellipsis after it (KIT_TEXT's
- * cut). Its box takes the text's own width, or with GROW all the room its
- * row leaves. */
-void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow);
+/* TEXT in CONFIG's type on at most LINES lines, that gives way when its
+ * row is short of room, drawn cut with an ellipsis on its last line
+ * (KIT_TEXT's cut). Its box is LINES lines tall, its text on the first of
+ * them when it fits one, and takes the text's own width, or with GROW all
+ * the room its row leaves. */
+void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow, uint32_t lines);
 /* TEXT's width at SIZE in font FONT (KIT_REGULAR or KIT_BOLD). */
 float scene_width(Clay_String text, uint16_t size, uint16_t font);
 /* The icon ICON (kit_icon) in a box SIZE square, stroked in COLOR. */

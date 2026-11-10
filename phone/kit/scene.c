@@ -117,16 +117,17 @@ typedef struct store {
 static store stores[2];
 static uint32_t shown_store; /* the store the host reads */
 
-/* What a custom element draws: a scene_line's text, its start that
- * reaches past the layout's width, or all of it, and that start's width;
- * or a scene_icon's icon, or a scene_image's image, in SIZE and FONT. */
+/* What a custom element draws: a scene_line's text on LINES lines, its
+ * start that reaches past that many of the layout's width, or all of it,
+ * and that start's width; or a scene_icon's icon, or a scene_image's
+ * image, in SIZE and FONT. */
 typedef struct line_text {
     uint32_t kind; /* KIT_TEXT, KIT_ICON or KIT_IMAGE */
     Clay_String text;
     float width;
     Clay_Color color;
     uint16_t size, font;
-    uint32_t handle; /* the icon or the image */
+    uint32_t handle; /* the icon or the image, or a text's lines */
     float radius;
 } line_text;
 
@@ -362,17 +363,18 @@ float scene_width(Clay_String text, uint16_t size, uint16_t font) {
 /* A box that sizes like the text and gives way to nothing, the text drawn
  * from the box's command and cut to its width, so the text's own width
  * never holds its row open. Layout measures the text once, whole, rather
- * than word by word, and only its start that reaches past the layout's
- * width, which no box is wider than: a long text costs what a line of it
- * does. */
-void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
+ * than word by word, and only its start that reaches past LINES of the
+ * layout's width, which no box is wider than: a long text costs what its
+ * lines do. */
+void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow, uint32_t lines) {
     float height = config.lineHeight > 0 ? config.lineHeight : line_of(config.fontSize);
     if (scene.line_count == MAX_LINES) {
         fail(KIT_ERROR_TREE);
         return;
     }
     uint32_t weight = weight_of(config.fontId);
-    uint32_t want = (uint32_t)(scene.room / (config.fontSize * LINE_ADVANCE)) + 1;
+    float room = scene.room * lines;
+    uint32_t want = (uint32_t)(room / (config.fontSize * LINE_ADVANCE)) + 1;
     uint32_t end = 0;
     float width = 0;
     for (;;) {
@@ -382,15 +384,16 @@ void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow) {
             }
         }
         width = width_of(text.chars, end, config.fontSize, weight, 0);
-        if (end == (uint32_t)text.length || width >= scene.room) {
+        if (end == (uint32_t)text.length || width >= room) {
             break;
         }
         want *= 2;
         end = 0;
     }
     line_text *l = &scene.lines[scene.line_count++];
-    *l = (line_text){KIT_TEXT, scene_string(text.chars, end), width, config.textColor, config.fontSize, config.fontId};
-    CLAY({.layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, width), CLAY_SIZING_FIXED(height)}},
+    *l = (line_text){KIT_TEXT, scene_string(text.chars, end), width, config.textColor, config.fontSize, config.fontId,
+                     lines};
+    CLAY({.layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, width), CLAY_SIZING_FIXED(height * lines)}},
           .custom = {.customData = l}}) {}
 }
 
@@ -549,14 +552,18 @@ static kit_command *emit(uint32_t kind, Clay_BoundingBox box) {
     return c;
 }
 
-/* A text at BOX; with CUT, a line WIDTH wide, its own, cut to the box where
- * it is wider (KIT_TEXT's cut), which the drawing does, off the page's main
- * thread. */
+/* A text at BOX; with LINES, a text WIDTH wide on its own line, cut to the
+ * box's width on at most LINES lines where it is wider (KIT_TEXT's cut),
+ * which the drawing does, off the page's main thread, and else on the
+ * box's first line. */
 static void emit_text(Clay_BoundingBox box, Clay_StringSlice text, Clay_Color color, uint32_t size,
-                      uint32_t weight, float width, bool cut) {
-    cut = cut && width > box.width + 0.5f;
+                      uint32_t weight, float width, uint32_t lines) {
+    uint32_t cut = width > box.width + 0.5f ? lines : 0;
     if (!cut && width < box.width) {
         box.width = width;
+    }
+    if (!cut && lines > 1) {
+        box.height /= lines;
     }
     kit_command *c = emit(KIT_TEXT, box);
     if (c != NULL) {
@@ -593,14 +600,14 @@ static void emit_all(Clay_RenderCommandArray commands) {
         }
         case CLAY_RENDER_COMMAND_TYPE_TEXT: {
             Clay_TextRenderData *t = &r->renderData.text;
-            emit_text(box, t->stringContents, t->textColor, t->fontSize, weight_of(t->fontId), box.width, false);
+            emit_text(box, t->stringContents, t->textColor, t->fontSize, weight_of(t->fontId), box.width, 0);
             break;
         }
         case CLAY_RENDER_COMMAND_TYPE_CUSTOM: {
             const line_text *l = r->renderData.custom.customData;
             if (l->kind == KIT_TEXT) {
                 Clay_StringSlice text = {.length = l->text.length, .chars = l->text.chars};
-                emit_text(box, text, l->color, l->size, weight_of(l->font), l->width, true);
+                emit_text(box, text, l->color, l->size, weight_of(l->font), l->width, l->handle);
                 break;
             }
             kit_command *c = emit(l->kind, box);

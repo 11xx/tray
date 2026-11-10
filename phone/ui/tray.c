@@ -100,7 +100,7 @@ static Clay_TextElementConfig line(type_step t, uint16_t font, Clay_Color c) {
     return (Clay_TextElementConfig){.textColor = c, .fontId = font, .fontSize = t.size, .lineHeight = t.line};
 }
 
-static void one_line(Clay_String s, Clay_TextElementConfig config, bool grow) { scene_line(s, config, grow); }
+static void one_line(Clay_String s, Clay_TextElementConfig config, bool grow) { scene_line(s, config, grow, 1); }
 
 static void clock_text(uint32_t seconds) {
     scene_append_uint(seconds / 60);

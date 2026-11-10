@@ -3,8 +3,9 @@
 // device pixels. A canvas shows one band of the commands' plane: a tile of
 // the content, or the dock. Text is drawn a line at a time, as layout broke
 // it, from a start and a baseline rounded to device pixels, with the font's
-// box centred on the command's line box; a line too wide for its box is cut
-// there with an ellipsis. Icons are the vector paths of ICONS, and images
+// box centred on the command's line box; a text too wide for its box is
+// broken into the lines its command allows, the last cut with an ellipsis
+// (cut). Icons are the vector paths of ICONS, and images
 // the bitmaps the host hands over by handle, kept until it lets them go.
 // It runs in the drawing worker (paint.js), on commands the host copies out
 // of the module's memory, on the page itself once that worker has failed,
@@ -37,6 +38,8 @@ export const ICONS = {
   5: "M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2",
   // Switch cameras: two arrows turning about.
   6: "M4 12a8 8 0 0 1 13.7-5.6L20 9M20 4v5h-5M20 12a8 8 0 0 1-13.7 5.6L4 15M4 20v-5h5",
+  // A choice that opens downward: a chevron.
+  7: "M6 9l6 6 6-6",
 };
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const MAX_CLIPS = 32; // clips open at once
@@ -86,13 +89,14 @@ function command(words, floats, i, text) {
   const kind = words[at];
   return {kind, x: floats[at + 1], y: floats[at + 2], w: floats[at + 3], h: floats[at + 4],
           color: words[at + 5], radius: kind === TEXT || kind === ICON ? 0 : floats[at + 6],
-          cut: kind === TEXT && words[at + 6] !== 0, icon: kind === ICON ? words[at + 6] : 0,
+          cut: kind === TEXT ? words[at + 6] : 0, icon: kind === ICON ? words[at + 6] : 0,
           size: floats[at + 7], weight: words[at + 8], text: kind === TEXT ? text(words[at + 9], words[at + 10]) : "",
           image: kind === IMAGE ? words[at + 9] : 0, hash: words[at + 11]};
 }
 
 /** Command I of HEADER (readHeader) as {kind, x, y, w, h, color, radius,
- *  cut, icon, size, weight, text, image, hash}. */
+ *  cut, icon, size, weight, text, image, hash}, CUT the lines a text is cut
+ *  to, or 0. */
 export function readCommand(memory, header, i) {
   const words = new Uint32Array(memory.buffer, header.at + COMMAND * i, WORDS);
   const floats = new Float32Array(words.buffer, words.byteOffset, WORDS);
@@ -183,6 +187,38 @@ export function same(a, b) {
   return true;
 }
 
+/** TEXT as drawn in WIDTH on at most LINES lines, MEASURE giving a
+ *  string's width: each line but the last its longest start that fits,
+ *  broken after its last space, or at a character where it has none; the
+ *  last whole when it fits, else its longest start, at a character, that
+ *  fits with an ellipsis after it. */
+export function cut(text, lines, width, measure) {
+  const room = width + 0.5;
+  // The length of TEXT's longest start, at a character, within SPACE.
+  const longest = (text, space) => {
+    const starts = [];
+    for (let i = 0; i <= text.length; i += text.codePointAt(i) > 0xffff ? 2 : 1) starts.push(i);
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (measure(text.slice(0, starts[mid])) <= space) lo = mid;
+      else hi = mid - 1;
+    }
+    return starts[lo];
+  };
+  const shown = [];
+  while (shown.length < lines - 1 && measure(text) > room) {
+    const fits = longest(text, room);
+    const space = text.lastIndexOf(" ", fits);
+    const at = space > 0 ? space : Math.max(fits, 1);
+    shown.push(text.slice(0, at).trimEnd());
+    text = text.slice(at).trimStart();
+  }
+  if (measure(text) > room) text = text.slice(0, longest(text, room - measure(ELLIPSIS))).trimEnd() + ELLIPSIS;
+  shown.push(text);
+  return shown;
+}
+
 /** A drawer of commands in the font family FAMILY, its images' bitmaps
  *  by handle in IMAGES. */
 export function drawer(family, images = new Map()) {
@@ -208,29 +244,15 @@ export function drawer(family, images = new Map()) {
     return drop;
   };
 
-  // TEXT in FONT as drawn in WIDTH: whole when it fits, else its longest
-  // start, at a character, that fits with an ellipsis after it. Kept, as a
-  // tile and the dock draw the same lines again.
+  // TEXT in FONT as cut to WIDTH on LINES lines (cut). Kept, as a tile and
+  // the dock draw the same lines again.
   const cuts = new Map();
-  const cutTo = (text, font, width) => {
-    const key = `${font}|${width}|${text}`;
+  const cutTo = (text, font, width, lines) => {
+    const key = `${font}|${width}|${lines}|${text}`;
     let shown = cuts.get(key);
     if (shown !== undefined) return shown;
     measurer.font = font;
-    const measure = (s) => measurer.measureText(s).width;
-    shown = text;
-    if (measure(text) > width + 0.5) {
-      const room = width + 0.5 - measure(ELLIPSIS);
-      const starts = [];
-      for (let i = 0; i < text.length; i += text.codePointAt(i) > 0xffff ? 2 : 1) starts.push(i);
-      let lo = 0, hi = starts.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi + 1) >> 1;
-        if (measure(text.slice(0, starts[mid])) <= room) lo = mid;
-        else hi = mid - 1;
-      }
-      shown = text.slice(0, starts[lo]).trimEnd() + ELLIPSIS;
-    }
+    shown = cut(text, lines, width, (s) => measurer.measureText(s).width);
     if (cuts.size >= CUTS_KEPT) cuts.clear();
     cuts.set(key, shown);
     return shown;
@@ -307,7 +329,15 @@ export function drawer(family, images = new Map()) {
           ctx.font = font;
           ctx.fillStyle = css(c.color);
           ctx.textBaseline = "alphabetic";
-          ctx.fillText(c.cut ? cutTo(c.text, font, c.w) : c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
+          if (!c.cut) {
+            ctx.fillText(c.text, grid(c.x), top + grid(c.y - top + c.h / 2 + dropOf(font)));
+            break;
+          }
+          // Each line in its share of the box.
+          const shown = cutTo(c.text, font, c.w, c.cut), line = c.h / c.cut;
+          for (let i = 0; i < shown.length; i++) {
+            ctx.fillText(shown[i], grid(c.x), top + grid(c.y - top + line * (i + 0.5) + dropOf(font)));
+          }
           break;
         }
         case ICON: {
