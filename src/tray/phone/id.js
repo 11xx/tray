@@ -1,18 +1,13 @@
 // Item IDs: YYYYMMDDTHHMMSSZ-xxxx, the UTC capture time and four characters
-// from [0-9a-z] drawn from crypto.getRandomValues.
+// of lowercase Crockford base32, which leaves out i, l, o and u, drawn from
+// crypto.getRandomValues. The service accepts any tail of [0-9a-z].
 
-const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";
-// The largest multiple of 36 a byte can hold; bytes at or above it are
-// redrawn so every character is equally likely.
-const LIMIT = 252;
+const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 
+// 256 is a multiple of 32, so a byte modulo 32 draws every character equally.
 function suffix() {
   let out = "";
-  while (out.length < 4) {
-    for (const byte of crypto.getRandomValues(new Uint8Array(8))) {
-      if (byte < LIMIT && out.length < 4) out += ALPHABET[byte % 36];
-    }
-  }
+  for (const byte of crypto.getRandomValues(new Uint8Array(4))) out += ALPHABET[byte % 32];
   return out;
 }
 
