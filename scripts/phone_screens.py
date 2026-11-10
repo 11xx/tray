@@ -91,7 +91,10 @@ held clock puts it. The screens:
 - a-photo-shown-whole: the opened note's photo tapped, shown whole at fit;
 - a-photo-zoomed-in: that photo pinched to 2.5 times fit about its left
   part and dragged right, the fingers lifted and the photo at rest;
-- the-instance-band: home on an instance labelled as a test copy.
+- the-instance-band: home on an instance labelled as a test copy;
+- an-update-ready: a line typed with the note field focused and the
+  keyboard open, as in the-keyboard-open, as the service names a new
+  build: the update waits for the field, and the notice offers Update.
 
 A headless browser has no software keyboard and no camera, and the real
 service refuses no small note, so some screens are drawn the closest way
@@ -168,6 +171,8 @@ TAP_MS = 400
 # The level meter's bucket, phone/ui/tray.c's BUCKET_MS.
 BUCKET_MS = 80
 OTHER_DEVICE = "5" * 32
+# The build the service names once an-update-ready deploys it.
+NEXT_VERSION = "2026.11.11"
 SCROLLER = "document.getElementById('scroller')"
 
 # Before the page's own scripts: performance.now() and Date read a clock
@@ -1318,6 +1323,19 @@ def the_instance_band(s):
     s.open(PILE)
 
 
+def an_update_ready(s):
+    s.open(PILE)
+    s.type("Tie the bean poles before Thursday")
+    s.evaluate("document.getElementById('text').focus()")
+    s.emulate(HEIGHT - KEYBOARD)
+    s.wait("document.body.dataset.keyboard === 'up'", what="the keyboard")
+    s.wait("navigator.serviceWorker.controller !== null", what="the worker")
+    s.phone.server.version = NEXT_VERSION
+    # Coming back to the front, the page looks for a new build.
+    s.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    s.wait("document.body.dataset.update === 'ready'", what="the update", timeout=30)
+
+
 @dataclass
 class Design:
     name: str
@@ -1390,6 +1408,7 @@ SCREENS = [
         the_instance_band,
         {"instance_label": "Test copy: notes here are not kept"},
     ),
+    Design("an-update-ready", an_update_ready),
 ]
 
 
