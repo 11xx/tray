@@ -111,7 +111,7 @@ def emulate(phone, height=HEIGHT):
 
 
 def open_phone(phone, items=0, long=False, queue=0, destinations=None):
-    p = phone(**({"destinations": destinations} if destinations else {}))
+    p = phone(**({"hints": destinations} if destinations else {}))
     p.inject(PROBE)
     emulate(p)
     p.browser.call(

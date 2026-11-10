@@ -724,7 +724,7 @@ def start(tmp, browser, static, **config):
         tmp,
         (browser, shutil.which("node")),
         _tone(tmp),
-        {**defaults(), "destinations": ["arc", "karst", "garden"], **config},
+        {**defaults(), "hints": ["arc", "karst", "garden"], **config},
         GPU,
     )
     if static:

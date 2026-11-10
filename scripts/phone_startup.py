@@ -125,7 +125,7 @@ def main():
             out.setsampwidth(2)
             out.setframerate(48000)
             out.writeframes(bytes(96000))
-        config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
+        config = {**defaults(), "hints": ["arc", "karst", "garden"]}
         phone = Phone(tmp, (browser, shutil.which("node")), tone, config, GPU)
         if args.static:
             phone.server.static_dir = args.static.resolve()

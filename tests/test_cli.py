@@ -50,7 +50,7 @@ CONFIG_KEYS = [
     "format",
     "data_dir",
     "media_keep_days",
-    "destinations",
+    "hints",
     "transcriber",
     "bitrate",
     "undo_seconds",
@@ -177,7 +177,7 @@ def test_json_contract_keys(tray, tmp_path):
 
     config = tray("config", "--json")
     assert list(config) == CONFIG_KEYS
-    assert config["schema"] == "tray-config/4"
+    assert config["schema"] == "tray-config/5"
     assert config["data_dir"] == str(data_dir)
 
 

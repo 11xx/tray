@@ -9,7 +9,8 @@ agent later files it where it belongs.
 
 A note is one item of raw intake: the person's text, possibly empty, and zero or more
 parts, each a recording or a photo; it has at least one of the two. It may carry a hint,
-which is where you think it belongs, in any words. It starts `open`; triage then marks it
+a label of what you mean it for, usually a project (`mahaf`, `tray`) or a kind (`idea`),
+in any words. It starts `open`; triage then marks it
 `filed` (with targets naming where it went), `done` or `discarded`, and may add a one-line
 note.
 
@@ -68,6 +69,14 @@ what would change; a second run changes nothing.
 - `transcripts/<hex>.txt`: a recording's transcript; `transcripts/<hex>/` holds the
   transcriber's output for it.
 - `state/<hex>.json`: a recording's transcription retry state.
+- `hints.json`: the hint labels (`tray-hints/1`), once the list is first edited.
+
+**Hints.** The phone, Emacs and the triager read one list of hint labels, kept in the store.
+Until it is first edited, by `tray hints` or on the phone, the configuration's `hints`
+stands for it; from then on the store's list is the list, and `hints` no longer changes
+it. A label is one line of any text that is not blank, its runs of whitespace taken as
+one space, and the list holds no two that differ only in case, and at most 16. A note
+keeps the hint it was sent with whatever happens to the list.
 
 Every file is written whole under the store's lock: a temporary file beside it, synced and
 renamed over it.
@@ -98,6 +107,10 @@ kept.
 - `tray transcribe [ID] [--force] [--json]`: transcribe recordings now (see Transcription).
 - `tray unit [--executable PATH] [--write DIR]`: print the systemd user units, or write
   them into DIR (see Service).
+- `tray hints [--json]`: print the hint labels (see Hints), one a line, or as
+  `tray-hints/1`. `tray hints add LABEL` adds one at the end, and `tray hints remove LABEL`
+  takes one out; each prints the list. An empty label, or one the list holds in any case,
+  is refused.
 - `tray config --json`: print the effective configuration.
 - `tray --version`: print tray's version (see Versions).
 
@@ -111,7 +124,8 @@ given with `tray --config PATH`. Every key is optional:
 - `format`: `"md"` or `"org"`, the format of new items. Both are always read.
 - `data_dir`: default `${XDG_AI_HOME:-~/.local/ai}/tray`.
 - `media_keep_days`: the days a triaged note keeps its recordings and photos, default `30`.
-- `destinations`: the hints offered on the phone and in Emacs, default `["arc", "karst"]`.
+- `hints`: the hint labels the list starts from (see Hints), default `["arc", "karst"]`.
+  `destinations` is read as `hints` when `hints` is not set.
 - `transcriber`: the transcription program, default `"ai-transcribe"`. Give an absolute path
   when the service's `PATH` does not include it.
 - `allowed_logins`: the tailnet logins the service accepts, default none.
@@ -194,16 +208,25 @@ every such request is refused, and `tray serve` warns on start.
   device sent, or no device did, is 403; a state that does not allow the change is 409:
   Discard takes only an open note, and Restore only a note that device discarded, while
   every blob it holds is kept. An unknown ID is 404, and any other body 400. These two are
-  the only changes the service makes for the phone; triage stays `tray triage`'s.
+  the only changes the service makes to notes for the phone; triage stays `tray triage`'s.
+- `POST /hints/add` and `POST /hints/remove`: add a hint label, or take one out (see
+  Hints), as the body names it, `{"schema": "tray-hint/1", "hint", "at"}` as
+  `application/json`, `at` being, for an addition alone and only when given, the label's
+  place from 0, else the end. The answer is the list, `{"schema": "tray-hints/1",
+  "hints"}`. An empty label, a place that is not a whole number and any other body are
+  400; a label the list holds in any case, or one past its 16, is 409; removing a label it
+  does not hold is 404.
 - `GET /events`: a `text/event-stream` that sends the store's generation on connect and
-  again whenever an item changes, through the service, `tray` in a shell or an editor. Each
+  again whenever an item or the hint list changes, through the service, `tray` in a shell or an editor. Each
   event's data is `{"schema": "tray-events/1", "generation": N}`, a number to compare for
   equality only, never item content; a client fetches what it shows when it moves. A comment
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
-  `tray-phone-settings/4`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`,
-  `version`, the service's version, and `instance_label` when the configuration sets it.
+  `tray-phone-settings/5`: `bitrate`, `undo_seconds` and `discard_hold_ms`, `version`, the
+  service's version, `instance_label` when the configuration sets it, and the hint labels
+  as `hints` and again as `destinations`, for a copy of the app that reads them by that
+  name.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
@@ -488,7 +511,8 @@ too, and an updated app shows from the next open.
 
 `emacs/tray.el` is a front end to the `tray` command. `tray-capture` opens a buffer for a
 new note, sent with `C-c C-c`; `C-c C-a` attaches a recording or photo (with a prefix
-argument it removes every attachment), `C-c C-h` sets the hint and `C-c C-k` aborts. The
+argument it removes every attachment), `C-c C-h` sets the hint, completing over `tray
+hints` and taking any text, and `C-c C-k` aborts. The
 header line lists them and names what is attached. A note of attached files alone needs no
 text.
 
@@ -557,10 +581,13 @@ shape does:
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
   `exit`.
 - `tray-transcribe-state/2`: a recording's retry state file.
-- `tray-config/4`: `tray config --json`, with `undo_seconds`, `discard_hold_ms` and
-  `instance_label`.
-- `tray-events/1` and `tray-phone-settings/4`: `GET /events` and `GET /settings`, with
-  `version` and, when set, `instance_label`.
+- `tray-config/5`: `tray config --json`, with `hints`, `undo_seconds`, `discard_hold_ms`
+  and `instance_label`.
+- `tray-hints/1`: `tray hints --json`, `POST /hints/add` and `/hints/remove`'s answers, and
+  the store's `hints.json`: `hints`, the labels in order.
+- `tray-hint/1`: the body of `POST /hints/add` and `/hints/remove`.
+- `tray-events/1` and `tray-phone-settings/5`: `GET /events` and `GET /settings`, with
+  `version`, `hints` and, when set, `instance_label`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## Versions
@@ -630,14 +657,17 @@ argv = ["tray", "list", "--open", "--json"]
 3. **Choosing.** Decide the target and the kind of entry.
    - Work goes to an arc project's journal. The entry is a todo, a feature request, a plan
      or a note.
-   - A thought that is not work goes to Karst, through `karst note create`, only when
-     `karst` is in `destinations` (`tray config --json`) and `karst library list` names a
-     library. Otherwise leave the item open with a note (step 7).
+   - A thought that is not work goes to Karst, through `karst note create`, when `karst
+     library list` names a library. Without one, leave the item open with a note (step 7).
+   - Where a note goes, arc or Karst, is your judgment from the content and the hint.
    - One item may become several entries.
 
-4. **The hint** is the person's stated intent, not a rule. Follow it unless the content
-   clearly belongs elsewhere; when you override it, say why in the note. A hint naming a
-   destination that is not in use yet leaves the item open with a note (step 7).
+4. **The hint** is a label of the person's intent, usually a project (`mahaf`, `tray`) or a
+   kind (`idea`), chosen from the labels the person keeps (`tray hints`) or typed. Read it
+   together with the content: a project's name points at that project's journal, and a
+   kind at the kind of entry or at Karst. It is not a rule: when the content clearly says
+   otherwise, follow the content and say why in the note. A label you cannot place, with
+   content that does not settle it, is an unclear item (step 7).
 
 5. **Ledger check, before filing anything.**
    - Read the target project's open entries: `arc journal open` in that project, or

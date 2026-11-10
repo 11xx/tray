@@ -9,6 +9,9 @@ The phone app changes only the notes it sent itself: POST
 names, which must be the one the note records. A device ID scopes what the
 phone's main page may change; it is not a credential, since any allowed
 login may name any device.
+
+The hint labels are one list for every client, kept in the store: GET
+/settings serves it, and POST /hints/add and /hints/remove edit it.
 """
 
 import gzip
@@ -35,11 +38,15 @@ from .media import MAX_BLOB, canonical_type
 from .store import (
     EXTENSIONS,
     HEX,
+    HINTS_SCHEMA,
     ConflictError,
+    HintConflict,
+    HintRefused,
     MissingBlobs,
     NotThisDevice,
     StateRefused,
     TypeRefused,
+    UnknownHint,
     UnknownItem,
     receipt,
 )
@@ -54,11 +61,14 @@ HEARTBEAT = 15
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
 RECENT_SCHEMA = "tray-recent/5"
-SETTINGS_SCHEMA = "tray-phone-settings/4"
+SETTINGS_SCHEMA = "tray-phone-settings/5"
 DEVICE_SCHEMA = "tray-device/1"
+HINT_SCHEMA = "tray-hint/1"
 MAX_DEVICE_BODY = 4096
 # What POST /items/<ID>/<action> does, by its action.
 DEVICE_ACTIONS = ("discard", "restore")
+# What POST /hints/<action> does to the hint labels, by its action.
+HINT_ACTIONS = ("add", "remove")
 LOGIN_HEADER = "Tailscale-User-Login"
 DIGITS = re.compile(r"[0-9]+")
 STATIC_TYPES = {
@@ -213,6 +223,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise HTTPError(
                         404, "PUT takes /blobs/<hex> or /items/<ID> with a valid ID"
                     )
+            elif self.command == "POST" and url.path.startswith("/hints/"):
+                action = url.path.removeprefix("/hints/")
+                if action not in HINT_ACTIONS:
+                    raise HTTPError(404, "POST takes /hints/add or /hints/remove")
+                self.hint_action(action)
             elif self.command == "POST":
                 id, _, action = url.path.removeprefix("/items/").partition("/")
                 if not (
@@ -235,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             elif url.path == "/events":
                 self.events()
             elif url.path == "/settings":
-                self.send_json(200, self.server.phone_settings)
+                self.send_json(200, self.server.settings())
             else:
                 self.static(url.path)
         except HTTPError as error:
@@ -332,19 +347,55 @@ class Handler(BaseHTTPRequestHandler):
         if created and pending and self.server.worker:
             self.server.worker.wake()
 
+    def json_body(self, what):
+        """The request's body, a JSON object in UTF-8 of at most
+        MAX_DEVICE_BODY bytes."""
+        media, params = content_type(self.headers.get("Content-Type", ""))
+        if media != "application/json" or params.get("charset", "utf-8") != "utf-8":
+            raise HTTPError(415, f"{what} must be application/json in UTF-8")
+        body = self.read_body(MAX_DEVICE_BODY, what)
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise HTTPError(400, f"{what} is not JSON in UTF-8") from None
+
+    def hint_action(self, action):
+        """Add a hint label, at its place AT when given, or remove one, as a
+        tray-hint/1 body names it: 200 with the list as tray-hints/1; 400
+        for an empty label or another body, 409 for a label the list holds
+        already or one past its most, and 404 for removing a label it does
+        not hold."""
+        asked = self.json_body("the body")
+        keys = {"schema", "hint", "at"} if action == "add" else {"schema", "hint"}
+        if not (
+            isinstance(asked, dict)
+            and asked.get("schema") == HINT_SCHEMA
+            and {"schema", "hint"} <= set(asked) <= keys
+            and isinstance(asked["hint"], str)
+        ):
+            raise HTTPError(
+                400, f"the body is {HINT_SCHEMA}: schema, hint and, to add, at"
+            )
+        store, seed = self.server.store, self.server.hint_seed
+        try:
+            if action == "add":
+                labels = store.add_hint(asked["hint"], seed, asked.get("at"))
+            else:
+                labels = store.remove_hint(asked["hint"], seed)
+        except UnknownHint as error:
+            raise HTTPError(404, str(error)) from None
+        except HintConflict as error:
+            raise HTTPError(409, str(error)) from None
+        except HintRefused as error:
+            raise HTTPError(400, str(error)) from None
+        self.send_json(200, {"schema": HINTS_SCHEMA, "hints": labels})
+
     def device_action(self, id, action):
         """Discard or restore a note for the device a tray-device/1 body
         names: 200 with the note's receipt, the same for a repeat; 403 for a
         note another device sent, or none; 409 for a state that does not
         allow it; 404 for an unknown ID."""
-        media, params = content_type(self.headers.get("Content-Type", ""))
-        if media != "application/json" or params.get("charset", "utf-8") != "utf-8":
-            raise HTTPError(415, "the body must be application/json in UTF-8")
-        body = self.read_body(MAX_DEVICE_BODY, "the body")
-        try:
-            asked = json.loads(body.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            raise HTTPError(400, "the body is not JSON in UTF-8") from None
+        asked = self.json_body("the body")
         if not (
             isinstance(asked, dict)
             and asked.get("schema") == DEVICE_SCHEMA
@@ -531,17 +582,18 @@ class Server(ThreadingHTTPServer):
         heartbeat=HEARTBEAT,
     ):
         """config supplies what the phone app reads from GET /settings, with
-        the service's version and, when set, the instance's label. The generation's watcher runs while the
-        server serves; heartbeat is the seconds between an idle event
-        stream's comment lines."""
+        the service's version and, when set, the instance's label, and the
+        hint labels that stand for the store's list until it has one. The
+        generation's watcher runs while the server serves; heartbeat is the
+        seconds between an idle event stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
         self.store = store
         self.allowed_logins = frozenset(allowed_logins)
         config = config or defaults()
+        self.hint_seed = list(config["hints"])
         self.phone_settings = {
             "schema": SETTINGS_SCHEMA,
             "bitrate": config["bitrate"],
-            "destinations": list(config["destinations"]),
             "undo_seconds": config["undo_seconds"],
             "discard_hold_ms": config["discard_hold_ms"],
             "version": version(),
@@ -555,6 +607,13 @@ class Server(ThreadingHTTPServer):
         self.changes = Changes(store, watch_period, log)
         store.on_write.append(self.changes.poke)
         super().__init__(address, Handler)
+
+    def settings(self):
+        """GET /settings's answer: the phone's settings and the hint labels,
+        as hints and, for a copy of the app that reads them by that name,
+        destinations."""
+        labels = self.store.hints(self.hint_seed)
+        return {**self.phone_settings, "hints": labels, "destinations": labels}
 
     def serve_forever(self, poll_interval=0.5):
         self.changes.start()

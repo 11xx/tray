@@ -215,9 +215,10 @@ capture frame open."
                     (tray-test--key "C-c C-k"))))))
 
 (ert-deftest tray-test-hint-completion ()
-  "C-c C-h completes over the destinations and accepts any text.
-Rejects requiring a match, which would refuse hints that are not
-configured destinations, and an empty answer that leaves a hint set."
+  "C-c C-h completes over the labels `tray hints' lists and accepts any text.
+Rejects completing over the configuration's seed rather than the list the
+phone edits, requiring a match, which would refuse hints that are not
+labels, and an empty answer that leaves a hint set."
   (tray-test--with-stub nil
     (tray-capture)
     (let (offered require-match)
@@ -227,7 +228,9 @@ configured destinations, and an empty answer that leaves a hint set."
                          require-match match)
                    "somewhere-new")))
         (tray-test--key "C-c C-h"))
-      (should (equal offered '("arc" "karst")))
+      (should (equal offered '("arc" "mahaf" "idea")))
+      (should (equal (alist-get 'argv (car (tray-test--calls "hints")))
+                     '("hints" "--json")))
       (should-not require-match))
     (should (string-match-p "hint: somewhere-new"
                             (tray-test--render header-line-format)))

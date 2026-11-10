@@ -437,16 +437,17 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
         assert request(port, "GET", f"/items?recent={bad}")[0] == 400, bad
 
 
-def test_settings_give_the_phone_its_bitrate_and_destinations(service):
-    """GET /settings answers the configured bitrate, destinations, Undo
-    window and hold to discard, and the service's version, never cached,
-    and only to an allowed login. Rejects a phone that records at a rate of
-    its own, offers hints the configuration does not name, times Undo and
-    the hold by constants of its own, or cannot tell which tray serves it."""
+def test_settings_give_the_phone_its_bitrate_and_hints(service):
+    """GET /settings answers the configured bitrate, the hint labels, as
+    hints and as destinations, Undo window and hold to discard, and the
+    service's version, never cached, and only to an allowed login. Rejects a
+    phone that records at a rate of its own, offers hints the service does
+    not hold, times Undo and the hold by constants of its own, or cannot
+    tell which tray serves it."""
     config = {
         **defaults(),
         "bitrate": 16000,
-        "destinations": ["arc", "été"],
+        "hints": ["arc", "été"],
         "undo_seconds": 5,
         "discard_hold_ms": 2000,
     }
@@ -455,8 +456,9 @@ def test_settings_give_the_phone_its_bitrate_and_destinations(service):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     assert response["Content-Type"] == "application/json"
     assert json.loads(data) == {
-        "schema": "tray-phone-settings/4",
+        "schema": "tray-phone-settings/5",
         "bitrate": 16000,
+        "hints": ["arc", "été"],
         "destinations": ["arc", "été"],
         "undo_seconds": 5,
         "discard_hold_ms": 2000,
@@ -499,7 +501,7 @@ def test_settings_carry_the_instance_label_only_when_set(service):
     label = "Test copy: notes here are not kept"
     _, port, _ = service(config={**defaults(), "instance_label": label})
     settings = json.loads(request(port, "GET", "/settings")[2])
-    assert settings["schema"] == "tray-phone-settings/4"
+    assert settings["schema"] == "tray-phone-settings/5"
     assert settings["instance_label"] == label
     _, plain, _ = service()
     assert "instance_label" not in json.loads(request(plain, "GET", "/settings")[2])
@@ -641,7 +643,7 @@ def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
         app = files("tray").joinpath("phone", "index.html").read_bytes()
         assert request(port, "GET", "/")[::2] == (200, app)
         settings = json.loads(request(port, "GET", "/settings")[2])
-        assert (settings["bitrate"], settings["destinations"]) == (
+        assert (settings["bitrate"], settings["hints"]) == (
             24000,
             ["arc", "karst"],
         )

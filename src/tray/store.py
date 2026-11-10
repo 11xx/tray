@@ -8,7 +8,9 @@ Its layout, tray-store/2, is named by the version file at its root:
 - transcripts/<hex>.txt: a recording's transcript, and transcripts/<hex>/
   the transcriber's output for it;
 - state/<hex>.json: a recording's transcription retry state, and
-  state/<hex>.lock the lock its attempts hold.
+  state/<hex>.lock the lock its attempts hold;
+- hints.json: the hint labels, once the list is first edited; until then
+  the configuration's list stands for it.
 """
 
 import fcntl
@@ -63,6 +65,10 @@ NOTE_SCHEMAS = ("tray-note/1", NOTE_SCHEMA)
 NOTE_KEYS = ("schema", "created", "source", "device", "hint", "text", "parts")
 NOTE_PART_KEYS = ("kind", "blob", "type", "duration", "width", "height")
 MAX_PARTS = 32
+HINTS_SCHEMA = "tray-hints/1"
+HINTS_FILE = "hints.json"
+# The most hint labels the list holds: as many as the phone's row shows.
+MAX_HINTS = 16
 # How long a blob no note holds is kept: room for its note to arrive.
 ORPHAN_AGE = timedelta(days=1)
 # How much of an image is read to find its size.
@@ -95,6 +101,20 @@ class StateRefused(ValueError):
 
 class TypeRefused(ValueError):
     """Bytes whose type is not in the allowed list, or not the type named."""
+
+
+class HintRefused(ValueError):
+    """A hint label that is no label, being empty, or a place in the list
+    that is no place."""
+
+
+class HintConflict(HintRefused):
+    """A hint label the list cannot take: one it holds already, or one past
+    MAX_HINTS."""
+
+
+class UnknownHint(ValueError):
+    """A hint label the list does not hold."""
 
 
 class VersionError(ValueError):
@@ -158,6 +178,26 @@ def _optional_count(spec, key, least):
     if value is not None and not is_count(value, least):
         raise ValueError(f"a part's {key} must be a whole number of at least {least}")
     return value
+
+
+def hint_label(value):
+    """VALUE as a hint label: one line, its whitespace runs collapsed, and
+    not empty. Raises HintRefused for anything else."""
+    label = one_line(value) if isinstance(value, str) else ""
+    if not label:
+        raise HintRefused("a hint label needs at least one letter or sign")
+    return label
+
+
+def seed_hints(names):
+    """The labels a configured list of NAMES makes: each as hint_label makes
+    it, the first of any that differ only in case, and at most MAX_HINTS."""
+    labels = []
+    for name in names:
+        label = one_line(name)
+        if label and label.casefold() not in {held.casefold() for held in labels}:
+            labels.append(label)
+    return labels[:MAX_HINTS]
 
 
 def read_manifest(manifest):
@@ -535,6 +575,68 @@ class Store:
             )
             self.write(path, render(updated))
             return updated, True
+
+    # Hints
+
+    def hints(self, seed=()):
+        """The hint labels in their order: the store's list once it has
+        one, else the configured list SEED's (seed_hints)."""
+        path = self.path(HINTS_FILE)
+        if not self._check():
+            return seed_hints(seed)
+        try:
+            held = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return seed_hints(seed)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
+        if not isinstance(held, dict):
+            held = {}
+        labels = held.get("hints")
+        if (
+            held.get("schema") != HINTS_SCHEMA
+            or not isinstance(labels, list)
+            or not all(isinstance(label, str) and label for label in labels)
+            or any(label != one_line(label) for label in labels)
+        ):
+            raise ValueError(f"{path}: expected {HINTS_SCHEMA}, a list of labels")
+        return labels
+
+    def add_hint(self, label, seed=(), at=None):
+        """Add LABEL to the hint labels, at index AT or at the end; answers
+        the list. Raises HintRefused for an empty label or a place that is
+        not a whole number, and HintConflict for a label the list holds in
+        any case, or one past MAX_HINTS."""
+        label = hint_label(label)
+        if at is not None and not is_count(at):
+            raise HintRefused("a hint's place is a whole number from 0")
+        with self.locked():
+            labels = self.hints(seed)
+            if label.casefold() in {held.casefold() for held in labels}:
+                raise HintConflict(f"{label} is already a hint")
+            if len(labels) >= MAX_HINTS:
+                raise HintConflict(f"the list holds at most {MAX_HINTS} hints")
+            labels.insert(len(labels) if at is None else at, label)
+            self._write_hints(labels)
+            return labels
+
+    def remove_hint(self, label, seed=()):
+        """Take LABEL out of the hint labels; answers the list. Raises
+        UnknownHint for a label the list does not hold. Notes that carry it
+        keep it."""
+        label = one_line(label) if isinstance(label, str) else ""
+        with self.locked():
+            labels = self.hints(seed)
+            if label not in labels:
+                raise UnknownHint(f"{label or 'that'} is not a hint")
+            labels.remove(label)
+            self._write_hints(labels)
+            return labels
+
+    def _write_hints(self, labels):
+        held = {"schema": HINTS_SCHEMA, "hints": labels}
+        data = json.dumps(held, ensure_ascii=False, indent=2) + "\n"
+        self.write(self.path(HINTS_FILE), data.encode("utf-8"))
 
     # Blobs
 

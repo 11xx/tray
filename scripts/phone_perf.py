@@ -456,7 +456,7 @@ def main():
             out.setsampwidth(2)
             out.setframerate(48000)
             out.writeframes(bytes(96000))
-        config = {**defaults(), "destinations": ["arc", "karst", "garden"]}
+        config = {**defaults(), "hints": ["arc", "karst", "garden"]}
         flags = [] if args.software else GPU
         phone = Phone(tmp, (browser, shutil.which("node")), tone, config, flags)
         if args.static:

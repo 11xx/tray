@@ -4,9 +4,11 @@ Tray is the in-tray where a person drops a thought for agents to act on. Things 
 phone, from Emacs, or from a terminal.
 
 A note is raw intake: the person's text with any recordings and photos attached. A recording's
-transcript is kept beside it, never mixed into the person's words. A note may carry a
-destination hint, but it has no fixed destination. When asked, an agent reads the open notes,
-files each where it belongs, and writes back where it went.
+transcript is kept beside it, never mixed into the person's words. A note may carry a hint,
+a label of the person's intent such as a project or a kind of thought, from one list of
+labels that the phone, Emacs and `tray hints` share, but it has no fixed destination. When
+asked, an agent reads the open notes, files each where it belongs, and writes back where it
+went.
 
 ## Install
 
@@ -23,7 +25,8 @@ it was built from. [CHANGELOG.md](CHANGELOG.md) says what changed, day by day.
 ## Use
 
 ```sh
-tray add --hint arc "the list view should remember its filter"
+tray add --hint tray "the list view should remember its filter"
+tray hints add idea
 tray add --attach whiteboard.jpg --attach memo.m4a "from the planning call"
 tray list --open
 ```

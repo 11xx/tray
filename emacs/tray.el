@@ -114,6 +114,12 @@ exit signals a `user-error' carrying the program's standard error."
       (tray--call-json '("config" "--json"))
     (error nil)))
 
+(defun tray--hints ()
+  "Return the hint labels every client offers, or nil if unavailable."
+  (condition-case nil
+      (alist-get 'hints (tray--call-json '("hints" "--json")))
+    (error nil)))
+
 ;;;; Capture
 
 (defconst tray-capture-buffer-name "*tray capture*"
@@ -125,8 +131,6 @@ exit signals a `user-error' carrying the program's standard error."
 (defvar-local tray--capture-hint nil
   "Hint sent with the capture, or nil for none.")
 
-(defvar-local tray--capture-destinations nil
-  "Destinations offered when reading the hint.")
 
 (defvar-local tray--capture-frame nil
   "Frame the capture was opened in.")
@@ -179,7 +183,6 @@ The major mode follows the configured item format."
         (setq buffer (get-buffer-create tray-capture-buffer-name))
         (with-current-buffer buffer
           (funcall (tray--capture-major-mode (alist-get 'format config)))
-          (setq tray--capture-destinations (alist-get 'destinations config))
           (tray-capture-mode 1))))
     (with-current-buffer buffer
       (setq tray--capture-frame (selected-frame)))
@@ -234,10 +237,10 @@ With a prefix argument, remove every attachment instead."
   (message "Tray: capture aborted"))
 
 (defun tray-capture-set-hint (hint)
-  "Set the capture's HINT, completing over the configured destinations.
+  "Set the capture's HINT, completing over the hint labels, as tray lists them.
 Any text is accepted; an empty HINT clears it."
   (interactive
-   (list (completing-read "Hint: " tray--capture-destinations nil nil
+   (list (completing-read "Hint: " (tray--hints) nil nil
                           nil nil tray--capture-hint)))
   (setq tray--capture-hint (and hint (not (string-empty-p hint)) hint))
   (force-mode-line-update))

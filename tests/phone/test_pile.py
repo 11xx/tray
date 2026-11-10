@@ -473,7 +473,7 @@ def test_the_destinations_row_scrolls_under_a_finger(phone):
     cannot be scrolled, and a drawing that stays put while the controls
     move."""
     names = ["garden", "arc", "karst", "writing", "household", "errands", "reading"]
-    p = phone(destinations=names)
+    p = phone(hints=names)
     emulate(p)
     p.open()
     row = "document.querySelector('#tree .scrolls')"

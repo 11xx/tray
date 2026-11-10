@@ -58,6 +58,9 @@ case "$command_name" in
     sed -e "s/\"format\":\"md\"/\"format\":\"${TRAY_STUB_FORMAT:-md}\"/" \
         -e "s|\"data_dir\":\"/srv/tray\"|\"data_dir\":${data_dir//|/\\|}|" "$fixtures/config.json"
     ;;
+  hints)
+    cat "$fixtures/hints.json"
+    ;;
   add)
     printf '20261108T101500Z-ab12\n'
     ;;

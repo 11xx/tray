@@ -50,7 +50,7 @@ def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
     blob is byte-identical to the queued Blob, with the picked destination
     as its hint and its duration set. Rejects a dropped or mangled hint and
     a body re-encoded on the way."""
-    p = phone(destinations=["arc", "été"])
+    p = phone(hints=["arc", "été"])
     p.proxy.fail_puts = True
     p.open()
     p.press("été")

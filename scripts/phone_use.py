@@ -177,7 +177,7 @@ def main():
             tmp,
             (browser, shutil.which("node")),
             _tone(tmp),
-            {**defaults(), "destinations": ["arc", "karst", "garden"]},
+            {**defaults(), "hints": ["arc", "karst", "garden"]},
             GPU,
         )
         try:

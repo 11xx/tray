@@ -32,7 +32,7 @@ def defaults():
         "format": "md",
         "data_dir": None,
         "media_keep_days": 30,
-        "destinations": ["arc", "karst"],
+        "hints": ["arc", "karst"],
         "transcriber": "ai-transcribe",
         "bitrate": 24000,
         "undo_seconds": 8,
@@ -76,6 +76,7 @@ CHECKS = {
         lambda v: _is_int(v) and v >= 0,
         "must be a nonnegative integer",
     ),
+    "hints": (_is_names, "must be a list of names"),
     "destinations": (_is_names, "must be a list of names"),
     "transcriber": (lambda v: v.strip() != "", "must be a program name"),
     "bitrate": (lambda v: _is_int(v) and v in BITRATES, "must be 16000 or 24000"),
@@ -120,6 +121,10 @@ def load(path=None):
         if (key in STRINGS and not isinstance(value, str)) or not check(value):
             raise ValueError(f"{path}: {key} {rule}")
         config[key] = value
+    # destinations is the older name of hints, read when hints is not set.
+    destinations = config.pop("destinations", None)
+    if "hints" not in values and destinations is not None:
+        config["hints"] = destinations
     data_dir = config["data_dir"]
     config["data_dir"] = str(
         Path(data_dir).expanduser() if data_dir else default_data_dir()

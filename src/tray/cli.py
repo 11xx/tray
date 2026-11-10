@@ -13,7 +13,14 @@ from . import service
 from ._version import version
 from .item import MAX_BODY, TYPES, format_duration, holds, one_line, placeholder
 from .media import MAX_BLOB, sniff
-from .store import NOTE_SCHEMA, TRIAGE_STATES, Store, read_manifest, utc_now
+from .store import (
+    HINTS_SCHEMA,
+    NOTE_SCHEMA,
+    TRIAGE_STATES,
+    Store,
+    read_manifest,
+    utc_now,
+)
 from .transcribe import Transcriber, due_blobs
 
 LIST_WIDTH = 100
@@ -257,9 +264,24 @@ def unit(_store, args, _config):
         print(args.write / name)
 
 
+def hints(store, args, config):
+    seed = config["hints"]
+    if args.action == "add":
+        labels = store.add_hint(args.label, seed)
+    elif args.action == "remove":
+        labels = store.remove_hint(args.label, seed)
+    else:
+        labels = store.hints(seed)
+    if args.json:
+        emit({"schema": HINTS_SCHEMA, "hints": labels})
+    else:
+        for label in labels:
+            print(label)
+
+
 def show_config(_store, args, config):
     if args.json:
-        emit({"schema": "tray-config/4", **config})
+        emit({"schema": "tray-config/5", **config})
     else:
         for key, value in config.items():
             print(f"{key} = {json.dumps(value)}")
@@ -287,7 +309,9 @@ def parser():
     add = commands.add_parser(
         "add", help="add a note: text from arguments or stdin, and attached files"
     )
-    add.add_argument("--hint", help="where you think the note belongs")
+    add.add_argument(
+        "--hint", help="a label of what the note is for, such as a project"
+    )
     add.add_argument(
         "--attach",
         action="append",
@@ -358,6 +382,24 @@ def parser():
         "--write", type=Path, metavar="DIR", help="write the unit files into DIR"
     )
 
+    hints = commands.add_parser(
+        "hints", help="list the hint labels every client offers, or add or remove one"
+    )
+    hints.add_argument("--json", action="store_true", help="print the list")
+    edits = hints.add_subparsers(dest="action", metavar="ACTION")
+    for action, help in (
+        ("add", "add a label at the end"),
+        ("remove", "remove a label; notes that carry it keep it"),
+    ):
+        edit = edits.add_parser(action, help=help)
+        edit.add_argument("label")
+        edit.add_argument(
+            "--json",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="print the list",
+        )
+
     config = commands.add_parser("config", help="print the effective configuration")
     config.add_argument("--json", action="store_true")
     return root
@@ -373,6 +415,7 @@ COMMANDS = {
     "serve": serve,
     "transcribe": transcribe,
     "unit": unit,
+    "hints": hints,
     "config": show_config,
 }
 

@@ -299,7 +299,7 @@ def test_the_destination_lasts_the_visit(phone):
     than 10 minutes, and clears as the page comes back after 10 minutes or
     more, a new visit. Rejects a pick that outlives the visit, and one
     lost to a glance at another app."""
-    p = phone(destinations=["arc", "karst"])
+    p = phone(hints=["arc", "karst"])
     p.inject(AWAY)
     p.open()
     p.press("arc")
@@ -314,7 +314,7 @@ def test_the_destination_lasts_the_visit(phone):
 def test_send_keeps_the_destination(phone):
     """Send files the note for the destination picked and leaves it picked,
     for the next capture of the visit. Rejects a pick cleared by Send."""
-    p = phone(destinations=["arc", "karst"])
+    p = phone(hints=["arc", "karst"])
     p.open()
     p.press("arc")
     p.browser.wait_for(f"{ARC} === 'true'", what="arc picked")
@@ -350,7 +350,7 @@ def test_the_receipt_says_what_was_sent_and_where(phone, tmp_path):
     length and "for arc"; a note of text and two photos for garden reads
     "Note sent" over "2 photos, for garden". Rejects a receipt that says
     only that something was queued."""
-    p = phone(destinations=["arc", "garden"])
+    p = phone(hints=["arc", "garden"])
     p.open()
     p.press("arc")
     record(p, 1.2, into=False)

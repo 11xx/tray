@@ -1,7 +1,9 @@
-"""The store's generation: a number that moves whenever an item file changes.
+"""The store's generation: a number that moves whenever an item file or the
+hint list changes.
 
-A watcher thread takes a fingerprint of the items directory, the name, inode,
-size and modification time of each item file, and moves the generation when
+A watcher thread takes a fingerprint of the items directory and the hint
+list, the name, inode, size and modification time of each item file and of
+the hint list's file, and moves the generation when
 the fingerprint differs from the last one. It takes one at once when poked,
 as the service's own writes do, and once every period while anyone listens,
 which catches what other processes write. Nobody listening costs nothing but
@@ -12,14 +14,15 @@ import os
 import threading
 from contextlib import contextmanager
 
-from .store import ITEM_FILE
+from .store import HINTS_FILE, ITEM_FILE
 
 WATCH_PERIOD = 1.0
 
 
 def fingerprint(store):
-    """The items directory's item files as sorted (name, inode, size,
-    modification time) tuples; empty while there is no directory."""
+    """The items directory's item files, then the hint list's file, as
+    (name, inode, size, modification time) tuples, the item files sorted;
+    empty while there is no items directory."""
     try:
         entries = list(os.scandir(store.path("items")))
     except FileNotFoundError:
@@ -33,7 +36,13 @@ def fingerprint(store):
         except FileNotFoundError:
             continue
         found.append((entry.name, stat.st_ino, stat.st_size, stat.st_mtime_ns))
-    return tuple(sorted(found))
+    found.sort()
+    try:
+        stat = os.stat(store.path(HINTS_FILE), follow_symlinks=False)
+        found.append((HINTS_FILE, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    except FileNotFoundError:
+        pass
+    return tuple(found)
 
 
 class Changes:
