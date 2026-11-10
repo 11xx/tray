@@ -351,14 +351,14 @@ static float hold_progress(double elapsed) {
     return into >= S->hold_for ? 1 : (float)(into / S->hold_for);
 }
 
-/* A line along the foot of the element it lies in, INSET from its sides
- * and BELOW its foot, BASE.fuse tall, faint in FG with the share DONE
- * whole; or, with TRACK clear, the share alone, solid. */
-static void foot_line(float inner, float inset, float below, uint16_t tall, Clay_Color fg, bool track, float done) {
+/* A line INNER long and TALL high along the foot of the element it lies
+ * in, INSET from its left and ABOVE its foot: a faint track in FG with the
+ * share DONE of it solid over it; or, with TRACK clear, that share alone. */
+static void foot_line(float inner, float inset, float above, uint16_t tall, Clay_Color fg, bool track, float done) {
     Clay_Color faint = fg;
     faint.a = track ? 255 * 0.35f : 0;
     CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(tall)}}, .backgroundColor = faint,
-          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {inset, -below},
+          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {inset, -above},
                        .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM,
                                         .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {
         if (done > 0) {
@@ -413,7 +413,7 @@ static void recording_face(float inner) {
             one_line(HOLDING, line(BASE.body, KIT_BOLD, fg), true);
             one_line(LET_GO, line(BASE.meta, KIT_REGULAR, fg), true);
         }
-        foot_line(inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_below, BASE.fuse, fg, true,
+        foot_line(inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_above, BASE.fuse, fg, true,
                   has(KIT_REDUCED_MOTION) ? 0 : hold_progress(elapsed));
         return;
     }
@@ -593,8 +593,7 @@ static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int
     scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
     framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1), ink, label, KIT_BOLD, ink);
     if (kind == RECEIPT) {
-        foot_line((width - 2 * BASE.slip_margin) * undo_left(), 0, 0, BASE.receipt_line, tone(ink), false,
-                  1);
+        foot_line((width - 2 * BASE.slip_margin) * undo_left(), 0, 0, BASE.receipt_line, tone(ink), false, 1);
     }
 }
 
