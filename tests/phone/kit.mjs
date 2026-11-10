@@ -13,13 +13,13 @@
 //   {"dock": true}              kit_dock() alone, recording it
 // and the answer, on stdout, is a record per press, layout and dock step:
 // {content: {commands, height}, dock: {commands, height}, tree, fields,
-// wake, error, measured, shown, palette}. content is null for a dock step, and with
-// dock for a press or content step; shown is kit_press's answer for a press
-// step, kit_field_content's for a content step; measured counts the measure_text
-// calls since the last record; palette is kit_palette's colours, by
-// kit_color, as 0xRRGGBBAA. Text measures as 0.55 of its size per
-// character and a line as 1.2 times its size, so layout is the same on
-// every machine.
+// lines, wake, error, measured, shown, palette}. content is null for a dock
+// step, and with dock for a press or content step; shown is kit_press's
+// answer for a press step, kit_field_content's for a content step; lines is
+// kit_lines' (draw.js's readLines); measured counts the measure_text calls
+// since the last record; palette is kit_palette's colours, by kit_color, as
+// 0xRRGGBBAA. Text measures as 0.55 of its size per character and a line as
+// 1.2 times its size, so layout is the same on every machine.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
 
 const phone = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "tray", "phone");
 const { writeState } = await import(join(phone, "state.js"));
-const { readFrame, readHeader } = await import(join(phone, "draw.js"));
+const { readFrame, readHeader, readLines } = await import(join(phone, "draw.js"));
 const { readTree } = await import(join(phone, "tree.js"));
 
 const [wasm] = process.argv.slice(2);
@@ -63,6 +63,7 @@ const record = (content, dock, shown = 0) => {
     dock,
     tree: readTree(memory, kit.kit_tree()),
     fields: [0, 1].map((field) => [...new Float32Array(memory.buffer, kit.kit_field_rect(field), 4)]),
+    lines: readLines(memory, kit.kit_lines()),
     wake: kit.kit_wake(),
     palette: [...new Uint32Array(memory.buffer, kit.kit_palette(), COLORS)],
     error: kit.kit_error(),

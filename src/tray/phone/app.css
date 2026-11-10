@@ -72,8 +72,8 @@ html {
 }
 
 /* The layers, bottom to top: the mirror's content nodes, the content's
-   tiles, the content's native fields, the dock's strips, the dock's mirror
-   node with the note field in it. The content's mirror is invisible, so it
+   tiles, the content's native fields, the dock's strips and its progress
+   lines, the dock's mirror node with the note field in it. The content's mirror is invisible, so it
    lies under the tiles, which then cover no element the compositor would
    have to lift over them; the canvases take no taps, so the mirror's nodes
    take them through. The dock's node, fixed to the viewport, is a layer of
@@ -113,6 +113,20 @@ html {
   z-index: 4;
   display: block;
   pointer-events: none;
+}
+
+/* A progress line of the dock (host.js) lies over the dock's strips, its
+   track filling its box and its run scaled from its left end. */
+#dock .line {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+}
+
+#dock .line > div {
+  width: 100%;
+  height: 100%;
+  transform-origin: left;
 }
 
 #tree, #tree * {

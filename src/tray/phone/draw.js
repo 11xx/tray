@@ -48,6 +48,7 @@ export const ICONS = {
   9: "M12 5v14M5 12h14",
 };
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
+const LINE = 48, LINES_HEADER = 8; // a kit_line, and kit_lines' header
 const MAX_CLIPS = 32; // clips open at once
 const ELLIPSIS = "\u2026";
 const CUTS_KEPT = 1024; // lines kept cut, at most
@@ -79,6 +80,20 @@ export function readHeader(memory, address) {
     generation: view.getUint32(address + 12, true),
     at: address + HEADER,
   };
+}
+
+/** The dock's progress lines at ADDRESS in MEMORY (kit_lines'), each as
+ *  {at, x, y, w, h, color, track, from, to, span, key}. */
+export function readLines(memory, address) {
+  const view = new DataView(memory.buffer);
+  const lines = [];
+  for (let i = 0, count = view.getUint32(address, true); i < count; i++) {
+    const at = address + LINES_HEADER + LINE * i;
+    const f = (o) => view.getFloat32(at + o, true), u = (o) => view.getUint32(at + o, true);
+    lines.push({at: view.getFloat64(at, true), x: f(8), y: f(12), w: f(16), h: f(20), color: u(24), track: u(28),
+                from: f(32), to: f(36), span: f(40), key: u(44)});
+  }
+  return lines;
 }
 
 /** The hashes of HEADER's commands (kit_command's hash), in order. */

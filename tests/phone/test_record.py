@@ -674,14 +674,23 @@ def test_recording_shows_stop_the_timer_the_hint_and_the_level(node, flags):
         assert level and all(c["h"] <= 40 for c in level)
 
 
+def line_at(frame, box):
+    """The progress line (kit_lines) lying in BOX."""
+    [found] = [line for line in frame["lines"] if inside(line, box)]
+    return found
+
+
 @pytest.mark.parametrize("flags", [0, REDUCED], ids=["motion", "reduced-motion"])
 def test_holding_says_what_holding_and_letting_go_do_over_its_line(node, flags):
     """Held to discard, the bar shows the timer, "Keep holding to discard"
     over "Let go to keep recording", and along its foot, 8 px up and inset
-    as its text, a 4 px line whose run grows with the hold: half of it
-    halfway through; under reduced motion the track alone. Rejects the
-    hold's words without the line, a line of another height, and one that
-    moves under reduced motion."""
+    as its text, a 4 px progress line in on-tally over a track of it at
+    0.35, whose run fills from the hold's showing, the recording's start
+    plus holdAt, to whole over holdFor; under reduced motion it stands
+    empty. The dock's commands draw none of it. Rejects the hold's words
+    without the line, a line of another height or run, one that moves
+    under reduced motion, and one the module draws, a dock's layout a
+    frame."""
     [frame] = run(
         node,
         states(
@@ -696,16 +705,17 @@ def test_holding_says_what_holding_and_letting_go_do_over_its_line(node, flags):
         if c["kind"] == 3 and inside(c, bar)
     ]
     assert texts == ["0:03", "Keep holding to discard", "Let go to keep recording"]
-    lines = [c for c in fills(frame, bar) if c["h"] == 4]
-    track = max(lines, key=lambda c: c["w"])
-    assert track["x"] == bar["x"] + 28 and track["w"] == bar["w"] - 56
-    assert bar["y"] + bar["h"] - (track["y"] + 4) == 8
-    runs = [c for c in lines if c is not track]
+    assert [c for c in fills(frame, bar) if c["h"] == 4] == []
+    line = line_at(frame, bar)
+    assert (line["x"], line["w"], line["h"]) == (bar["x"] + 28, bar["w"] - 56, 4)
+    assert bar["y"] + bar["h"] - (line["y"] + 4) == 8
+    assert line["color"] == ON_TALLY and line["track"] == ON_TALLY & ~0xFF | 89
     if flags:
-        assert runs == []
+        assert (line["from"], line["to"], line["span"]) == (0, 0, 0)
     else:
-        [done] = runs
-        assert done["color"] == ON_TALLY and done["w"] == pytest.approx(track["w"] / 2)
+        assert (line["from"], line["to"]) == (0, 1)
+        assert (line["at"], line["span"]) == (3000, 2000)
+    assert frame["wake"] == (100 if flags else 0)
 
 
 def bar_texts(frame, bar):
@@ -733,8 +743,7 @@ def test_the_held_bars_words_sit_clear_of_its_line(node):
         ("Keep holding to discard", 9, 33),
         ("Let go to keep recording", 29, 49),
     ]
-    track = max((c for c in fills(frame, bar) if c["h"] == 4), key=lambda c: c["w"])
-    assert track["y"] - bar["y"] == 60
+    assert line_at(frame, bar)["y"] - bar["y"] == 60
 
 
 def test_records_second_line_rides_4_up_into_its_first(node):
@@ -767,12 +776,14 @@ def receipt_view(**changes):
 def test_the_receipt_names_what_was_sent_and_its_line_shortens(node, flags):
     """The receipt rests 9 px above the dock, inset 8 px, 64 px tall and
     filled with ink, with no canary: its title in bold BODY over its meta
-    line in META, Undo, and a 3 px line in paper along its foot, as long as
-    Undo has left, whole at first and half at half time, redrawn ten times
-    a second; under reduced motion whole throughout, and the module asks
-    for no redrawing for it. It grows the dock upward and moves nothing in
-    it. Rejects a line that does not shorten, one that moves under reduced
-    motion, and a receipt that pushes Record."""
+    line in META, Undo, and along its foot a 3 px progress line in paper,
+    with no track, whose run shrinks from whole as Undo is offered to
+    nothing as the window ends; under reduced motion it stands whole. The
+    dock's commands draw none of it, and the module asks for no redrawing
+    for it. It grows the dock upward and moves nothing in it. Rejects a
+    line that does not shorten, one that moves under reduced motion, one
+    the module redraws ten times a second, and a receipt that pushes
+    Record."""
     view = receipt_view(flags=UNDO | flags)
     calm, first, half = run(
         node,
@@ -798,19 +809,21 @@ def test_the_receipt_names_what_was_sent_and_its_line_shortens(node, flags):
         assert texts["Recording sent"]["size"] == 17
         assert texts["0:07, for arc"]["size"] == 14
         assert node_named(frame, "Undo")["h"] >= 48
-    lines = [
-        [
-            c
-            for c in fills(f, node_named(f, "Recording sent. 0:07, for arc"), PAPER)
-            if c["h"] == 3
-        ]
-        for f in (first, half)
-    ]
-    [whole], [later] = lines
-    assert whole["w"] == WIDTH - 16 and whole["x"] == 8
-    assert later["w"] == pytest.approx((WIDTH - 16) * (1 if flags else 0.5))
-    assert half["wake"] == (-1 if flags else 100)
-    assert calm["wake"] == -1
+    for frame in (first, half):
+        receipt = node_named(frame, "Recording sent. 0:07, for arc")
+        assert [c for c in fills(frame, receipt, PAPER) if c["h"] == 3] == []
+        line = line_at(frame, receipt)
+        assert (line["x"], line["w"], line["h"]) == (8, WIDTH - 16, 3)
+        assert line["y"] + 3 == receipt["y"] + receipt["h"]
+        assert line["color"] == PAPER and line["track"] & 0xFF == 0
+        if flags:
+            assert (line["from"], line["to"], line["span"]) == (1, 1, 0)
+        else:
+            assert (line["from"], line["to"]) == (1, 0)
+            assert (line["at"], line["span"]) == (1000, 8000)
+        assert frame["wake"] == -1
+    assert first["lines"] == half["lines"]
+    assert calm["wake"] == -1 and calm["lines"] == []
 
 
 def test_one_notice_at_a_time_the_receipt_first(node):

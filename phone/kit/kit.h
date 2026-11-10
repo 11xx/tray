@@ -90,6 +90,13 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   only what encloses it whole, as the fill and the frame of a box it lies
  *   in, and what the field leaves room for, as a choice's chevron.
  *
+ * kit_lines() -> kit_lines_header *
+ *   The dock's progress lines in its last layout, kit_layout's or
+ *   kit_dock's (kit_line below): where each lies and how it runs. The
+ *   dock's commands draw none of them; the host draws each over the dock's
+ *   drawing and runs it on the page's compositor, so a line that runs
+ *   costs the module no layout.
+ *
  * kit_field_content(field, height) -> changed
  *   The height the native field FIELD's content takes at the field's
  *   width, its padding included: for a textarea, its scrollHeight while
@@ -131,12 +138,14 @@ KIT_IMPORT(now_ms) double now_ms(void);
 struct tray_state;
 struct kit_frame_header;
 struct kit_tree_header;
+struct kit_lines_header;
 struct tray_state *kit_state(void);
 const struct kit_frame_header *kit_layout(float width);
 const struct kit_frame_header *kit_dock(void);
 const struct kit_tree_header *kit_tree(void);
 const struct kit_sections_header *kit_sections(void);
 const float *kit_field_rect(uint32_t field);
+const struct kit_lines_header *kit_lines(void);
 uint32_t kit_field_content(uint32_t field, float height);
 uint32_t kit_activate(uint32_t node);
 uint32_t kit_action(uint32_t node);
@@ -268,6 +277,28 @@ typedef struct kit_sections_header { /* 8 bytes, then count kit_section_boxes */
     uint32_t count;
     uint32_t reserved;
 } kit_sections_header;
+
+/* A progress line of the dock: a track the whole of its box, and over it
+ * the run, drawn from the box's left end for a share of its width that
+ * moves at an even pace from FROM at the clock's AT to TO SPAN ms later,
+ * and stays at TO after. A line with no SPAN stands still at FROM, as
+ * every line does under reduced motion. */
+typedef struct kit_line {      /* 48 bytes */
+    double at;                 /*  0: now_ms() when the run's share is from */
+    float x, y, w, h;          /*  8: dock coordinates */
+    uint32_t color;            /* 24: the run's, 0xRRGGBBAA */
+    uint32_t track;            /* 28: the track's, clear for none */
+    float from, to;            /* 32: the run's share of w, 0 to 1 */
+    float span;                /* 40: ms, or 0 */
+    uint32_t key;              /* 44: stable while it is the same line */
+} kit_line;
+
+enum { KIT_LINES = 4 };
+
+typedef struct kit_lines_header { /* 8 bytes, then count kit_lines */
+    uint32_t count;
+    uint32_t reserved;
+} kit_lines_header;
 
 /* Native fields, by kit_field_rect's argument. */
 enum kit_field { KIT_FIELD_NOTE = 0, KIT_FIELD_MICROPHONE = 1, KIT_FIELD_HINT = 2, KIT_FIELDS = 3 };
@@ -549,6 +580,7 @@ KIT_CHECK(pool, 14216);
 _Static_assert(sizeof(tray_state) == 112520, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
+_Static_assert(sizeof(kit_line) == 48, "kit_line size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");
 _Static_assert(sizeof(kit_recent_row) == 96, "kit_recent_row size");
 _Static_assert(sizeof(kit_attachment) == 16, "kit_attachment size");
@@ -618,6 +650,11 @@ void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementI
  * grows and shrinks a line at a time with what it holds and the dock with
  * it, and content past MOST scrolls inside the field. Elsewhere, LEAST. */
 float scene_fit(uint32_t field, float least, float most);
+/* The element ID of the dock being declared is a progress line, keyed by
+ * ID (kit_line): its run in COLOR over its track in TRACK, from the share
+ * FROM at the clock's AT to TO SPAN ms later. Its element draws nothing. */
+void scene_progress(Clay_ElementId id, Clay_Color color, Clay_Color track, float from, float to, double at,
+                    float span);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
 

@@ -25,7 +25,13 @@
 // canvases about STRIP pixels tall from its foot up, and a change shows in the
 // strips it lies in alone, so a hint label picked or a recording's timer,
 // which redraws at most once a display frame, hands over a strip or two
-// however tall the note box has grown. Its hint labels' row
+// however tall the note box has grown. The dock's progress lines, the
+// receipt's and the hold's, are elements over its strips, placed where the
+// module lays each out (kit_lines) in the task that shows the dock's layout,
+// and each run is a transform animation the page's compositor plays, linear
+// over the line's time, seeked to where the line stands as it is placed, so
+// a line placed again goes on from there. A line runs without a layout of
+// the dock; the app's own timers, not the animation, say when it ends. Its hint labels' row
 // scrolls sideways as its mirror group does, natively: a scroll draws the
 // dock again from its last layout, the row moved by the scroll, and lays
 // nothing out. While the software keyboard is up for the note field, or
@@ -86,7 +92,7 @@
 // field's content changes its height, a field typed into takes or loses
 // the focus, or the keyboard comes or goes.
 
-import {copyCommands, eachTile, painting, readHashes, readHeader, same, stripRows} from "./draw.js";
+import {copyCommands, css, eachTile, painting, readHashes, readHeader, readLines, same, stripRows} from "./draw.js";
 import {FLAGS, RECENT, ROW_MARKS, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
 import {mirror} from "./tree.js";
 
@@ -212,6 +218,10 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const spare = []; // tiles gone far, hidden, for the next tile to come near
   let drawn = {look: "", hashes: new Uint32Array(0)}; // what the dock's strips show, or are to
   let dockScroll = 0; // how far the dock's hint labels' row is scrolled
+  // The dock's progress lines shown, by key: {element, style, color, line,
+  // animation}, LINE the kit_line its run was started for.
+  const runs = new Map();
+  let ran = ""; // the progress lines last placed, and the dock's height they were placed in
   // The request being assembled, and the one the worker is drawing:
   // {id, content, tiles, dock, shown: what to change in the page with its
   // answer}.
@@ -632,7 +642,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   }
 
   // Asks for the dock to be drawn: laid out again, or as the last layout
-  // left it, its row moved by its scroll.
+  // left it, its row moved by its scroll; and for its progress lines to be
+  // placed with it.
   function drawDock(laidOut) {
     const at = laidOut && docked !== null ? docked : (docked = kit.kit_dock());
     const header = readHeader(memory, at);
@@ -644,9 +655,62 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
                          width: laid.width, density: laid.density, scroll: dockScroll};
       drawn = {look, hashes};
     }
+    // The drawing's top lies its height in whole device pixels above the
+    // layer's foot.
+    const tall = Math.round(header.height * laid.density) / laid.density;
+    const lines = readLines(memory, kit.kit_lines());
+    const placing = `${tall} ${JSON.stringify(lines)}`;
+    if (placing !== ran) {
+      ran = placing;
+      assemble().shown.push(() => placeLines(lines, tall));
+    }
     const wake = kit.kit_wake();
     if (wake === 0) request(DOCK);
     else if (wake > 0) timer = setTimeout(() => request(DOCK), wake);
+  }
+
+  // Places the dock's progress lines LINES (readLines) over its drawing,
+  // TALL high, each a track holding its run, and starts a line's run where
+  // it stands now when the run is new or changed; a line gone goes.
+  function placeLines(lines, tall) {
+    const kept = new Set();
+    for (const line of lines) {
+      kept.add(line.key);
+      let shown = runs.get(line.key);
+      if (shown === undefined) {
+        const element = document.createElement("div");
+        element.className = "line";
+        element.append(document.createElement("div"));
+        dock.append(element);
+        shown = {element, style: "", color: "", line: null, animation: null};
+        runs.set(line.key, shown);
+      }
+      const run = shown.element.firstElementChild;
+      const style = `left:${line.x}px;bottom:${tall - line.y - line.h}px;width:${line.w}px;height:${line.h}px;` +
+        `background:${css(line.track)}`;
+      if (shown.style !== style) shown.element.style.cssText = shown.style = style;
+      if (shown.color !== css(line.color)) run.style.background = shown.color = css(line.color);
+      const was = shown.line;
+      // The clock the run starts from is read afresh for each state written,
+      // so a start a millisecond apart is the same run.
+      if (was !== null && was.from === line.from && was.to === line.to && was.span === line.span &&
+          Math.abs(was.at - line.at) < 1) continue;
+      shown.line = line;
+      shown.animation?.cancel();
+      shown.animation = null;
+      run.style.transform = `scaleX(${line.from})`;
+      if (line.span > 0) {
+        shown.animation = run.animate([{transform: `scaleX(${line.from})`}, {transform: `scaleX(${line.to})`}],
+                                      {duration: line.span, easing: "linear", fill: "forwards"});
+        shown.animation.currentTime = Math.min(line.span, Math.max(0, performance.now() - line.at));
+      }
+    }
+    for (const [key, shown] of runs) {
+      if (kept.has(key)) continue;
+      shown.animation?.cancel();
+      shown.element.remove();
+      runs.delete(key);
+    }
   }
 
   // Sends the request assembled, or, when it draws nothing, shows its

@@ -374,29 +374,22 @@ static const Clay_String ADD_HINT = CLAY_STRING_CONST("Tap to add, hold to disca
 static const Clay_String HOLDING = CLAY_STRING_CONST("Keep holding to discard");
 static const Clay_String LET_GO = CLAY_STRING_CONST("Let go to keep recording");
 
-/* How far a hold to discard has run, 0 to 1. */
-static float hold_progress(double elapsed) {
-    double into = elapsed - S->hold_at;
-    if (into <= 0 || S->hold_for == 0) {
-        return 0;
-    }
-    return into >= S->hold_for ? 1 : (float)(into / S->hold_for);
-}
-
-/* A line INNER long and TALL high along the foot of the element it lies
- * in, INSET from its left and ABOVE its foot: a faint track in FG with the
- * share DONE of it solid over it; or, with TRACK clear, that share alone. */
-static void foot_line(float inner, float inset, float above, uint16_t tall, Clay_Color fg, bool track, float done) {
+/* A progress line ID, INNER long and TALL high along the foot of the
+ * element it lies in, INSET from its left and ABOVE its foot: a run in FG
+ * from its left end, over a faint track in FG, or with TRACK clear none.
+ * The run's share goes from FROM at the clock's AT to TO SPAN ms later;
+ * under reduced motion it stands still at STILL. The host draws the line
+ * and runs it (kit_line), so the dock is not laid out to move it. */
+static void foot_line(Clay_ElementId id, float inner, float inset, float above, uint16_t tall, Clay_Color fg,
+                      bool track, float from, float to, double at, uint32_t span, float still) {
     Clay_Color faint = fg;
     faint.a = track ? 255 * 0.35f : 0;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(tall)}}, .backgroundColor = faint,
+    bool runs = !has(KIT_REDUCED_MOTION) && span > 0;
+    scene_progress(id, fg, faint, runs ? from : still, runs ? to : still, at, runs ? (float)span : 0);
+    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(tall)}},
           .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {inset, -above},
                        .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM,
-                                        .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {
-        if (done > 0) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner * done), CLAY_SIZING_GROW(0)}}, .backgroundColor = fg}) {}
-        }
-    }
+                                        .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {}
 }
 
 /* The record bar's mark, BASE.mark square, in FG: a dot, or squared off
@@ -454,8 +447,10 @@ static void recording_face(float inner) {
                                                   .padding = {0, 0, 0, 14}}}) {
             two_lines(HOLDING, BASE.body, KIT_BOLD, LET_GO, fg, false, BAR_PULL);
         }
-        foot_line(inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_above, BASE.fuse, fg, true,
-                  has(KIT_REDUCED_MOTION) ? 0 : hold_progress(elapsed));
+        /* It fills from the hold's showing to its end; under reduced
+         * motion the track stands empty. */
+        foot_line(CLAY_ID("hold-line"), inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_above, BASE.fuse, fg,
+                  true, 0, 1, S->started + S->hold_at, S->hold_for, 0);
         return;
     }
     mark(fg, true);
@@ -619,16 +614,6 @@ static uint32_t notice_kind(void) {
            : has(KIT_OFFLINE) ? OFFLINE : NO_NOTICE;
 }
 
-/* How much of the Undo window is left, 1 to 0; whole under reduced motion,
- * where the receipt's line stands still until the receipt leaves. */
-static float undo_left(void) {
-    double gone = now_ms() - S->undo_at;
-    if (has(KIT_REDUCED_MOTION) || S->undo_for == 0 || gone <= 0) {
-        return 1;
-    }
-    return gone >= S->undo_for ? 0 : 1 - (float)(gone / S->undo_for);
-}
-
 /* The notice of KIND's button, on its BACK fill in INK: Undo, over the
  * receipt's line, or Retry. */
 static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int32_t group) {
@@ -638,7 +623,10 @@ static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int
     scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
     framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1), ink, label, KIT_BOLD, ink);
     if (kind == RECEIPT) {
-        foot_line((width - 2 * BASE.slip_margin) * undo_left(), 0, 0, BASE.receipt_line, tone(ink), false, 1);
+        /* As long as the Undo window has left; whole under reduced motion,
+         * until the receipt leaves. */
+        foot_line(CLAY_ID("receipt-line"), width - 2 * BASE.slip_margin, 0, 0, BASE.receipt_line, tone(ink), false,
+                  1, 0, S->undo_at, S->undo_for, 1);
     }
 }
 
@@ -1890,14 +1878,11 @@ void ui_dock(const tray_state *state, float width) {
 }
 
 /* A recording's timer and level redraw the dock each display frame, or
- * under reduced motion ten times a second. The receipt's line shortens ten
- * times a second while Undo is offered, a few pixels a step, which spares
- * the frames between the dock's layout; under reduced motion it stands
- * still. */
+ * under reduced motion ten times a second. The progress lines, the
+ * receipt's and the hold's, wake nothing: the host runs them. */
 double ui_wake(const tray_state *state) {
-    bool still = state->flags & KIT_REDUCED_MOTION;
     if (state->flags & KIT_RECORDING) {
-        return still ? 100 : 0;
+        return state->flags & KIT_REDUCED_MOTION ? 100 : 0;
     }
-    return state->flags & KIT_UNDO && state->undo_for > 0 && !still ? 100 : -1;
+    return -1;
 }

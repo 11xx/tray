@@ -1,8 +1,8 @@
 /* The scene: Clay's arenas and text measurement, the two layouts (the
  * content, a column of sections laid out each on its own and kept, and the
  * dock), the emitter that turns Clay's render commands into the kit's
- * commands, and the tree and field rects the host mirrors. kit.h describes
- * the contract.
+ * commands, and the tree, the field rects and the progress lines the host
+ * places over the canvases. kit.h describes the contract.
  *
  * The measurement cache and one-line fitting follow mahaf's gui/cbits/scene.c
  * (revision 7d1ad4778). */
@@ -154,6 +154,11 @@ static struct {
     float room;            /* the width of the layout being declared */
     line_text lines[MAX_LINES]; /* the layout's scene_line texts */
     uint32_t line_count;
+    struct {
+        kit_lines_header header;
+        kit_line lines[KIT_LINES];
+    } progress;           /* the dock's last layout's progress lines */
+    Clay_ElementId progress_ids[KIT_LINES];
 } scene;
 
 static void fail(uint32_t code) {
@@ -414,6 +419,8 @@ void scene_image(uint32_t handle, float w, float h, float radius, Clay_Color col
     drawn_box((line_text){.kind = KIT_IMAGE, .color = color, .handle = handle, .radius = radius}, w, h);
 }
 
+static uint32_t rgba(Clay_Color c);
+
 /* The tree and the fields --------------------------------------------------- */
 
 int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
@@ -443,6 +450,18 @@ void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementI
         int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
         scene.at->nodes[node].key = field;
     }
+}
+
+void scene_progress(Clay_ElementId id, Clay_Color color, Clay_Color track, float from, float to, double at,
+                    float span) {
+    uint32_t n = scene.progress.header.count;
+    if (scene.at != &dock || n == KIT_LINES) {
+        return;
+    }
+    scene.progress.header.count = n + 1;
+    scene.progress_ids[n] = id;
+    scene.progress.lines[n] = (kit_line){.at = at, .color = rgba(color), .track = rgba(track), .from = from,
+                                         .to = to, .span = span, .key = id.id};
 }
 
 static float held(float height, float least, float most) {
@@ -728,9 +747,18 @@ static void lay_dock(bool tree) {
     }
     __builtin_memset(scene.field_shown, 0, sizeof scene.field_shown);
     __builtin_memset(scene.fits, 0, sizeof scene.fits);
+    scene.progress.header.count = 0;
     begin(&dock, scene.width);
     ui_dock(&state, scene.width);
     end(CLAY_ID("dock"));
+    for (uint32_t n = 0; n < scene.progress.header.count; n++) {
+        Clay_BoundingBox b = Clay_GetElementData(scene.progress_ids[n]).boundingBox;
+        kit_line *l = &scene.progress.lines[n];
+        l->x = b.x;
+        l->y = b.y;
+        l->w = b.width;
+        l->h = b.height;
+    }
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
                                                   : (Clay_BoundingBox){0};
@@ -1072,6 +1100,8 @@ KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
     static const float none[4];
     return field >= KIT_FIELDS ? none : scene.field_docked[field] ? scene.dock_fields[field] : scene.fields[field];
 }
+
+KIT_EXPORT(kit_lines) const kit_lines_header *kit_lines(void) { return &scene.progress.header; }
 
 KIT_EXPORT(kit_field_content) uint32_t kit_field_content(uint32_t field, float height) {
     if (field >= KIT_FIELDS) {
