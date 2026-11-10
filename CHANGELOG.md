@@ -4,6 +4,13 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- A development copy of tray runs beside the one used day to day: `tray unit --checkout DIR`
+  writes `tray-dev.service`, which runs a checkout on a port, configuration and store of its
+  own, with a band saying so, and the phone installs it as a second app from its own
+  address. `scripts/update_dev.py` updates it to the checkout. `scripts/update_stable.py
+  REVISION` updates the installed copy in one step to a signed commit or tag, built apart
+  from the working tree, and puts the previous build back when the service does not come
+  back with the new one; `--undo` undoes the last update.
 - The phone's photos zoom. A photo shown whole zooms as in a phone's gallery: pinch to zoom
   in about your fingers, drag it while zoomed, double tap to zoom in and again to zoom out,
   and it springs back to whole when let go smaller. It shows the photo at its full size, so

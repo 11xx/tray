@@ -110,8 +110,9 @@ kept.
   note IDs and the orphan blobs.
 - `tray serve`: run the intake service in the foreground (see Service).
 - `tray transcribe [ID] [--force] [--json]`: transcribe recordings now (see Transcription).
-- `tray unit [--executable PATH] [--write DIR]`: print the systemd user units, or write
-  them into DIR (see Service).
+- `tray unit [--executable PATH | --checkout DIR] [--write DIR]`: print the systemd user
+  units, or write them into DIR (see Service); with `--checkout`, the development copy's
+  (see Stable and development copies).
 - `tray hints [--json]`: print the hint labels (see Hints), one a line, or as
   `tray-hints/1`. `tray hints add LABEL` adds one at the end, and `tray hints remove LABEL`
   takes one out; each prints the list. An empty label, or one the list holds in any case,
@@ -283,6 +284,73 @@ by its absolute path (from `PATH`, or `--executable`), with `--config` when one 
 
 The units run with the systemd user manager's environment, so set `data_dir` and
 `transcriber` in the configuration when the shell's `XDG_AI_HOME` or `PATH` differ from it.
+
+### Stable and development copies
+
+Two copies of the service run side by side. The stable copy is the installed `tray` that
+`tray.service` runs on the main address, and its phone app is the one used day to day. The
+development copy runs a checkout as `tray-dev.service`, with a port, a store and a band of
+its own, so trying a change never touches the stable copy's notes.
+
+The development copy has a configuration of its own, such as `~/.config/tray/dev.toml`:
+
+```toml
+listen = "127.0.0.1:8741"
+instance_label = "dev"
+data_dir = "~/.local/ai/tray-dev"
+allowed_logins = ["you@example.com"]
+```
+
+`tray --config PATH unit --checkout DIR` prints its units, `tray-dev.service`,
+`tray-dev-purge.service` and `tray-dev-purge.timer`: the stable units under those names,
+with the same hardening, running the checkout's `DIR/.venv/bin/tray` with that
+configuration. `--config` is required, since the default configuration is the stable
+copy's. To bring it up, from the checkout:
+
+```sh
+tray --config ~/.config/tray/dev.toml unit --checkout . --write ~/.config/systemd/user
+systemctl --user daemon-reload
+systemctl --user enable tray-dev.service
+systemctl --user enable --now tray-dev-purge.timer
+scripts/update_dev.py
+```
+
+and publish it on its own tailnet address, once, outside tray:
+
+```sh
+tailscale serve --bg --https=8444 http://127.0.0.1:8741
+```
+
+On the phone, open that address (`:8444`) in Chrome and install it as well. A different
+address is a different app to the phone, so the two keep their own queues, settings and
+device IDs, and the development copy's band reads `dev`.
+
+Each copy updates with one command from the checkout. Both ask the copy's `GET /settings`
+straight on loopback, with the first of its `allowed_logins`, and wait until its `version`
+names the build they installed; `--timeout SECONDS` bounds the wait (60).
+
+- `scripts/update_dev.py [--config PATH]` brings the development copy to the checkout as
+  it stands: it rebuilds the screen module (`phone/build.sh`), syncs the checkout's
+  environment (`uv sync --locked`), restarts `tray-dev.service` and nothing else, and waits
+  for the build `.venv/bin/tray --version` names. `--config` defaults to
+  `$XDG_CONFIG_HOME/tray/dev.toml`.
+- `scripts/update_stable.py REVISION [--config PATH]` brings the stable copy to a commit or
+  a tag, stopping with a message at the first step that fails:
+  1. The revision's commit must have a good signature (`git verify-commit`).
+  2. Its wheel is built from a fresh clone at that commit under
+     `$XDG_CACHE_HOME/tray/stable/`, never from the working tree, so uncommitted changes
+     do not reach it. The build needs clang and wasm-ld.
+  3. The wheel installed now is kept beside it. The first time, it is rebuilt from the
+     commit or release tag its version names; a build from a tree with changes cannot be,
+     and stops the update.
+  4. The new wheel is installed (`uv tool install --reinstall`) and `tray.service`
+     restarted.
+  5. When the service does not answer with the new build in time, the kept wheel is
+     installed again and the service restarted, and the command fails saying so.
+
+  `scripts/update_stable.py --undo` installs the kept wheel the same way and keeps the one
+  it replaces, so a second `--undo` puts the update back. `--config` names the
+  configuration `tray.service` runs with, when its unit passes one.
 
 ## Phone
 

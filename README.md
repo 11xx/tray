@@ -19,6 +19,14 @@ uv tool install .
 Installing builds the phone app's screen from its C sources, so clang and wasm-ld must be on
 the path ([The phone app's screen](#the-phone-apps-screen)).
 
+Once installed, `scripts/update_stable.py REVISION` updates it to a signed commit or tag in
+one step: it builds that revision apart from the working tree, installs it, restarts
+`tray.service` and waits for the new build, putting the previous one back when the service
+does not come back with it; `--undo` undoes the last update. A development copy runs the
+checkout beside it as `tray-dev.service`, on a port and store of its own, and
+`scripts/update_dev.py` updates it to the checkout. The guide's "Stable and development
+copies" sets both up.
+
 `tray --version` names the release, a date such as `2026.11.9`, or between releases the commit
 it was built from. [CHANGELOG.md](CHANGELOG.md) says what changed, day by day.
 
