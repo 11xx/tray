@@ -61,6 +61,11 @@
 // join the note when it stops. Record from the home screen's shortcut
 // always records a note of its own.
 //
+// The destination picked lasts for the visit, through every Send, as
+// captures for one destination tend to come together and the pick guards
+// against filing one for another. A visit ends as the page loads anew, or
+// comes back after AWAY or more in the background, and the pick with it.
+//
 // Record held while recording discards the recording: a press longer than
 // a tap shows the hold on the record bar, one held for the hold's length
 // drops the recording, and one let go sooner keeps recording; neither's
@@ -91,6 +96,8 @@ const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22;
 const DEVICE_SCHEMA = "tray-device/1";
+// How long the page may lie in the background within one visit.
+const AWAY = 10 * 60 * 1000;
 // How long a press lasts before it is a hold, not a tap: Android's own
 // long-press timeout.
 const TAP = 400;
@@ -132,6 +139,8 @@ const app = {
   // after the recording started, and how long from then it runs.
   holding: null,
   hint: null,
+  // When the page last went to the background, by Date.now(), or null.
+  hidden: null,
   // Whether the recent list shows handled items as well as open ones.
   showHandled: localStorage.getItem(HANDLED_KEY) === "true",
   // The note being composed: its parts in order, each {id, kind, type,
@@ -1461,8 +1470,15 @@ function bind() {
   navigator.mediaDevices?.addEventListener("devicechange", renderMics);
   window.addEventListener("online", () => upload());
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") listen();
-    else {
+    if (document.visibilityState === "visible") {
+      if (app.hidden !== null && Date.now() - app.hidden >= AWAY && app.hint !== null) {
+        app.hint = null;
+        render();
+      }
+      app.hidden = null;
+      listen();
+    } else {
+      app.hidden = Date.now();
       unlisten();
       if (typing !== null) storeText();
     }

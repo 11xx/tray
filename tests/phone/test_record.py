@@ -270,6 +270,62 @@ def test_link_turning_on_by_itself_is_said_once(phone):
     assert p.browser.evaluate(STATUS) == ""
 
 
+# The page's Date runs ahead by window.__ahead ms, and its visibility is
+# window.__visibility's, so a test moves both.
+AWAY = """
+window.__ahead = 0;
+const now = Date.now;
+Date.now = () => now() + window.__ahead;
+window.__visibility = 'visible';
+Object.defineProperty(Document.prototype, 'visibilityState',
+                      {get: () => window.__visibility, configurable: true});
+"""
+ARC = f"{control('arc')}?.getAttribute('aria-pressed')"
+
+
+def away(p, minutes):
+    """Puts the page in the background for MINUTES by its clock, and back."""
+    p.browser.evaluate(
+        "window.__visibility = 'hidden';"
+        "document.dispatchEvent(new Event('visibilitychange'));"
+        f"window.__ahead += {minutes * 60 * 1000};"
+        "window.__visibility = 'visible';"
+        "document.dispatchEvent(new Event('visibilitychange'))"
+    )
+
+
+def test_the_destination_lasts_the_visit(phone):
+    """The destination picked stays picked through the background for less
+    than 10 minutes, and clears as the page comes back after 10 minutes or
+    more, a new visit. Rejects a pick that outlives the visit, and one
+    lost to a glance at another app."""
+    p = phone(destinations=["arc", "karst"])
+    p.inject(AWAY)
+    p.open()
+    p.press("arc")
+    p.browser.wait_for(f"{ARC} === 'true'", what="arc picked")
+    away(p, 9.9)
+    time.sleep(0.3)
+    assert p.browser.evaluate(ARC) == "true"
+    away(p, 10)
+    p.browser.wait_for(f"{ARC} === 'false'", what="the pick cleared")
+
+
+def test_send_keeps_the_destination(phone):
+    """Send files the note for the destination picked and leaves it picked,
+    for the next capture of the visit. Rejects a pick cleared by Send."""
+    p = phone(destinations=["arc", "karst"])
+    p.open()
+    p.press("arc")
+    p.browser.wait_for(f"{ARC} === 'true'", what="arc picked")
+    type_note(p, "for arc")
+    p.press("Send")
+    queue_empty(p)
+    [item] = p.wait_items(1)
+    assert item.hint == "arc"
+    assert p.browser.evaluate(ARC) == "true"
+
+
 def test_link_turned_on_mid_recording_keeps_the_recording_for_the_note(phone):
     """A recording begun on its own, with Link then turned on while it runs,
     joins the composer when it stops, and nothing is sent. Rejects a

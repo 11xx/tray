@@ -362,7 +362,9 @@ It holds everything that makes a note:
 - **For**: one button per `destinations` entry, none picked at first, on one row that
   scrolls sideways when they do not fit; a button the screen's edge cuts shows that more
   follow. The picked one, filled dark, is the hint of whatever is recorded or typed next; tapping it
-  again clears it. Picking one never reorders the row.
+  again clears it. Picking one never reorders the row. The pick lasts for the visit,
+  through every Send, and clears when the app opens anew or comes back after ten minutes
+  or more in the background.
 - **Record**: a wide green button that keeps its place and size whatever it shows. It
   starts a voice note; it says "into the note" under its name while Link is on; the
   destination picked shows on its chip, not on Record. While recording it turns red in
