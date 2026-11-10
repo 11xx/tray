@@ -78,6 +78,14 @@ line are where each screen puts them. The screens:
   phone held on its side, its right edge up, its glyphs and labels turned;
 - the-viewfinder-shapes-open: the viewfinder with the photo's shapes open,
   4:3 chosen of the three the camera makes;
+- the-viewfinder-lenses: the viewfinder after two photos on a phone with
+  an ultrawide beside its main lens, its lens chips at 1x;
+- the-viewfinder-pinched-to-the-ultrawide: that phone's viewfinder pinched
+  in to 0.5x, the ultrawide showing;
+- the-viewfinder-three-lenses: the viewfinder on a phone with an
+  ultrawide, a main lens and a telephoto, at 1x;
+- the-viewfinder-finding-lenses: the viewfinder opened the first time on
+  that phone, saying so while it finds the lenses;
 - the-instance-band: home on an instance labelled as a test copy.
 
 A headless browser has no software keyboard and no camera, and the real
@@ -88,7 +96,9 @@ no keys. The camera is the browser's fake camera playing a still picture
 the script draws, 480 by 640 as a phone's camera gives it in portrait; the
 fake camera has no zoom and stills of one size, so in every viewfinder
 screen the page sees the stand-in camera of tests/phone/stand_in.py, with
-a zoom of 1 to 8 and stills of 4:3, 16:9 and 1:1. Holding the phone on its
+a zoom of 1 to 8 and stills of 4:3, 16:9 and 1:1, and in the lens screens
+the inputs of its phone of 2019, or that phone with its telephoto listed,
+each lens showing the same picture. Holding the phone on its
 side is the motion sensor's reading, set through the DevTools protocol. A recording stays sending while the browser holds its
 note's upload unanswered. A refused note, in the-upload-queue and
 send-failed, is one whose upload failed and whose queue entry the script
@@ -126,6 +136,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from conftest import Phone, control, find_browser
 from phone_perf import HEIGHT, WIDTH, button
 from phone_use import _tone
+from stand_in import PHONE as PHONE_CAMERAS
+from stand_in import TELEPHOTO, inputs_of
 from stand_in import camera as stand_in_camera
 
 from tray.config import defaults
@@ -1069,16 +1081,19 @@ def a_handled_note_with_restore(s):
     s.scroll(s.top_of(button(name)) - 160)
 
 
-def viewfinder(s, sideways=False):
+def viewfinder(s, sideways=False, model=None, still_ms=0, ready=None):
     """Opens the viewfinder on the stand-in camera, held on its side with
-    SIDEWAYS, and waits for its picture and its zoom. The motion sensor's
-    reading is set before the viewfinder listens to it, as a browser whose
-    sensor appears later sends no reading."""
+    SIDEWAYS, listing the inputs of MODEL with stills of STILL_MS where
+    given, and waits for its picture and its zoom, or READY. The motion
+    sensor's reading is set before the viewfinder listens to it, as a
+    browser whose sensor appears later sends no reading."""
     s.phone.inject(
         stand_in_camera(
             zoom={"min": 1, "max": 8, "step": 0.1},
             shapes=("4:3", "16:9", "1:1"),
             front=True,
+            inputs=inputs_of(model) if model else None,
+            still_ms=still_ms,
         )
     )
     s.browser.call(
@@ -1099,7 +1114,8 @@ def viewfinder(s, sideways=False):
         )
     s.press_exactly("Take a photo")
     s.wait(
-        "document.getElementById('viewfinder').readyState >= 2"
+        ready
+        or "document.getElementById('viewfinder').readyState >= 2"
         " && !document.getElementById('camera-zoom').hidden"
         " && !document.getElementById('camera-shape').hidden"
         " && !document.getElementById('camera-switch').hidden",
@@ -1155,6 +1171,58 @@ def the_viewfinder_shapes_open(s):
         timeout=30,
     )
     s.evaluate("document.activeElement.blur()")
+
+
+def chips_ready(count):
+    """An expression for the viewfinder's picture with COUNT lens chips."""
+    return (
+        "document.getElementById('viewfinder').readyState >= 2"
+        f" && document.querySelectorAll('#camera-chips button').length === {count}"
+        " && !document.getElementById('camera-shape').hidden"
+        " && !document.getElementById('camera-switch').hidden"
+    )
+
+
+def the_viewfinder_lenses(s):
+    viewfinder(s, model=PHONE_CAMERAS, ready=chips_ready(2))
+    shoot(s, 2)
+
+
+def the_viewfinder_pinched_to_the_ultrawide(s):
+    viewfinder(s, model=PHONE_CAMERAS, ready=chips_ready(2))
+    shoot(s, 1)
+    frame = s.evaluate(
+        "(() => { const r = document.getElementById('camera-frame')"
+        ".getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()"
+    )
+    pinch(s.browser, *frame, 160, 80)
+    s.browser.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    s.wait(
+        "document.getElementById('viewfinder').readyState >= 2"
+        " && document.querySelector('#camera-chips [aria-checked=true]')"
+        "?.textContent === '0.5x'"
+        " && !document.querySelector('#camera-chips [data-live]')",
+        what="the ultrawide at 0.5x",
+        timeout=10,
+    )
+    time.sleep(0.5)
+
+
+def the_viewfinder_three_lenses(s):
+    viewfinder(s, model=TELEPHOTO, ready=chips_ready(3))
+    s.evaluate("document.activeElement.blur()")
+    time.sleep(0.5)
+
+
+def the_viewfinder_finding_lenses(s):
+    viewfinder(
+        s,
+        model=PHONE_CAMERAS,
+        still_ms=60000,
+        ready="!document.getElementById('camera-finding').hidden",
+    )
+    s.evaluate("document.activeElement.blur()")
+    time.sleep(0.5)
 
 
 def pinch(browser, x, y, start, end, steps=12):
@@ -1240,6 +1308,13 @@ SCREENS = [
     Design("the-viewfinder-zoomed", the_viewfinder_zoomed),
     Design("the-viewfinder-held-sideways", the_viewfinder_held_sideways),
     Design("the-viewfinder-shapes-open", the_viewfinder_shapes_open),
+    Design("the-viewfinder-lenses", the_viewfinder_lenses),
+    Design(
+        "the-viewfinder-pinched-to-the-ultrawide",
+        the_viewfinder_pinched_to_the_ultrawide,
+    ),
+    Design("the-viewfinder-three-lenses", the_viewfinder_three_lenses),
+    Design("the-viewfinder-finding-lenses", the_viewfinder_finding_lenses),
     Design(
         "the-instance-band",
         the_instance_band,
