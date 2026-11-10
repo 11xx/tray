@@ -10,12 +10,15 @@
 // - The lenses are the phone's own cameras the browser lists on one side,
 //   each a chip in the lens row once that side has two. A lens is known by
 //   the focal lengths its still's EXIF records, as no label or capability
-//   names them: its factor is its 35 mm equivalent over that of the camera
-//   the side opens by default, which is 1x, and inputs of one physical
-//   focal length are one lens, listed whole and cropped. A side's lenses
-//   are found the first time it shows, before its picture opens, and kept
-//   on the phone by device ID. A pinch moves the effective factor, the
-//   lens's times its zoom, and crosses to the next lens at its factor.
+//   names them, and inputs of one physical focal length are one lens,
+//   listed whole and cropped. 1x is the main wide lens, the one whose 35 mm
+//   equivalent is nearest MAIN, whichever camera the browser opens by
+//   default, and each lens's factor is its equivalent over that one's. A
+//   side's lenses are found the first time it shows, from the camera it
+//   opens by default, before its picture opens, and kept on the phone by
+//   device ID, as is its 1x lens, which the viewfinder opens by device ID.
+//   A pinch moves the effective factor, the lens's times its zoom, and
+//   crosses to the next lens at its factor.
 // - A photo's shape is the camera's whole still, 4:3 on nearly every phone,
 //   or another still size the camera makes: a shape is offered only once
 //   a still asked for at that shape has come back at it, never a crop the
@@ -60,6 +63,11 @@ const LEAN = 10, UPRIGHT = 4.5;
 // {[id]: {facing, mm, eq}}, mm the physical one and eq its 35 mm
 // equivalent, each null where the still records none.
 const FOUND = "tray.camera-lenses";
+// The 1x lens of each side that has lenses, by side: {[facing]: id}.
+const ONE = "tray.camera-1x";
+// The 35 mm equivalent a phone's camera app calls 1x: its main wide lens
+// sits at about 23 to 28 mm.
+const MAIN = 26;
 // A pinch crosses to the next shorter lens only this far below the lens's
 // own factor, and to a longer one at that lens's factor, so a hand held at
 // a crossing stays on one lens.
@@ -150,10 +158,11 @@ function zoomTo(value, live = true) {
 
 // Lenses
 
-let lensId = null; // the input asked for by device ID, else null for the side's default
+let lensId = null; // the input asked for by device ID, else null for the side's 1x
 let lenses = []; // the side's lenses, shortest first: {id, factor, chip}; none below two
 let lens = null; // the lens showing, of lenses
 let aimed = null; // the effective factor asked of a lens while it opens
+let failed = new Set(); // the inputs that would not open since the viewfinder opened
 
 // A factor as the phone's camera app names it: "0.5x", "1x", "2.4x".
 const named = (factor) => `${Math.round(factor * 10) / 10}x`;
@@ -250,25 +259,31 @@ async function findLenses(gen, opened, own, unknown, towards) {
   release(opened);
 }
 
-// The lenses of side TOWARDS: OWN at 1x, and each other input listed on
-// that side with a 35 mm equivalent, the whole of each physical focal
-// length, its factor its equivalent over OWN's. None where OWN's still
-// records no equivalent, or the side has one lens.
+// The lenses of side TOWARDS: each input listed on that side with a 35 mm
+// equivalent, the whole of each physical focal length, 1x the one nearest
+// MAIN on a ratio scale, each factor its equivalent over 1x's, and the 1x
+// lens showing. None where the still of OWN, the camera that opened,
+// records no equivalent, or the side has one lens. Keeps the side's 1x
+// lens, and answers its device ID, else null.
 function takeLenses(listed, own, towards) {
   const found = remembered(FOUND, {});
-  const main = found[own];
-  const kept = main?.eq ? [{id: own, ...main}] : [];
-  const others = listed.filter((d) => d.id !== own && found[d.id]?.facing === towards && found[d.id].eq)
+  const side = found[own]?.eq ? listed.filter((d) => found[d.id]?.facing === towards && found[d.id].eq)
     .map((d) => ({id: d.id, ...found[d.id]}))
-    .sort((a, b) => a.eq - b.eq);
+    .sort((a, b) => a.eq - b.eq) : [];
   const same = (a, b) => a.mm && b.mm && Math.abs(a.mm - b.mm) <= 0.02 * Math.max(a.mm, b.mm);
-  for (const each of kept.length ? others : []) {
+  const kept = [];
+  for (const each of side) {
     if (!kept.some((one) => same(one, each))) kept.push(each);
   }
-  lenses = kept.length < 2 ? []
-    : kept.map((each) => ({id: each.id, factor: each.eq / main.eq})).sort((a, b) => a.factor - b.factor);
-  lens = lenses.find((each) => each.id === own) ?? null;
+  const off = (each) => Math.abs(Math.log(each.eq / MAIN));
+  const main = kept.reduce((best, each) => (best === null || off(each) < off(best) ? each : best), null);
+  lenses = kept.length < 2 ? [] : kept.map((each) => ({id: each.id, factor: each.eq / main.eq}));
+  lens = lenses.find((each) => each.id === main.id) ?? null;
   showLenses();
+  const ones = remembered(ONE, {});
+  ones[towards] = lens?.id;
+  localStorage.setItem(ONE, JSON.stringify(ones));
+  return lens?.id ?? null;
 }
 
 // One chip a lens, in order of factor, at places that hold whichever
@@ -613,9 +628,18 @@ function stop() {
 }
 
 // Starts the camera for generation GEN: the lens asked for, else the
-// side's default, its lenses found first where they are not yet known.
+// side's 1x lens. A side whose 1x lens is not known, or no longer listed,
+// opens its default and finds its lenses where they are not yet known,
+// then opens its 1x lens.
 async function start(gen) {
-  const towards = facing, wanted = lensId;
+  const towards = facing, fresh = lensId === null;
+  const one = remembered(ONE, {})[towards];
+  if (fresh && one && !failed.has(one)) {
+    const listed = await listInputs();
+    if (gen !== generation || !shown) return;
+    if (towards === facing && listed.some((d) => d.id === one)) lensId = one;
+  }
+  const wanted = lensId;
   const next = await navigator.mediaDevices.getUserMedia(
     constraints(wanted === null ? {facingMode: {ideal: towards}} : {deviceId: {exact: wanted}}));
   if (gen !== generation || !shown) {
@@ -623,7 +647,7 @@ async function start(gen) {
     return;
   }
   if (towards !== facing) {
-    // Switched while it started: the other side's default, then.
+    // Switched while it started: the other side's 1x, then.
     release(next);
     lensId = lens = aimed = null;
     lenses = [];
@@ -636,17 +660,31 @@ async function start(gen) {
     release(next);
     return;
   }
-  if (wanted === null) {
+  if (fresh) {
     const own = next.getVideoTracks()[0]?.getSettings().deviceId ?? "";
     const unknown = unfound(listed, own, towards);
-    if (unknown.length > 0) {
-      await findLenses(gen, next, own, unknown, towards);
-      if (gen === generation && shown) await start(gen);
+    if (unknown.length > 0) await findLenses(gen, next, own, unknown, towards);
+    if (gen !== generation || !shown) return;
+    if (towards !== facing) {
+      // Switched while it found them: the other side's, then.
+      release(next);
+      lensId = null;
+      await start(gen);
       return;
     }
-    takeLenses(listed, own, towards);
-    $("camera-finding").hidden = true;
+    const main = takeLenses(listed, own, towards);
+    if (unknown.length > 0 || (main !== null && main !== own && !failed.has(main))) {
+      release(next);
+      lensId = main !== null && !failed.has(main) ? main : null;
+      await start(gen);
+      return;
+    }
+    if (main !== own) {
+      lens = lenses.find((each) => each.id === own) ?? null;
+      markLenses();
+    }
   }
+  $("camera-finding").hidden = true;
   stream = next;
   [track] = stream.getVideoTracks();
   capture = typeof ImageCapture === "function" ? new ImageCapture(track) : null;
@@ -676,7 +714,8 @@ function begin() {
   const promise = start(gen).catch((failure) => {
     if (!shown || gen !== generation) return;
     if (lensId !== null) {
-      // A lens that will not open: the side's default instead.
+      // A lens that will not open: the side's 1x instead, else its default.
+      failed.add(lensId);
       stop();
       begin();
       return;
@@ -814,6 +853,7 @@ export function openCamera(given) {
   history.pushState({camera: true}, "");
   back = document.activeElement;
   facing = "environment";
+  failed = new Set();
   taken = 0;
   $("camera-taken").replaceChildren();
   $("camera-count").textContent = "";
