@@ -396,6 +396,8 @@ enum kit_flags {
     KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
     KIT_ADDING = 32768,      /* the field that adds a hint label is open */
     KIT_UPDATE = 65536,      /* a new version of the app is ready to apply */
+    KIT_REFUSED = 131072,    /* the service refused this version of the app as too old */
+    KIT_UPDATING = 262144,   /* the update is being looked for, downloaded or applied */
 };
 
 /* What the expanded row offers to change, in tray_state's offer: its note

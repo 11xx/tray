@@ -6,6 +6,9 @@
 // offline. A new worker downloads its build whole and waits (sw.js); the
 // update is then ready. Applying it asks the waiting worker to take over,
 // and the page reloads once it has.
+//
+// The page names its build to the service in Tray-Client (upload.js's
+// nameBuild), so the service can refuse a build too old for it.
 
 const APPLY = "tray-apply";
 const workers = navigator.serviceWorker;
@@ -13,7 +16,7 @@ const workers = navigator.serviceWorker;
 /** The build this page runs. */
 export const running = document.querySelector('meta[name="tray-version"]')?.content ?? "";
 
-let registration = null, asked = null, applying = false, ready = () => {};
+let registration = null, asked = null, applying = false, ready = () => {}, lost = () => {};
 // Whether another page applied an update, so this page's build is no
 // longer the one its worker answers for, and it is to reload.
 let stale = false;
@@ -24,10 +27,11 @@ function waiting() {
 }
 
 /** Registers the service worker, and calls ONREADY each time an update
- *  is ready. */
-export function watch(onReady) {
+ *  is ready, and ONLOST each time a new worker fails to install. */
+export function watch(onReady, onLost = () => {}) {
   if (!workers) return;
   ready = onReady;
+  lost = onLost;
   // A page that opened without a worker gains its first; that is no
   // update.
   const controlled = workers.controller !== null;
@@ -42,7 +46,10 @@ export function watch(onReady) {
     registration = found;
     found.addEventListener("updatefound", () => {
       const worker = found.installing;
-      worker?.addEventListener("statechange", () => worker.state === "installed" && waiting());
+      worker?.addEventListener("statechange", () => {
+        if (worker.state === "installed") waiting();
+        else if (worker.state === "redundant" && !found.waiting) lost();
+      });
     });
     waiting();
     check();
@@ -50,10 +57,16 @@ export function watch(onReady) {
 }
 
 /** Asks the browser to look for a new worker, unless the phone is
- *  offline. */
-export function check() {
-  if (registration === null || !navigator.onLine) return;
-  registration.update().catch(() => {});
+ *  offline: true once it has found one, installing or waiting, or another
+ *  page has applied the update. */
+export async function check() {
+  if (registration === null || !navigator.onLine) return false;
+  try {
+    await registration.update();
+  } catch {
+    return false;
+  }
+  return stale || registration.installing !== null || registration.waiting !== null;
 }
 
 /** Looks for a new worker as the service names VERSION, unless this page

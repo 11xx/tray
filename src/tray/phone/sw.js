@@ -14,10 +14,12 @@
 // A shell file missing from the cache is fetched. Nothing else is
 // intercepted or cached: /sw.js, /items, /items/<ID>, /blobs/<hex>,
 // /settings, /readyz and the /events stream always go to the network.
+// Its Background Sync uploads name VERSION as their build (upload.js).
 
-import {drain} from "./upload.js";
+import {drain, nameBuild} from "./upload.js";
 
 const VERSION = "__TRAY_VERSION__";
+nameBuild(VERSION);
 const CACHE = `tray-shell-${VERSION}`;
 const SHELL = [
   "/index.html", "/app.css", "/app.js", "/record.js", "/queue.js", "/upload.js", "/id.js",

@@ -108,7 +108,10 @@ class Proxy:
     (seconds, bytes a second) pair, each answer waits a round trip and then
     its turn on one link of that throughput, as a slow network would hold
     it, the service worker's fetches included. With before, each request
-    calls it with its method and path before it goes on."""
+    calls it with its method and path before it goes on. It records each
+    request it forwards in asked: its method, path, the build its
+    Tray-Client names or None, its Referer, which is /sw.js for the service
+    worker's own, and the status answered."""
 
     def __init__(self, upstream):
         self.upstream = upstream
@@ -122,6 +125,7 @@ class Proxy:
         self.tamper = False
         self.shape = None
         self.before = None
+        self.asked = []
         self.link = threading.Lock()
         self.link_free = 0.0
 
@@ -180,6 +184,15 @@ class Proxy:
                 upstream = http.client.HTTPConnection("127.0.0.1", proxy.upstream)
                 upstream.request(self.command, self.path, body, headers)
                 response = upstream.getresponse()
+                proxy.asked.append(
+                    {
+                        "method": self.command,
+                        "path": self.path,
+                        "client": self.headers.get("Tray-Client"),
+                        "referer": self.headers.get("Referer"),
+                        "status": response.status,
+                    }
+                )
                 if response.getheader("Content-Type") == "text/event-stream":
                     proxy.hold(0)
                     self.stream(response, upstream)

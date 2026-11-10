@@ -4,6 +4,12 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The service can refuse a phone app too old for it. `min_client`, unset by default, names
+  the oldest version of the app the service answers. An older app is refused its list,
+  notes, settings, labels, Discard and Restore, and says "Update needed": it gets the new
+  version at once and reloads into it, without waiting for a pause but never cutting off a
+  recording, and its Update looks for the new version again. Its captures still upload and
+  its draft stays, so nothing an older app holds is lost. `tray config --json` shows the key.
 - Emacs's list sorts by state, open notes first, then filed, done and discarded. `o` sorts
   by the next column and `r` reverses the order, and the list opens sorted as you last left
   it, in a later Emacs too. An open read view follows its note as the list does, redrawing

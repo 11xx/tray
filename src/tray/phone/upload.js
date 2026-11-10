@@ -11,10 +11,27 @@
 // A note names the device that queued it, as tray-note/2; an entry that
 // names no device goes as tray-note/1, which has none, so a repeat of it
 // matches what the service holds.
+//
+// Each request names, in Tray-Client, the build of the page or the worker
+// that makes it (nameBuild). The service never refuses an upload for its
+// build, so a capture queued by an older build still lands.
 
 import {list, remove, sha256, update} from "./queue.js";
 
 const LOCK = "tray-upload";
+const CLIENT_HEADER = "Tray-Client";
+// The headers that name the build making the requests.
+let client = {};
+
+/** Names BUILD, the version of the page or the worker running this, on
+ *  every request to the service from here on: a request with no name is
+ *  one the client gate never refuses. */
+export function nameBuild(build) {
+  client = build ? {[CLIENT_HEADER]: build} : {};
+}
+
+/** The headers that name the build to the service. */
+export const clientHeaders = () => client;
 const NOTE_SCHEMA = "tray-note/2", UNNAMED_SCHEMA = "tray-note/1";
 
 /** A JSON value as the service's canonical text: keys sorted, no
@@ -32,7 +49,7 @@ export function canonical(value) {
 
 // A part as the manifest names it: a recording with its length, a photo
 // with its size.
-function named(part) {
+function spec(part) {
   const spec = {kind: part.kind, blob: `sha256:${part.sha256}`, type: part.type.split(";")[0]};
   if (part.kind === "audio" && part.duration != null) spec.duration = part.duration;
   if (part.kind === "image" && part.width && part.height) Object.assign(spec, {width: part.width, height: part.height});
@@ -47,7 +64,7 @@ function manifest(entry) {
     ...(entry.device ? {device: entry.device} : {}),
     hint: entry.hint ?? null,
     text: entry.text ?? "",
-    parts: entry.parts.map(named),
+    parts: entry.parts.map(spec),
   };
 }
 
@@ -125,7 +142,7 @@ const ok = (response) => response.status === 200 || response.status === 201;
 // PUTs PART's blob; the answer, or null when it went up.
 async function put(part) {
   const response = await fetch(`/blobs/${part.sha256}`, {
-    method: "PUT", headers: {"Content-Type": part.type}, body: part.blob, cache: "no-store",
+    method: "PUT", headers: {...client, "Content-Type": part.type}, body: part.blob, cache: "no-store",
   });
   return ok(response) ? null : response;
 }
@@ -134,7 +151,7 @@ async function put(part) {
 // refused one, or null when all are held.
 async function upload(parts) {
   for (const part of parts) {
-    const held = await fetch(`/blobs/${part.sha256}`, {method: "HEAD", cache: "no-store"});
+    const held = await fetch(`/blobs/${part.sha256}`, {method: "HEAD", headers: client, cache: "no-store"});
     if (held.status === 200) continue;
     const failed = await put(part);
     if (failed) return failed;
@@ -150,7 +167,7 @@ async function send(entry) {
   const sendManifest = async () => {
     posted = true;
     const response = await fetch(`/items/${encodeURIComponent(entry.id)}`, {
-      method: "PUT", headers: {"Content-Type": "application/json"}, body, cache: "no-store",
+      method: "PUT", headers: {...client, "Content-Type": "application/json"}, body, cache: "no-store",
     });
     posted = false;
     return response;

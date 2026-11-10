@@ -173,8 +173,9 @@ Every route but `GET /readyz` needs exactly one `Tailscale-User-Login` whose val
 made straight to loopback carries no login and is refused too. With `allowed_logins` empty
 every such request is refused, and `tray serve` warns on start.
 
-**The client gate.** A client names the build of the phone app it runs in a `Tray-Client`
-header. With `min_client` set, a request whose `Tray-Client`
+**The client gate.** The phone app names the build it runs in a `Tray-Client` header on
+each request it makes to the service's routes, its uploads and its service worker's
+included; its event stream and its media, which the browser fetches itself, carry none. With `min_client` set, a request whose `Tray-Client`
 names an older build (see Versions for the order), or a value that is not one tray
 version, is refused on these routes alone: `GET /items`, `GET /items/<ID>`, `GET
 /settings`, `POST /hints/add` and `/hints/remove`, and `POST /items/<ID>/discard` and
@@ -460,8 +461,12 @@ It holds everything that makes a note:
   anything joining it does, so redoing a note is fixing it and sending it again. Undo
   needs the service once the service may have the note; when it cannot be reached, Undo
   says so and the note stays as it is. An upload on its way is let finish first, so a note
-  is never both back in the composer and open on the service. Otherwise, while any capture
-  failed, a red notice says how many notes were not sent and offers **Retry**, which sends
+  is never both back in the composer and open on the service. Otherwise, while the service
+  refuses this version of the app (see Updates), a dark notice says "Update needed" over
+  "This version is out of date" and offers **Update**, or says it is "Updating now", or
+  that it "Loads when you stop recording"; it comes before every notice but the receipt,
+  since the update it asks for is what lets the rest of the app work again. Otherwise,
+  while any capture failed, a red notice says how many notes were not sent and offers **Retry**, which sends
   again every failed one the service may yet take; a failed note is never retried on its
   own, so the notice stays until nothing has failed. While none of them can go, as the
   service refused each note itself, Retry gives way and the notice says "1 note cannot be
@@ -675,6 +680,14 @@ recording. The note being written is stored first, and the hint label picked and
 turned on by itself, stay as they were. A copy of the app older than these updates offers
 no Update: the new build downloads as it opens, and runs once the app has been closed and
 opened again.
+
+A service whose `min_client` is newer than the app's build refuses the list, notes,
+settings, labels, Discard and Restore (see The client gate). The app then says an update
+is needed, looks for the new build at once and takes it as soon as it is ready, without
+waiting for a quiet moment, though never while recording: the recording ends first.
+**Update** applies the new build at once when it is ready, and else looks for it again and
+says it is updating. Meanwhile captures still upload, the draft and the queue stay through
+the reload, and a list that could not load says "Unavailable until updated".
 
 ## Emacs
 

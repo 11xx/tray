@@ -603,16 +603,22 @@ static uint32_t count_of(uint32_t st) {
 
 static uint32_t failed_count(void) { return count_of(KIT_QUEUE_FAILED) + count_of(KIT_QUEUE_REFUSED); }
 
-/* What the notice slot holds: the receipt while Undo is offered, else the
- * failed captures' notice while any capture has failed, else what the app
- * says the screen does not show otherwise, an error or work under way,
- * else, while an update is ready and no recording runs or is saved, the
- * update's notice, else, while the service cannot be reached, the offline
- * notice; or none. */
-enum { NO_NOTICE, RECEIPT, FAILED, SAID, UPDATE, OFFLINE };
+/* What the notice slot holds: the receipt while Undo is offered, else,
+ * while the service refuses this version of the app, that it needs an
+ * update, else the failed captures' notice while any capture has failed,
+ * else what the app says the screen does not show otherwise, an error or
+ * work under way, else, while an update is ready and no recording runs or
+ * is saved, the update's notice, else, while the service cannot be
+ * reached, the offline notice; or none. The refusal comes after the
+ * receipt, which lasts only the Undo window and answers what was just
+ * done, and before the rest: the update it asks for is what lets the list,
+ * the labels and Discard work again, and captures failed or queued stay
+ * through it. */
+enum { NO_NOTICE, RECEIPT, REFUSED, FAILED, SAID, UPDATE, OFFLINE };
 
 static uint32_t notice_kind(void) {
-    return has(KIT_UNDO) ? RECEIPT : failed_count() > 0 ? FAILED : S->status.length > 0 ? SAID
+    return has(KIT_UNDO) ? RECEIPT : has(KIT_REFUSED) ? REFUSED : failed_count() > 0 ? FAILED
+           : S->status.length > 0 ? SAID
            : has(KIT_UPDATE) && !has(KIT_RECORDING | KIT_SAVING) ? UPDATE
            : has(KIT_OFFLINE) ? OFFLINE : NO_NOTICE;
 }
@@ -620,10 +626,10 @@ static uint32_t notice_kind(void) {
 /* The notice of KIND's button, on its BACK fill in INK: Undo, over the
  * receipt's line, Retry or Update. */
 static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int32_t group) {
-    uint32_t action = KIT_ACTION(kind == RECEIPT ? KIT_DO_UNDO : kind == UPDATE ? KIT_DO_UPDATE : KIT_DO_RETRY, 0);
-    Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : kind == UPDATE ? CLAY_STRING("Update")
-                        : CLAY_STRING("Retry");
-    Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : kind == UPDATE ? CLAY_ID("update") : CLAY_ID("retry");
+    bool update = kind == UPDATE || kind == REFUSED;
+    uint32_t action = KIT_ACTION(kind == RECEIPT ? KIT_DO_UNDO : update ? KIT_DO_UPDATE : KIT_DO_RETRY, 0);
+    Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : update ? CLAY_STRING("Update") : CLAY_STRING("Retry");
+    Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : update ? CLAY_ID("update") : CLAY_ID("retry");
     scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
     framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1), ink, label, KIT_BOLD, ink);
     if (kind == RECEIPT) {
@@ -643,18 +649,29 @@ static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int
  * one Retry for every failed capture, while any may yet go, and else says
  * they cannot be sent and where to discard them; the update's says it is
  * ready and loads by itself at a pause, with Update, which loads it now.
- * Each is text in GROUP for a screen reader. */
+ * The refusal says an update is needed: while a recording runs or is
+ * saved, that it loads when the recording stops; while the update is
+ * looked for or applied, that it is under way; else that this version is
+ * out of date, with Update, which looks for it and loads it as soon as it
+ * is ready. Each is text in GROUP for a screen reader. */
 static void notice(float width, int32_t group) {
     uint32_t kind = notice_kind(), n = failed_count();
     bool retry = kind == FAILED && count_of(KIT_QUEUE_FAILED) > 0;
+    bool waits = has(KIT_RECORDING | KIT_SAVING);
     if (kind == NO_NOTICE) {
         return;
     }
     Clay_String title = kind == OFFLINE ? CLAY_STRING("Offline. Notes wait on this phone.")
                         : kind == UPDATE ? CLAY_STRING("Update ready")
+                        : kind == REFUSED ? CLAY_STRING("Update needed")
                         : kind == RECEIPT ? text_of(S->receipt) : text_of(S->status);
     Clay_String then = kind == RECEIPT ? text_of(S->receipt_meta)
                        : kind == UPDATE ? CLAY_STRING("Loads when you pause") : (Clay_String){0};
+    if (kind == REFUSED) {
+        then = waits ? CLAY_STRING("Loads when you stop recording")
+               : has(KIT_UPDATING) ? CLAY_STRING("Updating now") : CLAY_STRING("This version is out of date");
+    }
+    bool offered = kind == RECEIPT || kind == UPDATE || retry || (kind == REFUSED && !waits && !has(KIT_UPDATING));
     if (kind == FAILED) {
         scene_begin_string();
         append_count(n, retry ? CLAY_STRING("note not sent") : CLAY_STRING("note cannot be sent"),
@@ -684,7 +701,7 @@ static void notice(float width, int32_t group) {
                 scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, kind == SAID ? 2 : 1);
             } else {
                 two_lines(title, BASE.body, KIT_BOLD, then, fg, false, 0);
-                if (kind == RECEIPT || kind == UPDATE || retry) {
+                if (offered) {
                     buttons(kind, back, ink, width, group);
                 }
             }
@@ -1464,8 +1481,8 @@ static void tray_mark(float size, float w, float h) {
 }
 
 /* What stands in for the open notes when there are none, and nothing
- * waits to upload: until the list loads, that it is loading or cannot be
- * reached; with Handled on and handled notes to list, one quiet line over
+ * waits to upload: until the list loads, that it is loading, cannot be
+ * reached or waits for the update the service asks for; with Handled on and handled notes to list, one quiet line over
  * them; else the empty tray, "Nothing waiting", what to do, and what
  * Handled shows, or with Handled on that there are no notes yet. */
 static void recent_empty(void) {
@@ -1477,7 +1494,7 @@ static void recent_empty(void) {
     Clay_String nothing = CLAY_STRING("Nothing waiting");
     if (!loaded || S->recent_total > 0) {
         Clay_String said = loaded ? nothing : has(KIT_OFFLINE) ? CLAY_STRING("Unavailable offline")
-                                                                : CLAY_STRING("Loading");
+                           : has(KIT_REFUSED) ? CLAY_STRING("Unavailable until updated") : CLAY_STRING("Loading");
         scene_node(KIT_ROLE_TEXT, 0, -1, 0, said, id);
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                                    .padding = {BASE.pad, BASE.pad, 0, 12}, .childGap = 10,

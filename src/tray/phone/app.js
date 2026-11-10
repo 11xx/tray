@@ -90,6 +90,17 @@
 // Update, which applies it at once, but never while recording. Either way
 // the draft is stored first, and the reload keeps the visit: the hint label
 // picked and Link turned on by itself.
+//
+// Every request to the service names this page's build (upload.js's
+// nameBuild). A service whose client gate refuses the build answers the
+// list, a note, the settings, the labels, Discard and Restore with a
+// tray-client-refused/1 refusal; the page is then refused until the
+// service answers it again. A refused page says it needs an update and
+// looks for one, and takes it as soon as it is ready, without waiting for
+// a quiet moment, though never while recording. Its Update asks again
+// when none is ready, saying meanwhile that it is updating. Captures still
+// upload, as the gate never refuses them, and the list that cannot load
+// says it waits for the update.
 
 import {cameraShown, openCamera} from "./camera.js";
 import {startHost} from "./host.js";
@@ -99,7 +110,7 @@ import * as queue from "./queue.js";
 import {PHONE_CHOICE, Recording, choices, chosenMic, inputs, prepareMeter, saveMic} from "./record.js";
 import {ATTACHMENTS, FLAGS, MICROPHONES, MODES} from "./state.js";
 import * as updates from "./update.js";
-import {curable, drain, exclusive, failed, reason} from "./upload.js";
+import {clientHeaders, curable, drain, exclusive, failed, nameBuild, reason} from "./upload.js";
 
 const SETTINGS_KEY = "tray.settings";
 const HANDLED_KEY = "tray.handled";
@@ -118,7 +129,7 @@ const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22,
       ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25;
-const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1";
+const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1", CLIENT_REFUSED = "tray-client-refused/1";
 // The most hint labels the service's list holds.
 const MOST_HINTS = 16;
 // How long the page may lie in the background within one visit.
@@ -236,6 +247,10 @@ const app = {
   // An update is ready, and is being applied.
   update: false,
   updating: false,
+  // The service refuses this page's build, and Update looks for the new
+  // one.
+  refused: false,
+  seeking: false,
 };
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -400,6 +415,8 @@ function view() {
   if (app.showHandled) flags |= FLAGS.showHandled;
   if (app.adding) flags |= FLAGS.adding;
   if (app.update) flags |= FLAGS.update;
+  if (app.refused) flags |= FLAGS.refused;
+  if (app.seeking || app.updating) flags |= FLAGS.updating;
   const recent = app.recent ?? [];
   const expanded = recent.findIndex((item) => item.id === app.expanded);
   const entries = queued();
@@ -560,11 +577,45 @@ function meterLevel() {
   return Math.min(1, Math.max(0, (decibels + 60) / 60));
 }
 
+// The service
+
+nameBuild(updates.running);
+
+// A request the service refused for this page's build.
+class Refused extends Error {}
+
+// Asks the service for PATH as INIT says, naming this page's build. A
+// refusal of the build marks the page refused, and any other answer under
+// 500 marks it answered again; a 5xx may come from between the phone and
+// the service, and says nothing of the build.
+async function ask(path, init = {}) {
+  const response = await fetch(path, {...init, headers: {...clientHeaders(), ...init.headers}});
+  if (response.status === 426) {
+    const answer = await response.clone().json().catch(() => null);
+    if (answer?.schema === CLIENT_REFUSED) refuse(true);
+  } else if (response.status < 500) {
+    refuse(false);
+  }
+  return response;
+}
+
+// Marks the page refused by the service, or answered again. A page newly
+// refused looks for the update at once.
+function refuse(refused) {
+  if (app.refused === refused) return;
+  app.refused = refused;
+  if (refused) {
+    announce("Update needed");
+    updates.check();
+  }
+  render();
+}
+
 // Settings
 
 async function refreshSettings() {
   try {
-    const response = await fetch("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
+    const response = await ask("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
       const {bitrate, hints, undo_seconds, discard_hold_ms, version, instance_label} = await response.json();
       app.settings = {...FALLBACK_SETTINGS, bitrate, hints: hints ?? [], version, instance_label: instance_label ?? "",
@@ -597,7 +648,7 @@ const labelOf = (text) => text.replace(/[\s\p{C}]+/gu, " ").trim();
 async function changeHints(action, body) {
   let response;
   try {
-    response = await fetch(`/hints/${action}`, {
+    response = await ask(`/hints/${action}`, {
       method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
       body: JSON.stringify({schema: HINT_SCHEMA, ...body}), signal: AbortSignal.timeout(10000),
     });
@@ -1104,7 +1155,7 @@ async function sendNote() {
 async function changeNote(id, action) {
   let response;
   try {
-    response = await fetch(`/items/${encodeURIComponent(id)}/${action}`, {
+    response = await ask(`/items/${encodeURIComponent(id)}/${action}`, {
       method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
       body: JSON.stringify({schema: DEVICE_SCHEMA, device: app.device}), signal: AbortSignal.timeout(10000),
     });
@@ -1269,7 +1320,8 @@ async function renderQueue() {
 }
 
 async function fetchJSON(path) {
-  const response = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(10000)});
+  const response = await ask(path, {cache: "no-store", signal: AbortSignal.timeout(10000)});
+  if (response.status === 426 && app.refused) throw new Refused("HTTP 426");
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
@@ -1312,8 +1364,8 @@ async function fetchRecent() {
     app.openCount = open;
     app.offline = false;
     closeGone();
-  } catch {
-    app.offline = true;
+  } catch (error) {
+    app.offline = !(error instanceof Refused);
   }
   followReceipt();
   render();
@@ -1551,6 +1603,10 @@ function settleUpdate() {
   clearTimeout(lull);
   lull = null;
   if (!app.update || app.updating) return;
+  if (app.refused) {
+    applyUpdate();
+    return;
+  }
   lull = setTimeout(() => {
     lull = null;
     if (quiet()) applyUpdate();
@@ -1562,6 +1618,20 @@ function updateReady() {
   app.update = true;
   document.body.dataset.update = "ready";
   announce("Update ready");
+  render();
+}
+
+// Looks for the update a refused page needs, saying it is updating until
+// the update is ready or there is none to take.
+async function seekUpdate() {
+  if (app.seeking) return;
+  app.seeking = true;
+  render();
+  if (!(await updates.check())) lostUpdate();
+}
+
+function lostUpdate() {
+  app.seeking = false;
   render();
 }
 
@@ -1584,7 +1654,7 @@ async function applyUpdate() {
     throw new Error("the new version did not take over");
   } catch (error) {
     sessionStorage.removeItem(VISIT_KEY);
-    Object.assign(app, {update: false, updating: false});
+    Object.assign(app, {update: false, updating: false, seeking: false});
     delete document.body.dataset.update;
     say(`Could not update: ${error.message}`, "error");
   }
@@ -1660,7 +1730,8 @@ async function act(action, first, held = 0) {
       await openAdding();
       break;
     case UPDATE:
-      await applyUpdate();
+      if (app.update) await applyUpdate();
+      else await seekUpdate();
       break;
     case REMOVE_HINT:
       await removeHint(app.settings.hints[row]);
@@ -1846,7 +1917,7 @@ async function start() {
   bind();
   watchPinches();
   prepareMeter();
-  updates.watch(updateReady);
+  updates.watch(updateReady, lostUpdate);
   navigator.storage?.persist?.().catch(() => {});
   if (launch.action === "type") $("text").focus();
   await Promise.all([settings, renderMics(), device]);

@@ -21,6 +21,8 @@ export const FLAGS = {
   keyboard: 16384,
   adding: 32768,
   update: 65536,
+  refused: 131072,
+  updating: 262144,
 };
 export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
 

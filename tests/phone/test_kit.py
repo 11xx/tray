@@ -276,6 +276,75 @@ def test_the_notice_offers_update_below_what_happened_and_not_while_recording(
         assert not [n for n in frame["tree"] if n["name"] == "Update"]
 
 
+REFUSED = 131072  # kit.h's KIT_REFUSED
+UPDATING = 262144  # kit.h's KIT_UPDATING
+NEEDED = "Update needed. This version is out of date"
+NEEDED_UPDATING = "Update needed. Updating now"
+NEEDED_WAITING = "Update needed. Loads when you stop recording"
+
+
+def test_a_refused_build_says_it_needs_an_update_above_all_but_the_receipt(node):
+    """With the build refused the notice says an update is needed, in ink
+    like Update ready, with an Update button 48 tall, over failed captures,
+    what the app says, an update ready and the offline notice, and below
+    Undo's receipt alone; while it updates, or a recording runs or is
+    saved, it says so and offers no Update. Until the list loads it says
+    the list waits for the update. Rejects a refusal hidden behind a failed
+    capture or an error, an Update offered while recording or updating, and
+    a list that says it is loading for good."""
+    failed = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "no"}
+    frames = run(
+        node,
+        [
+            step
+            for changes in (
+                {"flags": REFUSED},
+                {"flags": REFUSED | UPDATE},
+                {"flags": REFUSED, "queue": [failed]},
+                {"flags": REFUSED, "status": "Could not add the label"},
+                {"flags": REFUSED | 64},
+                {"flags": REFUSED | UPDATING},
+                {"flags": REFUSED | UPDATE | 4, "started": 1000.0},
+                {"flags": REFUSED | UPDATE | 8},
+                {
+                    "flags": REFUSED | 2048,
+                    "receipt": "Note sent",
+                    "receiptMeta": "text",
+                },
+            )
+            for step in ({"state": state(**changes)}, {"layout": WIDTH})
+        ],
+    )
+    needed, ready, failing, said, offline, updating, recording, saving, receipt = frames
+    for frame in (needed, ready, failing, said, offline):
+        rect = node_named(frame, NEEDED)
+        assert rect["h"] == 64
+        button = node_named(frame, "Update")
+        assert button["role"] == 2 and button["h"] >= 48
+        [fill] = [
+            c
+            for c in frame["dock"]["commands"]
+            if c["kind"] == 1
+            and (c["x"], c["y"], c["w"], c["h"])
+            == (rect["x"], rect["y"], rect["w"], rect["h"])
+        ]
+        assert fill["color"] != 0xC3301FFF
+    assert not [n for n in failing["tree"] if n["name"] == "Retry"]
+    assert node_named(updating, NEEDED_UPDATING)["h"] == 64
+    for frame in (recording, saving):
+        assert node_named(frame, NEEDED_WAITING)["h"] == 64
+    for frame in (updating, recording, saving):
+        assert not [n for n in frame["tree"] if n["name"] == "Update"]
+    assert node_named(receipt, "Undo")["role"] == 2
+    assert not [n for n in receipt["tree"] if n["name"].startswith("Update needed")]
+
+    def listed(frame):
+        return {c["text"] for c in frame["content"]["commands"] if c["kind"] == 3}
+
+    assert "Unavailable until updated" in listed(needed)
+    assert "Unavailable offline" in listed(offline)
+
+
 def test_the_note_field_is_the_gap_the_dock_leaves(node):
     """kit_field_rect gives the note field's place in dock coordinates: the
     dock's commands draw inside it only fills and frames that enclose it
