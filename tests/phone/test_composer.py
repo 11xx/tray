@@ -332,6 +332,29 @@ def test_the_draft_survives_a_reload(phone, tmp_path):
     assert sorted(part.kind for part in item.parts) == ["audio", "image"]
 
 
+def test_sending_the_draft_takes_only_the_parts_the_note_names(phone):
+    """The draft sent as a note naming one of its two finished parts takes
+    that part alone out of the draft; the other stays, where loadDraft, and
+    so the composer after a reload, finds it. Rejects a send that deletes a
+    finished part the note does not hold."""
+    p = phone()
+    p.open()
+    left = p.browser.evaluate(
+        """import('/queue.js').then(async (q) => {
+             const part = (id) => ({id, kind: 'image', type: 'image/jpeg', blob: new Blob([id]),
+                                    sha256: id, size: 1, width: 1, height: 1});
+             await q.addDraftPart(part('taken'));
+             await q.addDraftPart(part('left'));
+             await q.sendDraft({id: 'sent', text: '', hint: null, created: new Date().toISOString(),
+                                parts: ['taken']});
+             const [entry] = (await q.list()).filter((e) => e.id === 'sent');
+             await q.remove('sent');
+             return [entry.parts.map((x) => x.sha256), (await q.loadDraft()).parts.map((x) => x.id)];
+           })"""
+    )
+    assert left == [["taken"], ["left"]]
+
+
 def test_a_failed_blob_is_put_again_without_the_one_before_it(phone, tmp_path):
     """A note whose second photo's PUT fails stays queued; once that blob
     can go, the retry PUTs it alone, its first photo being held already.

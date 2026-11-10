@@ -277,18 +277,19 @@ export async function removeDraftPart(id) {
 }
 
 /** Queues the draft as the note {id, hint, created} with TEXT and the
- *  draft's parts whose IDs are PARTS, in that order, and empties the draft,
- *  Link left LINKED, in one transaction: the note is queued and the draft
- *  gone together, or neither. A recording still being made into the draft
- *  stays in it. */
+ *  draft's finished parts whose IDs are PARTS, in that order, taking them
+ *  and the text out of the draft, Link left LINKED, in one transaction: the
+ *  note is queued and its parts gone from the draft together, or neither.
+ *  Every part the note does not name stays in the draft, a recording still
+ *  being made into it included. */
 export async function sendDraft({id, text, hint, created, parts: ids, linked = false}) {
   await transact([ENTRIES, DRAFT], "readwrite", async (entries, draft) => {
     const held = new Map((await done(draft.getAll(PARTS))).map((part) => [part.id, part]));
-    const parts = ids.map((partId) => held.get(partId)).filter((part) => part?.state === "ready")
-      .map(({kind, type, blob, sha256: sha, size, duration, width, height}) =>
-        ({kind, type, blob, sha256: sha, size, duration, width, height}));
+    const taken = ids.map((partId) => held.get(partId)).filter((part) => part?.state === "ready");
+    const parts = taken.map(({kind, type, blob, sha256: sha, size, duration, width, height}) =>
+      ({kind, type, blob, sha256: sha, size, duration, width, height}));
     entries.add({id, text, hint, created, device: await deviceIn(draft), parts, state: "ready", error: null});
-    for (const part of held.values()) if (part.state !== "recording") draft.delete(part.key);
+    for (const part of taken) draft.delete(part.key);
     draft.put({key: NOTE, text: "", linked, chosen: null});
   });
   changed();
