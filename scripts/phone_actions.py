@@ -27,6 +27,8 @@ own. Each action runs REPEAT times:
   shrinks it, alone and with two photos, Photo tapped, and the page
   scrolled to Settings under a box grown to its most;
 - the recording's ticks: every task while a recording runs;
+- the receipt's ticks: every task while the receipt's line shortens,
+  after a note is sent;
 - Show older items, on a page of its own whose first page is full;
 - this device's, on a page of their own: Undo of a note still queued and
   of one received, Discard on an opened row and its Undo, Restore under
@@ -651,6 +653,28 @@ def ticks(phone, measure):
     return result
 
 
+def receipt_ticks(phone, measure, run):
+    """Every task while the receipt's line shortens after a send, as one
+    measurement, once the receipt has shown."""
+    browser = phone.browser
+    browser.evaluate(
+        f"""(() => {{ const field = document.getElementById('text');
+             field.value = 'the receipt for the measurement {run}';
+             field.dispatchEvent(new Event('input', {{bubbles: true}})); }})()"""
+    )
+    phone.press("Send")
+    browser.wait_for(f"!!{button('Undo')}", what="the receipt")
+    time.sleep(0.5)
+    result = measure(
+        phone,
+        lambda: browser.evaluate("performance.mark('act')"),
+        settle=RECORDING_SECONDS,
+    )
+    browser.wait_for(f"!{button('Undo')}", timeout=30, what="the receipt to leave")
+    time.sleep(0.5)
+    return result
+
+
 def emulate(phone, rate):
     phone.browser.call(
         "Emulation.setDeviceMetricsOverride",
@@ -724,6 +748,10 @@ def main():
                 if wanted("recording ticks"):
                     results.setdefault("recording ticks", []).append(
                         ticks(phone, measure)
+                    )
+                if wanted("receipt ticks"):
+                    results.setdefault("receipt ticks", []).append(
+                        receipt_ticks(phone, measure, run)
                     )
         finally:
             phone.close()
