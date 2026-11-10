@@ -20,8 +20,10 @@ needs_git = pytest.mark.skipif(not GIT, reason="Git fixtures require Git")
 
 
 class GitSource:
-    """A copy of the tray source in a Git repository of its own, whose
-    commits are dated 2026-10-05 UTC unless a commit names another time."""
+    """A copy of the tray source as a fresh checkout holds it, with the
+    phone app's C sources and no built module, in a Git repository of its
+    own, whose commits are dated 2026-10-05 UTC unless a commit names
+    another time."""
 
     def __init__(self, parent):
         self.parent = parent
@@ -39,9 +41,10 @@ class GitSource:
             PROJECT / "src",
             self.root / "src",
             ignore=shutil.ignore_patterns(
-                "__pycache__", "_build_version.json", ".build-version-*"
+                "__pycache__", "_build_version.json", ".build-version-*", "tray.wasm"
             ),
         )
+        shutil.copytree(PROJECT / "phone", self.root / "phone")
         self.env = {
             key: value
             for key, value in os.environ.items()

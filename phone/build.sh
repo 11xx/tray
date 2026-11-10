@@ -17,6 +17,15 @@ out_dir="${1:-$here/../src/tray/phone}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+missing=()
+for tool in clang wasm-ld; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if ((${#missing[@]})); then
+  echo "build.sh: tray.wasm is built with clang and wasm-ld ($TOOLCHAIN); not on the path: ${missing[*]}" >&2
+  exit 1
+fi
+
 clang_version="$(clang --version | head -n 1)"
 case "$clang_version" in
   *"$TOOLCHAIN"*) ;;

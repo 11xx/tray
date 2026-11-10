@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -7,13 +9,36 @@ import zipfile
 from email.parser import Parser
 
 import pytest
-from test_version import GitSource
+from test_version import PROJECT, GitSource
 
 UV = shutil.which("uv")
+TOOLCHAIN = re.search(
+    r'^TOOLCHAIN="(.+)"$', (PROJECT / "phone/build.sh").read_text(), re.MULTILINE
+).group(1)
 
 pytestmark = pytest.mark.skipif(
-    not (UV and shutil.which("git")), reason="Build fixtures require uv and Git"
+    not all(map(shutil.which, ("uv", "git", "clang", "wasm-ld"))),
+    reason="Build fixtures require uv, Git, clang and wasm-ld",
 )
+
+
+def path_without(directory, *names):
+    """A PATH of one directory holding every command on this PATH but NAMES."""
+    directory.mkdir()
+    for entry in os.environ["PATH"].split(os.pathsep):
+        if not os.path.isdir(entry):
+            continue
+        for command in os.scandir(entry):
+            linked = directory / command.name
+            if (
+                command.name not in names
+                and not linked.exists()
+                and command.is_file()
+                and os.access(command.path, os.X_OK)
+            ):
+                linked.symlink_to(command.path)
+    return str(directory)
+
 
 # Runs in an installed tray with no Git on the path.
 PROBE = """\
@@ -181,7 +206,11 @@ def test_wheel_and_sdist_rebuild_keep_identity_without_git_or_checkout(builds):
     builds.run_command(["git", "init", "--quiet", str(outside)])
     temporary = outside / "scratch"
     temporary.mkdir()
-    no_git = builds.env | {"PATH": "", "PYTHONPATH": "", "TMPDIR": str(temporary)}
+    no_git = builds.env | {
+        "PATH": path_without(builds.parent / "no-git", "git"),
+        "PYTHONPATH": "",
+        "TMPDIR": str(temporary),
+    }
     assert shutil.which("git", path=no_git["PATH"]) is None
     for label, expected, wheel, sdist in artifacts:
         rebuilt = outside / f"rebuilt-{label}"
@@ -409,3 +438,52 @@ def test_target_src_wheel_ignores_unrelated_checkout_with_or_without_git(
         builds.run_command([sys.executable, "-c", probe], env=env | {"PATH": ""})
         == expected
     )
+
+
+def test_the_package_carries_the_module_phone_build_makes(builds):
+    """A fresh checkout's wheel holds tray/phone/tray.wasm, and its sdist
+    src/tray/phone/tray.wasm with phone/'s sources, the bytes phone/build.sh
+    makes; a wheel built from the sdist without Git builds them again. The
+    checkout gains no module of its own. Rejects a package without the
+    screen module, or with a module other than the sources build."""
+    module = builds.root / "src/tray/phone/tray.wasm"
+    assert not module.exists()
+    reference = builds.parent / "reference"
+    builds.run_command(["bash", str(builds.root / "phone/build.sh"), str(reference)])
+    expected = (reference / "tray.wasm").read_bytes()
+    output = builds.parent / "artifacts"
+    builds.build(builds.root, output, "--wheel", "--sdist")
+    assert not module.exists()
+    with zipfile.ZipFile(next(output.glob("*.whl"))) as archive:
+        assert archive.read("tray/phone/tray.wasm") == expected
+    sdist = next(output.glob("*.tar.gz"))
+    with tarfile.open(sdist) as archive:
+        names = {name.split("/", 1)[1]: name for name in archive.getnames()}
+        assert archive.extractfile(names["src/tray/phone/tray.wasm"]).read() == expected
+        assert {"phone/build.sh", "phone/kit/kit.h", "phone/ui/tray.c"} <= set(names)
+    rebuilt = builds.parent / "rebuilt"
+    env = builds.env | {"PATH": path_without(builds.parent / "no-git", "git")}
+    builds.build(sdist, rebuilt, "--wheel", env=env)
+    with zipfile.ZipFile(next(rebuilt.glob("*.whl"))) as archive:
+        assert archive.read("tray/phone/tray.wasm") == expected
+
+
+def test_a_build_without_clang_fails_naming_the_toolchain(builds):
+    """Building the package with no clang on the path fails before any
+    artifact, with a message naming clang and wasm-ld and the recorded
+    toolchain. Rejects a package built without its screen module and a
+    failure that leaves the person guessing which tools it wants."""
+    output = builds.parent / "artifacts"
+    env = builds.env | {"PATH": path_without(builds.parent / "no-clang", "clang")}
+    result = subprocess.run(
+        [UV, "build", "--offline", "--no-config", "--python", sys.executable]
+        + ["--wheel", "--out-dir", str(output), str(builds.root)],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    message = f"tray.wasm is built with clang and wasm-ld ({TOOLCHAIN}); not on the path: clang"
+    assert message in result.stderr, result.stderr
+    assert not list(output.glob("*.whl"))
