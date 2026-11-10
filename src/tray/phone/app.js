@@ -585,10 +585,12 @@ async function stopRecording() {
     joining = new Promise((resolve) => { joined = resolve; });
     try {
       const part = await stopAndSave(recording, into);
-      if (part) app.draft.parts.push(part);
-      settleLink();
-      if (part) say(`Recorded ${clock(part.duration)} into the note`);
-      else say("Nothing was recorded", "shown");
+      if (part) {
+        app.draft.parts.push(part);
+        say(settled(`Recorded ${clock(part.duration)} into the note`));
+      } else {
+        say("Nothing was recorded", "shown");
+      }
     } finally {
       joining = null;
       joined();
@@ -724,18 +726,24 @@ const recordingJoins = () => app.recordingInto === "draft" || (app.recording !==
                                                                    linked());
 
 // Settles Link as the composer comes to hold something, turning it on by
-// itself and saying so once, or as it comes to hold nothing, returning it
-// to what was set by hand before.
+// itself, or as it comes to hold nothing, returning it to what was set by
+// hand before. Answers what a screen reader is to hear of it: "Recordings
+// join this note" as it turns on by itself, else "".
 function settleLink() {
   const holds = holding();
-  if (holds === app.draft.holds) return;
+  if (holds === app.draft.holds) return "";
   app.draft.holds = holds;
   const was = linked();
   if (holds) app.draft.auto = true;
   else Object.assign(app.draft, {auto: false, chosen: null});
-  if (holds && !was && linked()) announce("Recordings join this note");
   if (!holds) storeText();
+  return holds && !was && linked() ? "Recordings join this note" : "";
 }
+
+// NEWS of a change to the composer, with what settling Link after it has
+// to say, so a screen reader hears both: "Photo added. Recordings join
+// this note".
+const settled = (news) => [news, settleLink()].filter(Boolean).join(". ");
 
 // Runs CHANGE after the changes before it; resolves to its result, or
 // rejects with its failure.
@@ -757,7 +765,8 @@ function storeText() {
 }
 
 function typed() {
-  settleLink();
+  const link = settleLink();
+  if (link) announce(link);
   render();
   clearTimeout(typing);
   typing = setTimeout(storeText, TYPING);
@@ -801,9 +810,8 @@ async function addPhotos(files) {
     app.host.addImage(image, made.thumb);
     const part = {id: crypto.randomUUID(), kind: "image", ...made.part, image, at: Date.now()};
     app.draft.parts.push(part);
-    settleLink();
     added += 1;
-    say(added === 1 ? "Photo added" : `${added} photos added`);
+    say(settled(added === 1 ? "Photo added" : `${added} photos added`));
     keep(() => queue.addDraftPart(stored(part)));
   }
 }
@@ -811,8 +819,7 @@ async function addPhotos(files) {
 function removePart(index) {
   const [part] = app.draft.parts.splice(index, 1);
   if (!part) return;
-  settleLink();
-  say(part.kind === "image" ? "Photo removed" : "Recording removed");
+  say(settled(part.kind === "image" ? "Photo removed" : "Recording removed"));
   forget(part.image);
   keep(() => queue.removeDraftPart(part.id));
 }

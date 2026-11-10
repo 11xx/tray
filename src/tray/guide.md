@@ -331,7 +331,8 @@ It holds everything that makes a note:
     note, and a stopped recording joins the composer instead of being sent; while it is
     off, a recording is a voice note of its own, sent at once. Turned on while a recording
     runs, it keeps that recording for the note too. As the composer comes to hold anything,
-    text, a photo or a recording, Link turns on by itself, and a screen reader hears so once.
+    text, a photo or a recording, Link turns on by itself, and a screen reader hears so once,
+    with what turned it on, such as "Photo added. Recordings join this note".
     Set by hand, Link stays as set for that note, through a reload too, however much more
     is typed. Once the note is sent or the composer emptied, Link goes back to what it was
     set to by hand before the note. Link's turning on by itself lasts the visit: an app

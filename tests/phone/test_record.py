@@ -453,6 +453,46 @@ def test_the_receipt_says_kept_once_the_upload_fails(phone, trouble):
     assert p.items() == []
 
 
+def test_link_turning_on_with_a_photo_is_said_with_it(phone, tmp_path):
+    """A photo added to an empty composer turns Link on by itself, and the
+    live region then holds both "Photo added" and that recordings join the
+    note. Rejects the Link statement overwritten by the photo's news before
+    a screen reader speaks it."""
+    p = phone()
+    p.open()
+    p.choose("#photo-input", photos(p, tmp_path, 1))
+    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by itself")
+    said = p.browser.evaluate(STATUS)
+    assert "Photo added" in said and "Recordings join this note" in said
+
+
+def test_link_turning_on_with_a_recording_is_said_with_it(phone):
+    """A recording begun into the note, Link turned off by hand while it
+    runs, joins the empty composer as it stops, which turns Link on by
+    itself; the live region then holds both what was recorded and that
+    recordings join the note. Rejects the Link statement overwritten by
+    the recording's news before a screen reader speaks it."""
+    p = phone()
+    p.open()
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by hand")
+    p.press("Start recording into the note")
+    p.browser.wait_for(f"{RECORDING} === 'true'")
+    p.press(LINK)
+    p.browser.wait_for(f"{PRESSED} === 'false'", what="Link off by hand")
+    time.sleep(1.2)
+    p.press("Stop recording into the note")
+    p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording held")
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on by itself")
+    said = p.browser.evaluate(STATUS)
+    assert (
+        said.startswith("Recorded 0:0")
+        and " into the note" in said
+        and "Recordings join this note" in said
+    )
+
+
 # The module under node.
 
 TALLY, ON_TALLY, STEEL, INK_FILL, PAPER = (
