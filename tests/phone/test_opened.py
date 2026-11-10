@@ -359,3 +359,17 @@ def test_a_day_heading_keeps_its_place_over_an_opened_note(node):
     )
     for name in ("Today", "Yesterday"):
         assert node_named(opened, name)["x"] == node_named(folded, name)["x"] > 0
+
+
+def test_a_line_short_of_the_column_by_less_than_a_space_is_not_broken(node):
+    """The opened note's text fills its column: a line whose words fit it
+    stays whole, though the space after its last word would reach past the
+    column's end, as a row's text does. Under the harness's metrics a
+    17 px character is 9.35 px wide, so 39 characters are 364.65 px of the
+    372 px column, and 40, its space included, 374 px. Rejects a line
+    broken a word short because that space was counted against it."""
+    first = " ".join(["word"] * 8)  # 39 characters
+    frame = opened(node, body=first + " and the rest after it")
+    lines = [c for c in commands(frame, TEXT) if c["size"] == 17 and c["h"] == 26]
+    assert lines[0]["text"].strip() == first
+    assert all(c["w"] <= COLUMN for c in lines)
