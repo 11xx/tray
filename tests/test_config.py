@@ -26,6 +26,7 @@ def test_a_missing_config_means_defaults(tmp_path, config_file):
         "discard_hold_ms": 1500,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
+        "instance_label": None,
     }
 
 
@@ -63,6 +64,9 @@ def test_config_values_override_defaults(config_file, monkeypatch, tmp_path):
         ("undo_seconds = 8.5", "undo_seconds"),
         ("discard_hold_ms = 400", "discard_hold_ms"),
         ("discard_hold_ms = 6000", "discard_hold_ms"),
+        ('instance_label = ""', "instance_label"),
+        ('instance_label = "two\\nlines"', "instance_label"),
+        ("instance_label = 1", "instance_label"),
     ],
 )
 def test_invalid_config_is_refused_naming_the_key(config_file, text, key):

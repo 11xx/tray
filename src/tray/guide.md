@@ -123,6 +123,9 @@ given with `tray --config PATH`. Every key is optional:
 - `discard_hold_ms`: how long Record is held to discard the recording running, 1000 to
   5000, default `1500`: nearly four times the 400 ms after which a press stops being a
   tap, so it is never done by accident, and short enough to feel like an answer.
+- `instance_label`: one line the phone app shows in an amber band across the top of its
+  dock, such as `"Test copy: notes here are not kept"`. Unset by default. Set it on a copy
+  of the service run for testing, so its app cannot be mistaken for the real one.
 
 ## Service
 
@@ -166,8 +169,9 @@ every such request is refused, and `tray serve` warns on start.
     `\uXXXX`. A client compares it with the digest of what it sent.
   - Any other manifest is 400. Each part uploads and retries on its own, and a note appears
     whole or not at all.
-- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/4`:
-  `{"schema", "states", "items"}`. Each item has `id`, `created`, `source`, `device`, `hint`,
+- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/5`:
+  `{"schema", "states", "open", "items"}`. `open` counts the open notes in the whole store,
+  whatever the page and the states asked for. Each item has `id`, `created`, `source`, `device`, `hint`,
   `state`, `targets`, `discarded_by`, `note`, `purged`, `first_line` and `parts`, each part
   with `kind`, `blob`, `type`, `size`, `duration`, `width`, `height` and `transcript`. It
   never has a note's text, a transcript's text or a file path.
@@ -198,8 +202,8 @@ every such request is refused, and `tray serve` warns on start.
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
-  `tray-phone-settings/3`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`,
-  and `version`, the service's version.
+  `tray-phone-settings/4`: `bitrate`, `destinations`, `undo_seconds` and `discard_hold_ms`,
+  `version`, the service's version, and `instance_label` when the configuration sets it.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
 
@@ -454,8 +458,8 @@ shape does:
 - `tray-item/3`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`, with
   `device` and `discarded_by`.
 - `tray-list/3`: `tray list --json`, each item as `tray-item/3` without `text`.
-- `tray-recent/4`: `GET /items`, naming the `states` it kept, each item with `device`,
-  `discarded_by` and `purged`.
+- `tray-recent/5`: `GET /items`, naming the `states` it kept and counting the store's
+  `open` notes, each item with `device`, `discarded_by` and `purged`.
 - `tray-note/2`: the manifest `PUT /items/<ID>` takes, with `device`; `tray-note/1`, the
   same without it, is taken too.
 - `tray-device/1`: the body of `POST /items/<ID>/discard` and `/restore`.
@@ -466,9 +470,10 @@ shape does:
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
   `exit`.
 - `tray-transcribe-state/2`: a recording's retry state file.
-- `tray-config/3`: `tray config --json`, with `undo_seconds` and `discard_hold_ms`.
-- `tray-events/1` and `tray-phone-settings/3`: `GET /events` and `GET /settings`, with
-  `version`.
+- `tray-config/4`: `tray config --json`, with `undo_seconds`, `discard_hold_ms` and
+  `instance_label`.
+- `tray-events/1` and `tray-phone-settings/4`: `GET /events` and `GET /settings`, with
+  `version` and, when set, `instance_label`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## Versions

@@ -398,8 +398,8 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
     status, response, data = request(port, "GET", "/items?recent=3")
     assert (status, response["Cache-Control"]) == (200, "no-store")
     recent = json.loads(data)
-    assert list(recent) == ["schema", "states", "items"]
-    assert recent["schema"] == "tray-recent/4"
+    assert list(recent) == ["schema", "states", "open", "items"]
+    assert recent["schema"] == "tray-recent/5"
     assert [row["id"] for row in recent["items"]] == [OTHER, ids[4], ids[3]]
     assert all(list(row) == RECENT_KEYS for row in recent["items"])
     assert recent["items"][2] == {
@@ -455,7 +455,7 @@ def test_settings_give_the_phone_its_bitrate_and_destinations(service):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     assert response["Content-Type"] == "application/json"
     assert json.loads(data) == {
-        "schema": "tray-phone-settings/3",
+        "schema": "tray-phone-settings/4",
         "bitrate": 16000,
         "destinations": ["arc", "été"],
         "undo_seconds": 5,
@@ -465,6 +465,44 @@ def test_settings_give_the_phone_its_bitrate_and_destinations(service):
     assert request(port, "GET", "/settings", login=None)[0] == 403
     _, plain, _ = service()
     assert json.loads(request(plain, "GET", "/settings")[2])["bitrate"] == 24000
+
+
+def test_recent_counts_the_open_notes_of_the_whole_store(service):
+    """GET /items counts the store's open notes, whatever page, states and
+    before it is asked for, so a phone holding one page of the list can say
+    how many notes wait. Rejects a count of the page's rows, of the states
+    asked for, or of every note."""
+    store, port, _ = service()
+    ids = [f"20261108T12000{n}Z-aaaa" for n in range(6)]
+    for n, id in enumerate(ids):
+        put(port, id, f"note {n}")
+    store.triage(ids[1], state="filed", targets=["arc:tray::x.md"])
+    store.triage(ids[4], state="done")
+    expected = sum(item.state == "open" for item in store.scan())
+    assert expected == 4
+    for query in (
+        "recent=2",
+        "recent=100",
+        "recent=1&state=filed",
+        f"recent=2&before={ids[2]}",
+        "recent=5&state=open",
+    ):
+        answer = json.loads(request(port, "GET", f"/items?{query}")[2])
+        assert answer["open"] == expected, query
+
+
+def test_settings_carry_the_instance_label_only_when_set(service):
+    """GET /settings passes instance_label to the phone when the config sets
+    one, and leaves the key out when it does not, so only a test copy shows
+    a band. Rejects a label the phone never learns, and a null or empty
+    label that a real service would send."""
+    label = "Test copy: notes here are not kept"
+    _, port, _ = service(config={**defaults(), "instance_label": label})
+    settings = json.loads(request(port, "GET", "/settings")[2])
+    assert settings["schema"] == "tray-phone-settings/4"
+    assert settings["instance_label"] == label
+    _, plain, _ = service()
+    assert "instance_label" not in json.loads(request(plain, "GET", "/settings")[2])
 
 
 def test_static_files_types_and_headers(service, tmp_path):

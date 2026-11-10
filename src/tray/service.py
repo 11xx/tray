@@ -53,8 +53,8 @@ HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/1"
-RECENT_SCHEMA = "tray-recent/4"
-SETTINGS_SCHEMA = "tray-phone-settings/3"
+RECENT_SCHEMA = "tray-recent/5"
+SETTINGS_SCHEMA = "tray-phone-settings/4"
 DEVICE_SCHEMA = "tray-device/1"
 MAX_DEVICE_BODY = 4096
 # What POST /items/<ID>/<action> does, by its action.
@@ -371,7 +371,8 @@ class Handler(BaseHTTPRequestHandler):
         """The newest items in the states asked for, every state when none
         is, or with before=ID the newest of those created before that item,
         whatever its state: an unknown ID stands for the time it encodes.
-        The answer names the states it holds."""
+        The answer names the states it holds, and counts the open notes in
+        the whole store, which a client that holds one page cannot."""
         params = urllib.parse.parse_qs(query, keep_blank_values=True)
         values = params.get("recent", [str(RECENT_DEFAULT)])
         if (
@@ -389,6 +390,7 @@ class Handler(BaseHTTPRequestHandler):
         states = [state for state in STATES if state in asked]
         items = self.server.store.scan(on_error=self.server.log)
         items.sort(key=lambda item: (item.created, item.id), reverse=True)
+        opened = sum(item.state == "open" for item in items)
         if before is not None:
             [id] = before
             anchor = next((item for item in items if item.id == id), None)
@@ -397,7 +399,13 @@ class Handler(BaseHTTPRequestHandler):
         items = [item for item in items if item.state in states]
         store = self.server.store
         rows = [recent_row(store, item) for item in items[: int(values[0])]]
-        self.send_json(200, {"schema": RECENT_SCHEMA, "states": states, "items": rows})
+        answer = {
+            "schema": RECENT_SCHEMA,
+            "states": states,
+            "open": opened,
+            "items": rows,
+        }
+        self.send_json(200, answer)
 
     def item(self, id):
         if not valid_id(id):
@@ -523,7 +531,7 @@ class Server(ThreadingHTTPServer):
         heartbeat=HEARTBEAT,
     ):
         """config supplies what the phone app reads from GET /settings, with
-        the service's version. The generation's watcher runs while the
+        the service's version and, when set, the instance's label. The generation's watcher runs while the
         server serves; heartbeat is the seconds between an idle event
         stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
@@ -538,6 +546,8 @@ class Server(ThreadingHTTPServer):
             "discard_hold_ms": config["discard_hold_ms"],
             "version": version(),
         }
+        if config.get("instance_label") is not None:
+            self.phone_settings["instance_label"] = config["instance_label"]
         self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker
         self.log = log

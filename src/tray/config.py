@@ -39,6 +39,7 @@ def defaults():
         "discard_hold_ms": 1500,
         "allowed_logins": [],
         "listen": "127.0.0.1:8740",
+        "instance_label": None,
     }
 
 
@@ -88,8 +89,12 @@ CHECKS = {
     ),
     "allowed_logins": (_is_names, "must be a list of logins"),
     "listen": (_is_loopback, "must be a loopback HOST:PORT"),
+    "instance_label": (
+        lambda v: v.strip() != "" and "\n" not in v,
+        "must be one line of text",
+    ),
 }
-STRINGS = ("format", "data_dir", "transcriber", "listen")
+STRINGS = ("format", "data_dir", "transcriber", "listen", "instance_label")
 
 
 def load(path=None):
