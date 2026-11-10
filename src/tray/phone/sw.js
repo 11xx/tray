@@ -1,19 +1,23 @@
-// The service worker: the app shell offline, and uploads through Background
-// Sync.
+// The service worker: the app shell offline, one build at a time, and
+// uploads through Background Sync.
 //
-// Shell files are answered from the cache at once, so the app opens without
-// waiting on the network, and fetched again REFRESH_DELAY later, once the
-// page's own requests have gone, to refresh the cached copy: the service's
-// ETag makes that a round trip with no body while the file is unchanged,
-// and a changed file shows from the next open.
-// A file not yet cached is fetched. A changed file needs no new cache name;
-// VERSION changes only when SHELL does. Nothing else is intercepted or
-// cached: /items, /items/<ID>, /blobs/<hex>, /settings, /readyz and the
-// /events stream always go to the network.
+// Each worker belongs to one build, the version the service writes into
+// VERSION as it serves this file, so the browser sees a new worker for
+// every build. Installing it fetches every file of SHELL past the HTTP
+// cache into a cache named for its version, and checks that each answer
+// names that version in Tray-Version: a file of another build, as when a
+// deploy lands during the download, fails the install, which the browser
+// tries again later. A page is answered from its worker's cache alone, so
+// the files a page runs are all of one build. A new worker waits once
+// installed, until a page asks it to take over (APPLY) or no page runs the
+// build before it; activating, it deletes every other build's cache.
+// A shell file missing from the cache is fetched. Nothing else is
+// intercepted or cached: /sw.js, /items, /items/<ID>, /blobs/<hex>,
+// /settings, /readyz and the /events stream always go to the network.
 
 import {drain} from "./upload.js";
 
-const VERSION = 6;
+const VERSION = "__TRAY_VERSION__";
 const CACHE = `tray-shell-${VERSION}`;
 const SHELL = [
   "/index.html", "/app.css", "/app.js", "/record.js", "/queue.js", "/upload.js", "/id.js",
@@ -26,10 +30,26 @@ const SHELL = [
 // The page's own addresses, all served by index.html.
 const PAGES = new Set(["/", "/index.html", "/share"]);
 const SYNC_TAG = "tray-upload";
-const REFRESH_DELAY = 3000;
+// What a page posts to a waiting worker to have it take over.
+const APPLY = "tray-apply";
+
+async function fetchShell(cache) {
+  await Promise.all(SHELL.map(async (path) => {
+    const response = await fetch(path, {cache: "no-store"});
+    const named = response.headers.get("Tray-Version");
+    if (!response.ok || named !== VERSION) {
+      throw new Error(`${path} answered ${response.status} for ${named ?? "no version"}, not ${VERSION}`);
+    }
+    await cache.put(path, response);
+  }));
+}
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(fetchShell));
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data === APPLY) self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -41,25 +61,12 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
-async function cacheFirst(event, key) {
-  const cache = await caches.open(CACHE);
-  const cached = await cache.match(key);
-  const refresh = async () => {
-    const response = await fetch(event.request);
-    if (response.ok) await cache.put(key, response.clone());
-    return response;
-  };
-  if (cached === undefined) return refresh();
-  const later = new Promise((resolve) => setTimeout(resolve, REFRESH_DELAY));
-  event.waitUntil(later.then(refresh).catch(() => {}));
-  return cached;
-}
-
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
   const key = PAGES.has(url.pathname) ? "/index.html" : url.pathname;
-  if (SHELL.includes(key)) event.respondWith(cacheFirst(event, key));
+  if (!SHELL.includes(key)) return;
+  event.respondWith(caches.match(key, {cacheName: CACHE}).then((cached) => cached ?? fetch(event.request)));
 });
 
 self.addEventListener("sync", (event) => {
