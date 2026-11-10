@@ -26,7 +26,8 @@
 ;; where Emacs has file notification.
 ;;
 ;; The read view shows a note's text, each recording with its transcript
-;; and each photo, inline where Emacs can display it.  `RET' or `f' on a
+;; and each photo, inline where Emacs can display it, a JPEG turned as
+;; its Exif orientation says.  `RET' or `f' on a
 ;; part visits its raw file, `p' plays a recording, `a' opens the note's
 ;; arc target, `e' visits the note's file, `g' refreshes and `q' quits.
 ;;

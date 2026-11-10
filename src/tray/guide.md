@@ -552,7 +552,9 @@ and keeps point on its note; this needs Emacs with file notification, and withou
 list refreshes on `g` alone.
 
 The read view shows the note's text, each recording with its whole transcript, and each
-photo, inline where Emacs can display it and as its file name elsewhere. `n` moves to the
+photo, inline where Emacs can display it and as its file name elsewhere. An inline JPEG
+stands as its Exif orientation says, turned and mirrored, and fits 800 by 600 as shown; a
+photo without the tag, or whose Exif Emacs cannot read, shows as stored. `n` moves to the
 next part, `RET` or `f` on a part visits its raw file, `p` plays a recording, `a` opens the
 note's arc target, `e` visits the note's file, `g` refreshes and `q` quits.
 

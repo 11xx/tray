@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- Emacs's read view shows a photo upright when its camera recorded the turn as a tag rather
+  than in its pixels, as many phones' gallery photos and Settings' Photos at Original keep
+  it: the photo is turned, and mirrored where the tag says so, and still fits the view.
 - The phone's camera offers the phone's own lenses where its browser reaches them, such
   as the ultrawide beside the main lens: a chip for each above Switch cameras, "0.5x" and
   "1x", the one showing filled with the zoom it holds. A tap opens that lens, and pinching
