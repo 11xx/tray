@@ -208,10 +208,10 @@ def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     rect = "getSelection().getRangeAt(0).getBoundingClientRect().top"
     scroller = "document.getElementById('scroller')"
     before, top = p.browser.evaluate(f"[{rect}, {scroller}.scrollTop]")
-    p.browser.evaluate(f"{scroller}.scrollBy(0, -120)")
+    p.browser.evaluate(f"{scroller}.scrollBy(0, -40)")
     frames(p)
     moved = top - p.browser.evaluate(f"{scroller}.scrollTop")
-    assert moved == 120
+    assert moved == 40
     assert p.browser.evaluate(SELECTED) == said
     assert p.browser.evaluate(rect) == pytest.approx(before + moved, abs=1)
     assert word_at(p, "oat")[1] == pytest.approx(y0 + moved, abs=1)

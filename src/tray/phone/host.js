@@ -20,17 +20,18 @@
 // commands it shows change.
 //
 // The dock is drawn on a canvas of its own, fixed to the bottom of the
-// viewport over the content, over the dock's mirror node, which takes its
-// taps through it. While a recording runs it alone redraws, at most once a
-// display frame. Its destinations' row scrolls sideways as its mirror group
-// does, natively: a scroll draws the dock again from its last layout, the
-// row moved by the scroll, and lays nothing out. While the software keyboard is up for the note field the
-// dock and its controls are hidden: typing needs the room, and the field is
-// brought into view above the keyboard. They come back only once the
-// keyboard has gone, never as the field loses focus: a tap elsewhere takes
-// the focus as its pointer goes down, and the keyboard leaves after its
-// click, so a dock shown at the focus's loss would land under the finger
-// and take the tap.
+// viewport over the content, under the dock's mirror node, which takes its
+// taps and holds the note field over the drawing. While a recording runs it
+// alone redraws, at most once a display frame. Its destinations' row
+// scrolls sideways as its mirror group does, natively: a scroll draws the
+// dock again from its last layout, the row moved by the scroll, and lays
+// nothing out. While the software keyboard is up for the note field the
+// dock rides on it, whole, the viewport shrinking under the page, and the
+// module draws its foot for a screen without the system bar. The keyboard
+// counts as up until the viewport grows back, wherever the focus has gone
+// meanwhile, so the dock does not change under a finger as the keyboard
+// leaves. The module draws the note box's focus edge while the field has
+// the focus.
 //
 // The worker draws on canvases of its own and answers each request with
 // bitmaps, which the host shows on bitmap canvases. A request's layout
@@ -77,8 +78,9 @@
 // lays out again in the new palette.
 //
 // Nothing is laid out or drawn at rest. Layout runs when the state, the
-// width or the appearance changes, a control is pressed or activated, or a
-// field's content changes its height.
+// width or the appearance changes, a control is pressed or activated, a
+// field's content changes its height, the note field takes or loses the
+// focus, or the keyboard comes or goes.
 
 import {copyCommands, eachTile, painting, readHashes, readHeader, same} from "./draw.js";
 import {FLAGS, RECENT, ROW_MARKS, STATE_SIZE, appearance, appearanceFlags, writeState} from "./state.js";
@@ -392,7 +394,8 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   const write = () => {
     const shown = windowView();
     look = appearance(view.theme, view.darkStyle, dark.matches);
-    const flags = (view.flags ?? 0) | appearanceFlags(look) | (still.matches ? FLAGS.reducedMotion : 0);
+    const flags = (view.flags ?? 0) | appearanceFlags(look) | (still.matches ? FLAGS.reducedMotion : 0) |
+      (document.activeElement === note ? FLAGS.typing : 0) | (keyboard ? FLAGS.keyboard : 0);
     const size = writeState(memory, kit.kit_state(), {...view, ...shown, flags});
     const now = new Uint32Array(memory.buffer, kit.kit_state(), Math.ceil(size / 4));
     let i = 0;
@@ -740,13 +743,15 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
     const up = height < tallest.height * KEYBOARD && (keyboard || document.activeElement === note);
     if (up === keyboard) return;
     keyboard = up;
-    if (up) {
-      document.body.dataset.keyboard = "up";
-      // The field, and the caret in it, above the keyboard.
-      note.scrollIntoView({block: "nearest"});
-    } else {
-      delete document.body.dataset.keyboard;
-    }
+    if (up) document.body.dataset.keyboard = "up";
+    else delete document.body.dataset.keyboard;
+    restate();
+  }
+
+  // Writes the state again for what the host adds to it, and lays out.
+  function restate() {
+    viewed = true;
+    request(CONTENT);
   }
 
   // Asks for the tiles a scroll or a resize brought near, now, or once the
@@ -779,13 +784,14 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
   }, {passive: true});
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
-  note.addEventListener("focus", checkKeyboard);
+  note.addEventListener("focus", () => {
+    checkKeyboard();
+    restate();
+  });
+  note.addEventListener("blur", restate);
   for (const field of fields) field.addEventListener("input", () => request(0));
   for (const query of [dark, still]) {
-    query.addEventListener("change", () => {
-      viewed = true;
-      request(CONTENT);
-    });
+    query.addEventListener("change", restate);
   }
 
   return {

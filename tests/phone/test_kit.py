@@ -129,90 +129,118 @@ def test_recording_draws_a_timer_and_a_meter(node):
 
 def test_the_note_field_follows_its_content_between_its_least_and_its_most(node):
     """kit_field_content moves the note field's height with its content,
-    held between the field's least and its most: content within the least,
-    or past the most, answers 0 and the next layout keeps the content's
-    generation; content between them answers 1, and the next layout gives
-    the field that height and moves Send, under it, by as much. Rejects a
-    field of fixed height, and one laid out again for content that leaves
-    its height as it was."""
+    held between one line and six: content within the least, or past the
+    most, answers 0 and the next layout keeps the content's generation;
+    content between them answers 1, and the next layout gives the field
+    that height, in the dock, which grows by as much upward: Send, the
+    destinations and Record keep their distance from the dock's foot, and
+    the content's last row scrolls clear of it. Rejects a field of fixed
+    height, one laid out again for content that leaves its height as it
+    was, and a box that grows down into the dock or out of its reach."""
     steps = [{"state": state()}, {"layout": WIDTH}]
-    for height in (60, 140, 400, 900, 0):
+    for height in (20, 84, 400, 900, 0):
         steps += [{"content": [0, height]}, {"layout": WIDTH}]
     first, *rest = run(node, steps)
     answers = [r["shown"] for r in rest[0::2]]
     layouts = [first] + rest[1::2]
     heights = [r["fields"][0][3] for r in layouts]
     generations = [r["content"]["generation"] for r in layouts]
-    sends = [node_named(r, "Send")["y"] for r in layouts]
-    assert answers == [1 if moved else 0 for moved in (False, True, True, False, True)]
-    least, most = heights[0], heights[3]
-    assert heights == [least, least, 140, most, most, least]
-    assert most - least == 48  # the tools' row
+    docks = [r["dock"]["height"] for r in layouts]
+    assert answers == [0, 1, 1, 0, 1]
+    assert heights == [36, 36, 84, 156, 156, 36]
+    assert [d - docks[0] for d in docks] == [h - 36 for h in heights]
     assert generations[1] == generations[0] and generations[4] == generations[3]
-    assert len(set(generations)) == 4
-    assert [s - sends[0] for s in sends] == [h - least for h in heights]
+    for name in ("Send", "arc", "Start recording"):
+        feet = {r["dock"]["height"] - node_named(r, name)["y"] for r in layouts}
+        assert len(feet) == 1, (name, feet)
+    for r in layouts:
+        _, y, _, h = r["fields"][0]
+        box = node_named(r, "Note", role=1)
+        assert box["y"] < y and y + h <= node_named(r, "Send")["y"]
+        assert r["content"]["height"] >= r["dock"]["height"]
 
 
-def test_the_status_line_moves_nothing_and_keeps_undo_apart_from_send(node):
-    """Under the note box, Send ends the row whatever the status line says;
-    a long status, and one that offers Undo, change neither Send's place
-    nor the content's height, and Undo, after the status, keeps at least
-    32 pixels from Send. Rejects a status that pushes the page down, and
-    an Undo close enough to Send for a thumb to take one for the other."""
-    long = "Could not queue: the phone's storage is full, so the note stays here"
-    quiet, said, undo = run(
+def test_the_notice_says_what_happened_and_offers_undo_first(node):
+    """The notice above the dock holds Undo's receipt while Undo is
+    offered, over failed captures' notice: what was sent, in bold, with an
+    Undo button 48 tall; else the failed captures'; else what the app says,
+    an error filled with tally, on up to two lines cut short; else nothing.
+    Each grows the dock upward by its height and the gap, and moves nothing
+    in it. Rejects a status drawn anywhere but the notice, a receipt the
+    failed notice hides, and a notice that pushes the note box or Record."""
+    failed = {"what": "x", "when": "4:12 PM", "state": "conflict", "error": "no"}
+    long = "Could not queue: the phone's storage is full, so the note stays here " * 2
+    calm, receipt, said, error = run(
         node,
         [
             {"state": state()},
             {"layout": WIDTH},
-            {"state": state(status=long, statusError=1)},
+            {"state": state(status="Note queued", flags=2048, queue=[failed])},
             {"layout": WIDTH},
-            {"state": state(status="Note queued", flags=2048)},  # KIT_UNDO
+            {"state": state(status="Undoing")},
+            {"layout": WIDTH},
+            {"state": state(status=long, statusError=1)},
             {"layout": WIDTH},
         ],
     )
-    sends = [node_named(r, "Send") for r in (quiet, said, undo)]
-    assert all((s["x"], s["y"]) == (sends[0]["x"], sends[0]["y"]) for s in sends)
-    assert sends[0]["x"] + sends[0]["w"] == WIDTH - 20  # the page's margin
-    heights = {r["content"]["height"] for r in (quiet, said, undo)}
-    assert len(heights) == 1, heights
-    offer = node_named(undo, "Undo")
-    assert offer["y"] == sends[2]["y"] and offer["h"] >= 48
-    assert sends[2]["x"] - (offer["x"] + offer["w"]) >= 32
-    text = [
-        c
-        for c in said["content"]["commands"]
-        if c["kind"] == 3
-        and c["y"] >= sends[1]["y"]
-        and c["y"] < sends[1]["y"] + 48
-        and c["x"] < sends[1]["x"]
+    undo = node_named(receipt, "Undo")
+    assert undo["role"] == 2 and undo["h"] >= 48
+    assert node_named(receipt, "Note queued")["h"] == 64
+    assert not [n for n in receipt["tree"] if n["name"] == "Retry"]
+    assert "Note queued" in [
+        c["text"] for c in receipt["dock"]["commands"] if c["kind"] == 3
     ]
-    assert text and all(c["x"] + c["w"] <= sends[1]["x"] for c in text)
+    assert node_named(said, "Undoing")["role"] == 7
+    assert not [n for n in said["tree"] if n["name"] == "Undo"]
+    [cut] = [
+        c
+        for c in error["dock"]["commands"]
+        if c["kind"] == 3 and c["text"].startswith("Could")
+    ]
+    assert cut["cut"] == 2 and cut["text"].startswith("Could not queue")
+    rect = node_named(error, long)
+    tally = [
+        c
+        for c in error["dock"]["commands"]
+        if c["kind"] == 1
+        and (c["x"], c["y"], c["w"], c["h"])
+        == (rect["x"], rect["y"], rect["w"], rect["h"])
+    ]
+    assert tally and tally[0]["color"] == 0xC3301FFF
+    for frame in (receipt, said, error):
+        assert frame["dock"]["height"] == calm["dock"]["height"] + 73
+        for name in ("Send", "Start recording"):
+            assert (
+                frame["dock"]["height"] - node_named(frame, name)["y"]
+                == calm["dock"]["height"] - node_named(calm, name)["y"]
+            )
+    assert not [
+        c for c in calm["content"]["commands"] if c["kind"] == 3 and c["text"] == "Undo"
+    ]
 
 
-def test_the_note_field_is_the_gap_the_canvas_leaves(node):
-    """kit_field_rect gives the note field's place in content coordinates:
-    the content's commands, in the same coordinates, draw inside it only
-    the fill and the frame of the box that encloses it whole, and the
-    commands around it come right up to it. Rejects a field rect that the
-    canvas draws text or a control over, or that is not where the layout
-    left room."""
+def test_the_note_field_is_the_gap_the_dock_leaves(node):
+    """kit_field_rect gives the note field's place in dock coordinates: the
+    dock's commands draw inside it only fills and frames that enclose it
+    whole, the dock's and the box's, and the commands around it come right
+    up to it.
+    Rejects a field rect that the dock draws text or a control over, or
+    that is not where the layout left room."""
     [frame] = run(node, [{"state": state()}, {"layout": WIDTH}])
     x, y, w, h = frame["fields"][0]
-    assert w > WIDTH / 2 and h > 96
+    assert w > WIDTH * 0.9 and h == 36
     field = {"x": x, "y": y, "w": w, "h": h}
     commands = [
-        c for c in frame["content"]["commands"] if drawn(c) or c["kind"] == 6
+        c for c in frame["dock"]["commands"] if drawn(c) or c["kind"] == 6
     ]  # and icons
     box = [c for c in commands if overlaps(c, x, y, w, h)]
-    assert sorted(c["kind"] for c in box) == [1, 2], box  # the fill and the frame
+    assert sorted(c["kind"] for c in box) == [1, 1, 2], box  # the fills and the frame
     assert all(inside(field, c) for c in box), box
     commands = [c for c in commands if c not in box]
     column = [c for c in commands if c["x"] < x + w and c["x"] + c["w"] > x]
-    # The content's top edge stands for what is above when nothing is drawn there.
-    above = max((c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y), default=0)
+    above = max(c["y"] + c["h"] for c in column if c["y"] + c["h"] <= y)
     below = min(c["y"] for c in column if c["y"] >= y + h)
-    assert y - above <= 24 and below - (y + h) <= 24
+    assert y - above <= 12 and below - (y + h) <= 12
 
 
 def test_every_control_has_a_named_node(node):
@@ -413,9 +441,10 @@ def test_a_row_measures_each_of_its_lines_once(node):
 
 def test_a_press_redraws_only_its_part(node):
     """kit_press answers the part a pressed control lies in: the dock for
-    Record and a destination, the content for Send and a setting's choice, and the
-    same part again as the pointer comes up; nothing when the press changes
-    nothing. Rejects a press on the dock that lays the content out again."""
+    Record, a destination and Send, the content for a setting's choice, and
+    the same part again as the pointer comes up; nothing when the press
+    changes nothing. Rejects a press on the dock that lays the content out
+    again."""
     records = run(
         node,
         [{"state": state()}, {"layout": WIDTH}]
@@ -427,7 +456,7 @@ def test_a_press_redraws_only_its_part(node):
         + [{"press": ["Recent", True]}],
     )
     shown = [record["shown"] for record in records[1:]]
-    assert shown == [2, 2, 2, 2, 1, 1, 1, 1, 0]
+    assert shown == [2, 2, 2, 2, 2, 2, 1, 1, 0]
 
 
 def drawn_and_mirrored(record):
@@ -482,9 +511,9 @@ def test_kept_sections_lay_out_as_a_fresh_module_does(node):
 
 
 def test_a_change_only_the_dock_shows_leaves_the_content(node):
-    """Picking a destination and starting a recording change the dock and
-    leave the content's commands and generation as they were; a recent
-    row's text, a setting chosen and a press on Send lay the content out again.
+    """Picking a destination, starting a recording, and a press on Send
+    change the dock and leave the content's commands and generation as they
+    were; a recent row's text and a setting chosen lay the content out again.
     The content laid out with the destination picked from the start is the
     same. Rejects laying the content out again for a change it does not
     show, and keeping content a change it shows."""
@@ -521,7 +550,7 @@ def test_a_change_only_the_dock_shows_leaves_the_content(node):
     assert recording["dock"]["commands"] != picked["dock"]["commands"]
     assert edited["content"]["generation"] > recording["content"]["generation"]
     assert settings["content"]["generation"] > edited["content"]["generation"]
-    assert pressed["content"]["generation"] > settings["content"]["generation"]
+    assert pressed["content"]["generation"] == settings["content"]["generation"]
     [fresh] = run(node, [{"state": state(recent=recent, picked=1)}, {"layout": WIDTH}])
     assert fresh["content"]["commands"] == first["content"]["commands"]
 
@@ -824,8 +853,8 @@ def test_a_photo_is_an_image_command_whose_hash_follows_its_handle(node):
     """The composer's photos are image commands naming their thumbnails'
     handles, drawn square in the order they joined, and the tools are icon
     commands; a photo whose thumbnail changes handle changes its command's
-    hash, and so the key of every tile it lies in, while the icons' stay.
-    Rejects thumbnails a tile keeps after their image changed."""
+    hash, and so the dock's drawing, while the icons' stay. Rejects
+    thumbnails the dock keeps after their image changed."""
     photos = [{"kind": "image", "image": 7}, {"kind": "image", "image": 8}]
     first, second = run(
         node,
@@ -836,21 +865,21 @@ def test_a_photo_is_an_image_command_whose_hash_follows_its_handle(node):
             {"layout": WIDTH},
         ],
     )
-    images = [c for c in first["content"]["commands"] if c["kind"] == 7]
+    images = [c for c in first["dock"]["commands"] if c["kind"] == 7]
     assert [c["image"] for c in images] == [7, 8]
-    assert all(c["w"] == c["h"] >= 80 for c in images)
-    icons = [c["icon"] for c in first["content"]["commands"] if c["kind"] == 6]
+    assert all(c["w"] == c["h"] == 48 for c in images)
+    icons = [c["icon"] for c in first["dock"]["commands"] if c["kind"] == 6]
     assert {1, 2, 3, 4} <= set(icons)  # link, photo, camera, remove
 
     def drawn_images(record):
-        return [c for c in record["content"]["commands"] if c["kind"] == 7]
+        return [c for c in record["dock"]["commands"] if c["kind"] == 7]
 
     kept, changed = (c["hash"] for c in drawn_images(first))
     assert [c["image"] for c in drawn_images(second)] == [7, 9]
     now_kept, now_changed = (c["hash"] for c in drawn_images(second))
     assert now_kept == kept and now_changed != changed
     icon_hashes = [
-        [c["hash"] for c in r["content"]["commands"] if c["kind"] == 6]
+        [c["hash"] for c in r["dock"]["commands"] if c["kind"] == 6]
         for r in (first, second)
     ]
     assert icon_hashes[0] == icon_hashes[1]
@@ -889,10 +918,11 @@ def test_recording_shows_no_hold_hint_and_keeps_discard_recording(node, flags):
 
 def test_the_waiting_heading_shows_only_while_something_waits(node):
     """With nothing waiting the content says nothing about the queue and
-    the note field keeps its place when captures come to wait; the queue
-    then lies under its heading, "Waiting to upload", and a failed capture
-    adds the notice above the dock. Rejects a "waiting" line in the default
-    state, and a queue whose coming pushes the composer down."""
+    the note field keeps its place over the dock's foot when captures come
+    to wait; the queue then lies under its heading, "Waiting to upload", and
+    a failed capture adds the notice above the dock. Rejects a "waiting"
+    line in the default state, and a queue whose coming moves the note
+    field."""
     ready = {"what": "buy oat milk", "when": "12:01", "state": "ready"}
     refused = {"what": "x", "when": "12:03", "state": "refused", "error": "too large"}
     idle, one, trouble = run(
@@ -908,7 +938,8 @@ def test_the_waiting_heading_shows_only_while_something_waits(node):
     )
     said = texts_in(idle["content"]["commands"]) + [n["name"] for n in idle["tree"]]
     assert not [t for t in said if "waiting" in t.lower()], said
-    assert one["fields"][0] == idle["fields"][0] == trouble["fields"][0]
+    feet = {r["dock"]["height"] - r["fields"][0][1] for r in (idle, one, trouble)}
+    assert len(feet) == 1, feet
     assert "Waiting to upload" in texts_in(one["content"]["commands"])
     assert node_named(one, "Waiting to upload", role=4)
     assert not [n for n in one["tree"] if "not sent" in n["name"]]

@@ -13,6 +13,7 @@
   --ink: #15241d;
   --quiet: #51625a;
   --rule: #cdd7d1;
+  --steel: #1d6a51;
   --focus: #15241d;
   --selection: rgb(29 106 81 / 0.22);
   background: var(--paper);
@@ -25,6 +26,7 @@
   --ink: #e4eee8;
   --quiet: #a1b5ab;
   --rule: #31443b;
+  --steel: #7ccba8;
   --focus: #f2d34a;
   --selection: rgb(124 203 168 / 0.18);
 }
@@ -64,14 +66,17 @@ html {
 }
 
 /* The layers, bottom to top: the mirror's content nodes, the content's
-   tiles, the native fields, the dock's mirror node, the dock's canvas.
-   The mirror is invisible, so it lies under the canvases, which then cover
-   no element the compositor would have to lift over them; the canvases
-   take no taps, so the mirror's nodes take them through. The dock's node
-   lies over the content's nodes and the fields, so a tap on the dock
-   reaches the dock at any scroll, a field scrolled under it included. A
-   node with keyboard focus, or holding the selection, and the nodes it
-   lies in, rise over the canvases, so its ring or the selection shows. */
+   tiles, the content's native fields, the dock's canvas, the dock's mirror
+   node with the note field in it. The content's mirror is invisible, so it
+   lies under the tiles, which then cover no element the compositor would
+   have to lift over them; the canvases take no taps, so the mirror's nodes
+   take them through. The dock's node, fixed to the viewport, is a layer of
+   its own whatever lies under it: it lies over the dock's drawing, so the
+   note field in it shows, and over the content's nodes and fields, so a
+   tap on the dock reaches the dock at any scroll, a field scrolled under
+   it included. A content node with keyboard focus, or holding the
+   selection, and the nodes it lies in, rise over the tiles, so its ring or
+   the selection shows. */
 #tiles {
   position: absolute;
   inset: 0;
@@ -88,22 +93,16 @@ html {
 }
 
 /* The dock's layer stays at the bottom of the viewport, over the content
-   and the fields, over the dock's mirror node, which takes its taps. */
+   and the fields, under the dock's mirror node, which takes its taps. */
 #dock {
   position: fixed;
   left: 0;
   bottom: 0;
   width: 100%;
   height: 0;
-  z-index: 5;
+  z-index: 4;
   display: block;
   pointer-events: none;
-}
-
-/* While the keyboard is up for the note field, the dock gives way. */
-body[data-keyboard] #dock,
-body[data-keyboard] #tree .dock {
-  display: none;
 }
 
 #tree, #tree * {
@@ -179,10 +178,6 @@ body[data-keyboard] #tree .dock {
   outline-offset: 3px;
 }
 
-#tree .node.dock {
-  z-index: 4;
-}
-
 /* A group whose nodes scroll sideways scrolls them itself, under a finger,
    with no bar and no pull past its ends. */
 #tree .node.scrolls {
@@ -204,8 +199,9 @@ body[data-keyboard] #tree .dock {
   z-index: 3;
 }
 
-#tree .node.dock:focus-visible, #tree .node.dock:has(:focus-visible) {
-  z-index: 6;
+/* The dock's node lies over the dock's drawing whatever its focus. */
+#tree .node.dock {
+  z-index: 5;
 }
 
 /* The fields lie in boxes the module draws, whose fill and frame are
@@ -222,29 +218,23 @@ body[data-keyboard] #tree .dock {
   outline: none;
 }
 
-/* The note field lies in the note box, square paper, and the box's ring
-   in the mirror is its focus ring. Its padding fits whole lines to the
-   box's least and most heights, and keeps the text clear of the open
-   edge the box takes once it holds anything. The tools along the box's foot, and the status line and Send
-   under the box, lie right under the field: brought into view above the
-   keyboard, the field brings them with it. Its text is selectable, though
+/* The note field lies in the note box, square paper, whose focus edge the
+   module draws, under the parts the note holds and over the box's foot.
+   Its padding fits whole lines to its least and most heights, and lands
+   its text on the page's margin, clear of the open edge the box takes once
+   it holds anything. Its caret is steel. Its text is selectable, though
    the box's node, which it lies in, is not. */
 #text {
   user-select: text;
-  padding: 14px 16px 8px 13px;
+  padding: 10px 11px 2px;
   resize: none;
-  scroll-margin-bottom: 112px;
+  caret-color: var(--steel);
 }
 
 /* The box that holds a field lies over the canvases, as the field does. */
 #tree .node:has(> textarea) {
   z-index: 3;
   border-radius: 0;
-}
-
-#tree .node:has(> textarea:focus-visible) {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 #text::placeholder {

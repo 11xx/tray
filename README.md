@@ -52,7 +52,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8740
 
 The phone app's screen is a C module laid out by [Clay](https://github.com/nicbarker/clay) and
 drawn on canvases by a worker, off the page's main thread: the content in tiles that the browser
-scrolls natively with the text box, and the dock on a layer fixed over it. The recent list is
+scrolls natively, and the dock, with the text box in it, on a layer fixed over it. The recent list is
 built only near the viewport, however long it grows. JavaScript keeps the data and does the
 recording, the camera and the uploads; another worker decodes and encodes photos. Every
 colour and size the screen draws with comes from its skin (`phone/ui/skin.h`): what every

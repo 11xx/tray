@@ -13,10 +13,12 @@ export const FLAGS = {
   offline: 64,
   more: 128,
   loadingOlder: 256,
+  typing: 512,
   showHandled: 1024,
   undo: 2048,
   holding: 4096,
   black: 8192,
+  keyboard: 16384,
 };
 export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
 

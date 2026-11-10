@@ -253,37 +253,6 @@ other apps through the share sheet become items.
 
 The screen, top to bottom:
 
-- **The composer**: the note being written. Above the text box are the parts it holds:
-  each recording as a pill with its length, and the photos in a grid, each with a control
-  that takes it out. The text box grows a line at a time as its text needs, by the height
-  of one control at most, and then scrolls; it shrinks again as the text goes, and the
-  rest of the screen moves down and up with it. Along its foot are three tools:
-  - **Link** (a toggle): while it is on, the dock's Record says it records into the note,
-    and a stopped recording joins the composer instead of being sent; while it is off, a
-    recording is a voice note of its own, sent at once. Link turns off after Send.
-  - **Photo**: the phone's picker, for one photo or several, which join the composer.
-  - **Camera**: the camera's viewfinder over the whole screen, the rear camera first, with
-    Close, the shutter and, on a phone with two cameras, Switch. Each photo taken joins the
-    composer. Where the app cannot use the camera, or it is refused, the phone's own camera
-    app takes the photo, and the app says so.
-
-  Under the text box are the status line and, at the end of its row, **Send**, which
-  makes one note of the text and every part, and is ready whenever the composer holds
-  either. The status line says only what the screen does not show otherwise: an error,
-  work under way such as "Undoing", or what Undo would take back. It is cut to the room
-  Send leaves it and keeps that room while blank, so nothing moves when it speaks. A
-  screen reader also hears the routine news the line leaves out, such as "Photo added".
-  The composer is kept on the phone as it changes, so a reload or a closed app finds it as
-  it was.
-
-  After Send, or a recording sent at once, the line offers **Undo** after what it says,
-  well apart from Send, for `undo_seconds`, until the next thing it says. Undo takes the
-  note back: one still waiting on the phone leaves the queue and never reaches the
-  service, and one the service has is discarded there (see This device). Its text and
-  parts come back to the composer, after anything it holds, as anything joining it does,
-  so redoing a note is fixing it and sending it again. Undo needs the service once the service may have the note; when it cannot be
-  reached, Undo says so and the note stays as it is. An upload on its way is let finish
-  first, so a note is never both back in the composer and open on the service.
 - **Recent**, with the number of open notes in the whole store and **Handled** at the end
   of its row.
 - **Waiting to upload**, while anything is: each capture not yet received by the service,
@@ -309,8 +278,8 @@ The screen, top to bottom:
   written. Nothing else on the screen can be selected. A photo opens whole over the screen,
   and Back closes it.
   An open note this phone sent offers **Discard** at the left of that row, which discards
-  it on the service at once, without asking: the status line then offers Undo, which
-  restores it. A note this phone discarded offers **Restore** there, under Handled, while
+  it on the service at once, without asking: the notice above the dock then offers Undo,
+  which restores it. A note this phone discarded offers **Restore** there, under Handled, while
   its recordings and photos are held. An open note from Emacs, a terminal or another phone
   says "Sent from another device" there instead, and notes triaged by `tray triage` offer
   Close alone. Both need the service, and say so when it cannot be reached; neither is
@@ -327,17 +296,47 @@ The screen, top to bottom:
   `2026.11.9`, with a build's commit cut to 7 hex digits. Keys move along a row of choices
   with the arrow keys.
 
-The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls:
+The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls.
+It holds everything that makes a note:
 
-- One notice at a time sits on top of the dock. While any capture failed, a red notice
-  says how many notes were not sent and offers **Retry**, which sends every failed one
-  again; a refused or conflicting note is never retried on its own, so the notice stays
-  until nothing has failed. Offline, a dark line says notes wait on the phone.
+- One notice at a time sits on top of the dock. After Send, or a recording sent at once, a
+  dark notice says what went and offers **Undo** for `undo_seconds`, until the app says
+  something else. Undo takes the note back: one still waiting on the phone leaves the queue
+  and never reaches the service, and one the service has is discarded there (see This
+  device). Its text and parts come back to the composer, after anything it holds, as
+  anything joining it does, so redoing a note is fixing it and sending it again. Undo
+  needs the service once the service may have the note; when it cannot be reached, Undo
+  says so and the note stays as it is. An upload on its way is let finish first, so a note
+  is never both back in the composer and open on the service. Otherwise, while any capture
+  failed, a red notice says how many notes were not sent and offers **Retry**, which sends
+  every failed one again; a refused or conflicting note is never retried on its own, so the
+  notice stays until nothing has failed. Otherwise the notice says what the screen does
+  not show, an error in red or work under way such as "Undoing" in dark; and offline, a
+  thin dark line says notes wait on the phone. A screen reader also hears the routine news
+  the notice leaves out, such as "Photo added".
 - When the configuration sets `instance_label`, an amber band across the top of the dock
   shows it, on one line, and Record says "into the test copy" while Link is off.
+- **The note box**: the note being written, the composer. Above its text are the parts it
+  holds, each recording with its length and each photo's thumbnail, with a cross that takes
+  it out. Once it holds anything it takes a yellow edge. It grows upward a line at a time as
+  its text needs, up to six lines, and then its text scrolls; it shrinks again as the text
+  goes, and the list above stays where it was. Along its foot are three tools and Send:
+  - **Link** (a toggle, green while on): while it is on, Record says it records into the
+    note, and a stopped recording joins the composer instead of being sent; while it is
+    off, a recording is a voice note of its own, sent at once. Link turns off after Send.
+  - **Photo**: the phone's picker, for one photo or several, which join the composer.
+  - **Camera**: the camera's viewfinder over the whole screen, the rear camera first, with
+    Close, the shutter and, on a phone with two cameras, Switch. Each photo taken joins the
+    composer. Where the app cannot use the camera, or it is refused, the phone's own camera
+    app takes the photo, and the app says so.
+  - **Send**, at the end, outlined while the composer is empty and green once it holds
+    anything, makes one note of the text and every part.
+
+  The composer is kept on the phone as it changes, so a reload or a closed app finds it as
+  it was.
 - **For**: one button per `destinations` entry, none picked at first, on one row that
   scrolls sideways when they do not fit; a button the screen's edge cuts shows that more
-  follow. The picked one is the hint of whatever is recorded or typed next; tapping it
+  follow. The picked one, filled dark, is the hint of whatever is recorded or typed next; tapping it
   again clears it. Picking one never reorders the row.
 - **Record**: starts and stops a voice note, showing the elapsed time and the input level.
   It says "into the note" while Link is on; the destination picked shows on its chip, not
@@ -348,10 +347,9 @@ The dock stays at the bottom of the screen, within reach of a thumb, as the rest
   shows without its filling. Keys and screen readers have **Discard recording** for it,
   beside Record while recording.
 
-While the keyboard is up for the text box, the dock steps aside to leave typing the room, and
-comes back once the keyboard has gone, not as the text box loses focus, so a tap on any
-control with the keyboard up acts on that control. The text box, the caret in it, its tools
-and Send stay in view above the keyboard.
+While the keyboard is up for the text box, the whole dock rides on it, Record included,
+and the list keeps what room is left above. The note box shows a thicker edge while its text
+box has the focus. A tap on any control with the keyboard up acts on that control.
 
 The screen is a WebAssembly module (`tray.wasm`, built from the repository's `phone/` by
 `phone/build.sh`) that lays it out and draws it on canvases: the content in tiles that scroll

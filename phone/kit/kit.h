@@ -15,8 +15,9 @@
  * draws it into canvases inside a native scroller, beside the mirror and
  * the native fields, so the browser scrolls all of them together and a
  * scroll costs the module nothing. The dock stays at the bottom of the
- * viewport over the content: the host draws it on a layer of its own, which
- * alone redraws while a recording runs.
+ * viewport over the content, and on the software keyboard while it is up:
+ * the host draws it on a layer of its own, which alone redraws while a
+ * recording runs. A native field may lie in either part.
  *
  * Coordinates are CSS pixels. The content's commands, nodes and field rects
  * are in content coordinates, from the content's top left; the dock's are in
@@ -74,8 +75,8 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   The answer stays valid until the next call of either.
  *
  * kit_tree() -> kit_tree_header *
- *   The accessibility tree of the last layout: the content's nodes, with
- *   the dock's in their place in the reading order.
+ *   The accessibility tree of the last layout: the dock's nodes, which come
+ *   first in the reading order, then the content's.
  *
  * kit_sections() -> kit_sections_header *
  *   The last layout's sections (ui_sections), top to bottom: where each
@@ -83,16 +84,16 @@ KIT_IMPORT(now_ms) double now_ms(void);
  *   place the rows the state block leaves out.
  *
  * kit_field_rect(field) -> float[4]
- *   x, y, width and height of a native field in the last layout, in content
- *   coordinates; all zero while the field is not shown. The content's
- *   commands draw inside it only what encloses it whole, as the fill and
- *   the frame of a box it lies in, and what the field leaves room for, as
- *   a choice's chevron.
+ *   x, y, width and height of a native field in the last layout, in the
+ *   coordinates of the part it lies in, the content's or the dock's; all
+ *   zero while the field is not shown. That part's commands draw inside it
+ *   only what encloses it whole, as the fill and the frame of a box it lies
+ *   in, and what the field leaves room for, as a choice's chevron.
  *
  * kit_field_content(field, height) -> changed
  *   The height the native field FIELD's content takes at the field's
  *   width, its padding included: for a textarea, its scrollHeight while
- *   its own height is none. A field that follows its content
+ *   its own height is none. A dock's field that follows its content
  *   (scene_fit) takes it at the next layout; answers 1 when that changes
  *   the field's height in it, so the host lays out again, else 0. Content
  *   that changes within the field's least height, or past its most, which
@@ -293,7 +294,7 @@ enum kit_control {
     KIT_DO_VIEW = 14,       /* row: the recent row; at: its photo to show full screen */
     KIT_DO_ORIGINALS = 15,  /* row: the photos' size chosen, 0 Smaller, encoded on the
                                phone, 1 Original, kept as taken */
-    KIT_DO_UNDO = 16,       /* undo what the status line says just happened */
+    KIT_DO_UNDO = 16,       /* undo what status says just happened */
     KIT_DO_DISCARD_NOTE = 17, /* row: discard the expanded row's note */
     KIT_DO_RESTORE_NOTE = 18, /* row: reopen the expanded row's discarded note */
     KIT_DO_DROP = 19,       /* stop the recording running and keep nothing of it */
@@ -350,9 +351,11 @@ enum kit_flags {
     KIT_OFFLINE = 64,        /* the service could not be reached for recent */
     KIT_MORE = 128,          /* recent's last page was full, so older items may follow */
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
+    KIT_TYPING = 512,        /* the note field has the focus */
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
-    KIT_UNDO = 2048,         /* the status line offers Undo */
+    KIT_UNDO = 2048,         /* Undo is offered for what status says just happened */
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
+    KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
 };
 
 /* What the expanded row offers to change, in tray_state's offer: its note
@@ -451,7 +454,8 @@ typedef struct tray_state {
     uint32_t bitrate;                          /*   16: bits per second */
     uint32_t destination_count;                /*   20 */
     kit_text destinations[KIT_DESTINATIONS];   /*   24 */
-    kit_text status;                           /*   88: the last thing that happened */
+    kit_text status;                           /*   88: what the screen does not show otherwise,
+                                                          an error or work under way, or empty */
     uint32_t status_error;                     /*   96: 1 when status reports a failure */
     uint32_t queue_count;                      /*  100 */
     kit_queue_row queue[KIT_QUEUE];            /*  104 */
@@ -540,21 +544,21 @@ enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
 
 /* The content for a viewport WIDTH wide is a column of sections, top to
  * bottom, each the viewport's width and as tall as it is. ui_sections
- * answers how many there are for STATE, which the next calls describe.
+ * answers how many there are for STATE, with the dock DOCK tall, laid out
+ * for the same state, which the next calls describe.
  * A section's key is the same for any two states that show it alike, the
  * width and the appearance aside, which the kit adds: a section whose key is
  * one of the last layout's is moved there instead of laid out again. Its
  * row is the recent row its actions name in their low byte, or KIT_NO_ROW;
  * a section moved to another row has its actions renamed to match. Each
  * section is declared into a layout Clay has open, as one element with the
- * id "section". The section that calls scene_dock is the one the dock's
- * controls follow in the reading order. A section's position is the list
+ * id "section". A section's position is the list
  * place its nodes' positions count from, or 0: a section moved to another
  * place has its nodes' positions moved with it, so a row's key need not
  * hold its place in the list. */
 enum { KIT_NO_ROW = 0xffffffffu };
 typedef struct kit_section { uint64_t key; uint32_t row, position; } kit_section;
-uint32_t ui_sections(const tray_state *state, float width);
+uint32_t ui_sections(const tray_state *state, float width, float dock);
 kit_section ui_section_key(uint32_t i);
 void ui_section(uint32_t i);
 /* The dock for a viewport WIDTH wide, declared into a layout of its own. Its
@@ -584,20 +588,16 @@ void scene_in_span(void);
 void scene_position(int32_t node, uint32_t position);
 /* KEY with LENGTH bytes at BYTES folded into it, for a section's key. */
 uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length);
-/* The native field FIELD, labelled NAME, is at element ID of the content: a
- * tree node, so it takes its place in the reading and focus order, and
- * kit_field_rect's answer. */
+/* The native field FIELD, labelled NAME, is at element ID of the part being
+ * declared, the content or the dock: a tree node, so it takes its place in
+ * the reading and focus order, and kit_field_rect's answer. */
 void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id);
-/* The height of the content's native field FIELD that follows its content:
- * the height kit_field_content last reported, LEAST until it reports one,
- * held between LEAST and MOST, for the field's element to take. The
- * section that asks is laid out again whenever that height changes, with
- * nothing in its key for it, so a field grows and shrinks a line at a
- * time with what it holds and moves the sections under it, and content
- * past MOST scrolls inside the field. */
+/* The height of the dock's native field FIELD that follows its content: the
+ * height kit_field_content last reported, LEAST until it reports one, held
+ * between LEAST and MOST, for the field's element to take, so a field
+ * grows and shrinks a line at a time with what it holds and the dock with
+ * it, and content past MOST scrolls inside the field. Elsewhere, LEAST. */
 float scene_fit(uint32_t field, float least, float most);
-/* The dock's nodes come here in the content's reading order. */
-void scene_dock(void);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
 

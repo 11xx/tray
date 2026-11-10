@@ -528,12 +528,12 @@ def test_switch_while_the_camera_starts_takes_the_other_camera(phone):
     assert p.browser.evaluate(LIVE_VIDEO) == 1
 
 
-def test_the_status_line_says_only_what_the_screen_does_not_show(phone, tmp_path):
+def test_the_notice_says_only_what_the_screen_does_not_show(phone, tmp_path):
     """News the screen already shows, Link turned on and a photo added, is
-    announced through the live region but not drawn on the status line;
-    the Undo offer after Send is both, with Undo drawn beside it. Rejects a
-    line that repeats what the composer shows, and a live region that loses
-    what the line leaves out."""
+    announced through the live region but not drawn in the notice above the
+    dock; the Undo offer after Send is both, with Undo drawn beside it.
+    Rejects a notice that repeats what the composer shows, and a live
+    region that loses what the notice leaves out."""
     p = open_phone(phone)
     status = "document.getElementById('status').textContent"
     drawn = "window.__probe.texts.map((t) => t.text)"

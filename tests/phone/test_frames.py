@@ -142,10 +142,10 @@ def open_phone(phone, items=0, long=False, queue=0, destinations=None):
 
 def fling(phone, distance, step=60):
     """A finger dragged DISTANCE pixels up the screen (negative: down),
-    STEP pixels a display frame, and lifted while moving, so the scroller
-    flings on; waits until it holds still."""
+    starting above the dock, STEP pixels a display frame, and lifted while
+    moving, so the scroller flings on; waits until it holds still."""
     browser = phone.browser
-    y = 600 if distance > 0 else 150
+    y = 500 if distance > 0 else 150
     sign = -1 if distance > 0 else 1
     touch = "Input.dispatchTouchEvent"
     browser.call(
@@ -217,26 +217,32 @@ def test_a_fling_draws_only_the_tiles_it_brings_near(phone):
     assert not {where.removeprefix("tile ") for where in drawn} & before
 
 
-def test_the_drawing_moves_with_the_note_field(phone):
+def test_the_drawing_moves_with_a_field_in_the_content(phone):
     """Through a programmatic scroll, read before any frame can run, and
     through each frame of a fling, the canvas that draws the content around
-    the note field keeps its offset from the field: the browser scrolls the
-    two together. Rejects a canvas fixed to the viewport and redrawn a frame
-    later at the new offset."""
+    the microphone's field keeps its offset from the field: the browser
+    scrolls the two together. Rejects a canvas fixed to the viewport and
+    redrawn a frame later at the new offset."""
     p = open_phone(phone, items=12)
+    p.browser.wait_for(
+        "!document.getElementById('mic-choice').hidden", what="the field"
+    )
+    p.browser.evaluate(f"{SCROLLER}.scrollTo(0, {SCROLLER}.scrollHeight)")
+    frames(p, 4)
     offsets = p.browser.evaluate(
         """(() => {
-             const field = document.getElementById('text');
+             const field = document.getElementById('mic-choice');
              const scroller = document.getElementById('scroller');
              const box = field.getBoundingClientRect();
-             const under = [...document.querySelectorAll('canvas')].find((c) => {
+             const under = [...document.querySelectorAll('#tiles canvas')].find((c) => {
                const r = c.getBoundingClientRect();
                return r.top <= box.top && r.bottom >= box.top && r.height > 0;
              });
              const offset = () => under.getBoundingClientRect().top - field.getBoundingClientRect().top;
+             const end = scroller.scrollTop;
              const seen = [offset()];
-             for (const top of [40, 90, 150]) { scroller.scrollTo(0, top); seen.push(offset()); }
-             scroller.scrollTo(0, 0);
+             for (const up of [40, 90, 150]) { scroller.scrollTo(0, end - up); seen.push(offset()); }
+             scroller.scrollTo(0, end);
              window.__offsets = [];
              const watch = () => { window.__offsets.push(offset()); requestAnimationFrame(watch); };
              requestAnimationFrame(watch);
@@ -244,7 +250,7 @@ def test_the_drawing_moves_with_the_note_field(phone):
            })()"""
     )
     assert len(set(offsets)) == 1, offsets
-    fling(p, 240, step=20)
+    fling(p, -240, step=20)
     during = p.browser.evaluate("window.__offsets")
     assert len(during) > 10 and len(set(during)) == 1, set(during)
 
@@ -384,40 +390,13 @@ def dock_shown(phone):
     return shown, buttons
 
 
-def test_the_dock_gives_way_to_the_keyboard(phone):
-    """With the note field focused and the viewport shrunk by a keyboard,
-    the dock's canvas and its controls are hidden and absent from the
-    accessibility tree; when the keyboard goes they come back. Rejects a
-    dock that keeps the room typing needs."""
-    p = open_phone(phone)
-    shown, buttons = dock_shown(p)
-    assert shown == [True, True] and {"Start recording", "arc", "karst"} <= buttons
-    p.browser.evaluate("document.getElementById('text').focus()")
-    emulate(p, KEYBOARD_HEIGHT)
-    p.browser.wait_for(
-        "document.body.dataset.keyboard !== undefined", what="the keyboard"
-    )
-    frames(p)
-    shown, buttons = dock_shown(p)
-    assert shown == [False, False]
-    assert not {"Start recording", "arc", "karst"} & buttons
-    assert "Send" in buttons
-    emulate(p)
-    p.browser.wait_for(
-        "document.body.dataset.keyboard === undefined", what="no keyboard"
-    )
-    frames(p)
-    shown, buttons = dock_shown(p)
-    assert shown == [True, True] and {"Start recording", "arc", "karst"} <= buttons
-
-
 @pytest.mark.parametrize("start", [0, 260])
 def test_the_caret_stays_in_view_above_the_keyboard(phone, start):
-    """With a long note whose caret is at its end, focused from the top of
-    the page or with the field scrolled partly away, the caret's line lies
-    inside the viewport left above the keyboard and under no dock. Rejects
-    the field brought to the top of the page, which leaves its last lines
-    behind the dock."""
+    """With a long note whose caret is at its end, focused with the list at
+    its top or scrolled, the caret's line lies inside the note field and
+    inside the viewport left above the keyboard, which the dock rides on.
+    Rejects a field left under the keyboard, and one whose last lines
+    scroll out of its box."""
     p = open_phone(phone)
     lines = 30
     p.browser.evaluate(
@@ -449,13 +428,14 @@ def test_the_caret_stays_in_view_above_the_keyboard(phone, start):
              const line = parseFloat(style.lineHeight);
              const top = box.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop)
                + ({lines} - 1) * line - field.scrollTop;
-             const dock = document.getElementById('dock');
-             const cover = dock.checkVisibility() ? dock.getBoundingClientRect().top : null;
-             return {{top, bottom: top + line, height: visualViewport.height, cover}};
+             return {{top, bottom: top + line, height: visualViewport.height,
+                      field: [box.top, box.bottom]}};
            }})()"""
     )
     assert caret["top"] >= 0 and caret["bottom"] <= caret["height"], caret
-    assert caret["cover"] is None or caret["bottom"] <= caret["cover"], caret
+    assert caret["field"][0] <= caret["top"] and caret["bottom"] <= caret["field"][1], (
+        caret
+    )
 
 
 def painted_over(phone, element):
@@ -486,16 +466,17 @@ def painted_over(phone, element):
 
 def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
     """Hit-tested past what takes no taps, a recent row lies under the
-    content's tiles and a dock control under the dock's canvas, while the
-    note field shows over them; a row or a dock control with keyboard focus
-    shows over the canvases, and so does its ring. Rejects mirror nodes
-    over the canvases, which the compositor lifts into layers of their own,
-    and a focus ring hidden under them."""
+    content's tiles, while the dock's mirror node, a layer fixed to the
+    viewport of its own, lies over the dock's canvas, with the note field in
+    it; a row with keyboard focus shows over the tiles, and a dock control
+    over the dock, and so does its ring. Rejects content nodes over the
+    tiles, which the compositor lifts into layers of their own, a note field
+    hidden under the dock's drawing, and a focus ring hidden under it."""
     p = open_phone(phone, items=6)
     row = "document.querySelector('#tree ul[aria-label=Recent] > li button')"
     record = control("Start recording")
     assert painted_over(p, row).startswith("CANVAS"), painted_over(p, row)
-    assert painted_over(p, record) == "dock"
+    assert painted_over(p, record).startswith("BUTTON"), painted_over(p, record)
     assert painted_over(p, "document.getElementById('text')") == "text"
     for target in (row, record):
         p.browser.evaluate(f"{target}.focus()")
@@ -515,7 +496,6 @@ def test_the_mirror_lies_under_the_canvases_and_rises_with_focus(phone):
         assert painted_over(p, target).startswith("BUTTON"), painted_over(p, target)
 
 
-SIDEWAYS = 320  # a phone's viewport height held sideways, under its browser bars
 # The dock's controls whose middles a native field lies under: each as
 # [its name, x, y, the element hit-tested there, whether it is that control].
 UNDER_THE_DOCK = """(() => {
@@ -530,32 +510,21 @@ UNDER_THE_DOCK = """(() => {
 })()"""
 
 
-@pytest.mark.parametrize("field", ["mic-choice", "text"])
-def test_a_dock_control_takes_its_tap_over_a_field_under_the_dock(phone, field):
-    """With a native field scrolled under the dock, the microphone picker
-    in the settings, or the note field, each dock control it lies
-    under is what a tap at the control's middle reaches, and a tap there
-    on a destination picks it. Rejects fields stacked over the dock's
-    controls, which take the taps meant for them."""
+def test_a_dock_control_takes_its_tap_over_a_field_under_the_dock(phone):
+    """With the microphone picker in the settings scrolled under the dock,
+    each dock control it lies under is what a tap at the control's middle
+    reaches, and a tap there on a destination picks it. Rejects fields
+    stacked over the dock's controls, which take the taps meant for them."""
+    field = "mic-choice"
     p = open_phone(phone, items=20, destinations=["arc", "karst", "writing"])
-    if field == "mic-choice":
-        p.browser.wait_for("!document.getElementById('mic-choice').hidden")
-    else:
-        # A short viewport, as a phone held sideways, where the note field,
-        # grown to its most by six lines, lies under the dock at the top of
-        # the page.
-        p.browser.evaluate(
-            """(() => { const field = document.getElementById('text');
-                 field.value = 'one\\ntwo\\nthree\\nfour\\nfive\\nsix';
-                 field.dispatchEvent(new Event('input')); })()"""
-        )
-        emulate(p, height=SIDEWAYS)
+    p.browser.wait_for("!document.getElementById('mic-choice').hidden")
     frames(p, 3)
+    # The field's middle brought to the destinations' row.
     top = p.browser.evaluate(
         f"""(() => {{
           const s = {SCROLLER}, f = document.getElementById({field!r}).getBoundingClientRect();
-          const dock = document.getElementById('dock').getBoundingClientRect();
-          s.scrollTop += Math.max(0, f.top - dock.top - 4);
+          const arc = {control("arc")}.getBoundingClientRect();
+          s.scrollTop += f.top + f.height / 2 - (arc.top + arc.height / 2);
           return s.scrollTop;
         }})()"""
     )

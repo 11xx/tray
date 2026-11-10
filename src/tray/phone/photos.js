@@ -4,9 +4,9 @@
 
 import {GRID, GRID_STROKE, ICONS} from "./draw.js";
 
-/** A composer tile's thumbnail's side in pixels, about 100 CSS pixels at a
- *  phone's density of 3.5. */
-export const THUMB = 360;
+/** The side in pixels of a photo's thumbnail among the note box's parts,
+ *  48 CSS pixels at a phone's density of 3.5. */
+export const THUMB = 168;
 
 /** An opened note's photo's thumbnail's longer side in pixels: the whole
  *  photo, which the note shows from 184 CSS pixels wide to its text's

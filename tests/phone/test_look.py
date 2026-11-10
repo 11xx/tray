@@ -64,24 +64,24 @@ def test_an_open_edge_has_its_keyline_in_light_alone(node, appearance):
     keyline where canary needs none."""
     frame = open_edges(node, appearance)
     canary, key = frame["palette"][CANARY], frame["palette"][KEY]
-    rects = commands(frame, RECT)
-    edges = [c for c in rects if c["color"] == canary]
-    assert sorted(c["w"] for c in edges) == [4, 4, 6], edges
-
-    def keyline(edge):
-        return [
-            c
-            for c in rects
-            if c["w"] == 1
-            and c["x"] == edge["x"] + edge["w"]
-            and (c["y"], c["h"]) == (edge["y"], edge["h"])
-        ]
-
+    edges = []
+    for part in ("content", "dock"):
+        rects = commands(frame, RECT, part)
+        for edge in (c for c in rects if c["color"] == canary):
+            keyline = [
+                c
+                for c in rects
+                if c["w"] == 1
+                and c["x"] == edge["x"] + edge["w"]
+                and (c["y"], c["h"]) == (edge["y"], edge["h"])
+            ]
+            edges.append((edge["w"], [c["color"] for c in keyline]))
+    assert sorted(w for w, _ in edges) == [4, 4, 6], edges
     if appearance == "light":
-        assert all([c["color"] for c in keyline(e)] == [key] for e in edges)
+        assert all(keyline == [key] for _, keyline in edges)
     else:
         assert key & 0xFF == 0
-        assert all(keyline(e) == [] for e in edges)
+        assert all(keyline == [] for _, keyline in edges)
 
 
 def test_handled_edges_are_steel_and_a_discarded_one_quiet(node):
@@ -118,19 +118,27 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     microphone = {"x": x, "y": y, "w": w, "h": h}
     filled = [c for c in commands(frame, RECT) if c["color"] == slip and c["w"] > 200]
     papers = [c for c in filled if not inside(c, microphone)]
-    # The note box, the waiting capture and the opened note.
-    assert len(papers) == 3 and all(c["radius"] == 0 for c in papers), papers
+    # The waiting capture and the opened note.
+    assert len(papers) == 2 and all(c["radius"] == 0 for c in papers), papers
     # The microphone's choice, a control on the slip's fill, is a pill.
     assert [c["radius"] for c in filled if c not in papers] == [h / 2]
+    # The note box, in the dock.
     [box] = [n for n in frame["tree"] if n["role"] == 1 and n["name"] == "Note"]
-    assert [b["radius"] for b in commands(frame, BORDER) if inside(b, box)] == [0]
-    images = commands(frame, IMAGE)
+    docked = [
+        c
+        for c in commands(frame, RECT, "dock")
+        if c["color"] == slip and inside(c, box)
+    ]
+    assert docked and docked[0]["radius"] == 0
+    [framing] = [b for b in commands(frame, BORDER, "dock") if b["w"] == box["w"]]
+    assert framing["radius"] == 0
+    images = commands(frame, IMAGE) + commands(frame, IMAGE, "dock")
     assert len(images) == 3 and all(c["radius"] == 0 for c in images)
     for name, part in (
         ("Retry", "dock"),
         ("Discard x", "content"),
         ("Show handled notes", "content"),
-        ("Send", "content"),
+        ("Send", "dock"),
     ):
         control = node_named(frame, name)
         rings = [b for b in commands(frame, BORDER, part) if inside(b, control)]
@@ -142,7 +150,7 @@ def test_paper_is_square_and_controls_are_full_pills(node):
     [
         ("arc", "dock"),
         ("Show handled notes", "content"),
-        ("Send", "content"),
+        ("Send", "dock"),
         ("Retry", "dock"),
         ("Show older items", "content"),
     ],

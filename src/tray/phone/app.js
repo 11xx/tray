@@ -29,8 +29,8 @@
 // the rest. An open note sent from elsewhere says so where Discard would
 // be. Both need the service, and neither queues.
 //
-// After Send, a recording sent at once, or a Discard, the status line
-// offers Undo for the Undo window, until the next message replaces it.
+// After Send, a recording sent at once, or a Discard, the notice above the
+// dock offers Undo for the Undo window, until the next message replaces it.
 // What was sent is kept on the page meanwhile, even once its receipt
 // comes. Undoing a capture still queued takes it out of the queue, while
 // no upload runs, so it never reaches the service; one the service holds,
@@ -102,7 +102,7 @@ const app = {
   settings: {...FALLBACK_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null")},
   // This device's ID, once read.
   device: null,
-  // What Undo would undo while the status line offers it: {kind: "capture",
+  // What Undo would undo while the notice offers it: {kind: "capture",
   // id, content: {text, hint, parts}} or {kind: "discard", id, item}.
   undo: null,
   // While Record is held to discard: {at, for}, when the hold shows, in ms
@@ -358,9 +358,9 @@ function render() {
 }
 
 // Says TEXT in place of anything said before, an Undo offered with it
-// included: to a screen reader always, and on the status line when TONE is
-// "error" or "shown", for what the screen does not show otherwise, such as
-// work under way. News the screen already shows, as a photo added, is
+// included: to a screen reader always, and in the notice above the dock
+// when TONE is "error" or "shown", for what the screen does not show
+// otherwise, such as work under way. News the screen already shows, as a photo added, is
 // left to the screen reader.
 function say(text, tone = "") {
   endUndo();
@@ -374,7 +374,7 @@ function release(undo) {
   for (const part of undo.content?.parts ?? []) forget(part.image);
 }
 
-// Takes Undo off the status line; what it kept goes, unless an undo of it
+// Takes Undo off the notice; what it kept goes, unless an undo of it
 // is under way, which settles what becomes of it.
 function endUndo() {
   const undo = app.undo;

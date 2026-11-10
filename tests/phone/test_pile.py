@@ -384,9 +384,13 @@ def test_the_destinations_lie_on_one_row_that_scrolls(node):
         assert [c["x"] for c in chips] == sorted(c["x"] for c in chips)
         assert chips[-1]["x"] + chips[-1]["w"] > WIDTH
     group = node_named(many, "Destination")
-    assert group["role"] == GROUP and group["flags"] & SCROLLS and group["w"] == WIDTH
+    assert group["role"] == GROUP and group["flags"] & SCROLLS
+    assert (group["x"], group["x"] + group["w"]) == (
+        8,
+        WIDTH,
+    )  # the dock's padding to the edge
     clips = [c for c in many["dock"]["commands"] if c["kind"] == CLIP and c["scrolls"]]
-    assert len(clips) == 1 and clips[0]["w"] == WIDTH
+    assert len(clips) == 1 and (clips[0]["x"], clips[0]["w"]) == (8, WIDTH - 8)
 
 
 # In the page

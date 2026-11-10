@@ -2,6 +2,16 @@
 
 Dated progress, newest first. Each day's bullets summarize changes for people using tray.
 
+## 2026.11.10
+
+- Everything that makes a note on the phone now sits at the bottom of the screen, where a
+  thumb rests: the note box, its parts, Link, Photo, Camera and Send, over the destinations
+  and Record, and the list of notes takes the rest of the screen. The note box grows upward
+  a line at a time to six lines, takes a yellow edge once it holds anything, and Send turns
+  green when there is something to send. While typing, the whole dock rides on the
+  keyboard instead of stepping aside. A picked destination, and Handled while on, are
+  filled dark. Undo, errors and work under way show in the notice above the dock.
+
 ## 2026.11.9
 
 - The phone app's Settings are always there at the end of the page, with no Show or Hide:

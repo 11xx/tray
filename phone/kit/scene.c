@@ -16,9 +16,9 @@ enum {
     MAX_COMMANDS = 4096, /* as many as Clay's render commands for MAX_ELEMENTS */
     DOCK_COMMANDS = 512,
     MAX_NODES = 512,
-    DOCK_NODES = 32,
+    DOCK_NODES = 64,
     SCRATCH = 131072,
-    DOCK_SCRATCH = 4096,
+    DOCK_SCRATCH = 8192,
     MEASURES = 4096, /* a power of two */
     SIZES = 128,
     MAX_LINES = 1024,
@@ -79,9 +79,9 @@ static part dock = {.header = &dock_frame.header, .commands = dock_frame.command
                     .nodes = dock_nodes, .ids = dock_ids, .actions = dock_actions,
                     .max_nodes = DOCK_NODES};
 
-/* A field that follows its content (scene_fit): the height it was given,
- * and the least and the most it may take; height 0 for a field that does
- * not. */
+/* A dock's field that follows its content (scene_fit): the height it was
+ * given, and the least and the most it may take; height 0 for a field that
+ * does not. */
 typedef struct fit { float least, most, height; } fit;
 
 /* The content as laid out: its sections (lay_content below). */
@@ -92,11 +92,9 @@ typedef struct section {
     uint32_t command, commands; /* its ranges in the store */
     uint32_t node, nodes;
     uint32_t text, texts;
-    bool docks_here;
     bool in_span; /* scene_in_span */
     bool field[KIT_FIELDS];
     float fields[KIT_FIELDS][4]; /* in the section */
-    fit fits[KIT_FIELDS];
 } section;
 
 typedef struct store {
@@ -136,8 +134,6 @@ static struct {
     uint32_t error;
     part *at;             /* the layout being declared */
     float width;          /* the last kit_layout's */
-    uint32_t dock_at;     /* the content nodes before the dock's in the reading order */
-    bool docks_here;      /* the section being declared called scene_dock */
     bool in_span;         /* the section being declared called scene_in_span */
     bool spans[MAX_NODES]; /* the section's nodes made by scene_span */
     struct {
@@ -148,10 +144,12 @@ static struct {
     bool docked[MAX_NODES + DOCK_NODES];
     uint32_t string_start;
     Clay_ElementId field_ids[KIT_FIELDS];
-    bool field_shown[KIT_FIELDS];
-    float fields[KIT_FIELDS][4];
+    bool field_shown[KIT_FIELDS]; /* by the section or the dock being declared */
+    float fields[KIT_FIELDS][4];  /* the content's */
+    bool field_docked[KIT_FIELDS]; /* the dock's last layout shows the field */
+    float dock_fields[KIT_FIELDS][4];
     float content[KIT_FIELDS]; /* kit_field_content's heights */
-    fit fits[KIT_FIELDS];      /* the section being declared's */
+    fit fits[KIT_FIELDS];      /* the dock's last layout's */
     uint32_t pressed;
     float room;            /* the width of the layout being declared */
     line_text lines[MAX_LINES]; /* the layout's scene_line texts */
@@ -439,11 +437,11 @@ int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t actio
 }
 
 void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id) {
-    if (field < KIT_FIELDS && scene.at == &content) {
+    if (field < KIT_FIELDS) {
         scene.field_ids[field] = id;
         scene.field_shown[field] = true;
         int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
-        content.nodes[node].key = field;
+        scene.at->nodes[node].key = field;
     }
 }
 
@@ -452,7 +450,7 @@ static float held(float height, float least, float most) {
 }
 
 float scene_fit(uint32_t field, float least, float most) {
-    if (field >= KIT_FIELDS || scene.at != &content) {
+    if (field >= KIT_FIELDS || scene.at != &dock) {
         return least;
     }
     float height = held(scene.content[field], least, most);
@@ -460,19 +458,17 @@ float scene_fit(uint32_t field, float least, float most) {
     return height;
 }
 
-/* Whether a section laid out before would give a field that follows its
- * content another height now. */
-static bool refits(const section *s) {
+/* Whether the dock laid out again would give a field that follows its
+ * content another height. */
+static bool refits(void) {
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
-        const fit *x = &s->fits[f];
+        const fit *x = &scene.fits[f];
         if (x->height > 0 && held(scene.content[f], x->least, x->most) != x->height) {
             return true;
         }
     }
     return false;
 }
-
-void scene_dock(void) { scene.docks_here = true; }
 
 int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id) {
     int32_t n = scene_node(role, 0, -1, 0, name, id);
@@ -502,20 +498,18 @@ uint32_t scene_pressed(void) { return scene.pressed; }
 
 static uint32_t node_hash(const kit_node *n);
 
-/* The tree: the content's nodes up to the dock's place, the dock's, and the
- * rest of the content's, each node's parent renumbered to match. */
+/* The tree: the dock's nodes, then the content's, each content node's
+ * parent renumbered to match. */
 static void tree_merge(void) {
     const store *shown = &stores[shown_store];
-    uint32_t count = shown->node_count;
-    uint32_t at = scene.dock_at <= count ? scene.dock_at : count, n = 0;
+    uint32_t count = shown->node_count, n = 0;
     uint32_t h = 2166136261u;
     for (uint32_t i = 0; i < count + dock.count; i++) {
-        bool docked = i >= at && i < at + dock.count;
-        uint32_t from = docked ? i - at : i < at ? i : i - dock.count;
+        bool docked = i < dock.count;
+        uint32_t from = docked ? i : i - dock.count;
         kit_node node = docked ? dock.nodes[from] : shown->nodes[from];
-        if (node.parent >= 0) {
-            uint32_t parent = (uint32_t)node.parent;
-            node.parent = (int32_t)(docked ? parent + at : parent < at ? parent : parent + dock.count);
+        if (node.parent >= 0 && !docked) {
+            node.parent += (int32_t)dock.count;
         }
         if (docked) {
             node.hash = node_hash(&node);
@@ -724,15 +718,28 @@ static void end(Clay_ElementId root) {
     p->header->generation = ++p->layouts;
 }
 
-/* Lays the dock out. Its strings from kit_layout's layout of it stay, for
- * the tree to name, while kit_dock lays it out again after them. */
+/* Lays the dock out, and keeps the rects of the fields it shows and the
+ * heights it gave those that follow their content. Its strings from
+ * kit_layout's layout of it stay, for the tree to name, while kit_dock lays
+ * it out again after them. */
 static void lay_dock(bool tree) {
     if (tree) {
         dock.kept = 0;
     }
+    __builtin_memset(scene.field_shown, 0, sizeof scene.field_shown);
+    __builtin_memset(scene.fits, 0, sizeof scene.fits);
     begin(&dock, scene.width);
     ui_dock(&state, scene.width);
     end(CLAY_ID("dock"));
+    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
+        Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
+                                                  : (Clay_BoundingBox){0};
+        scene.field_docked[f] = scene.field_shown[f];
+        scene.dock_fields[f][0] = b.x;
+        scene.dock_fields[f][1] = b.y;
+        scene.dock_fields[f][2] = b.width;
+        scene.dock_fields[f][3] = b.height;
+    }
     if (tree) {
         dock.kept = dock.used;
     }
@@ -790,21 +797,16 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
         fail(KIT_ERROR_TREE);
         return NULL;
     }
-    scene.docks_here = false;
     scene.in_span = false;
-    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
-        scene.field_shown[f] = false;
-    }
+    __builtin_memset(scene.field_shown, 0, sizeof scene.field_shown);
     __builtin_memset(scene.spans, 0, sizeof scene.spans);
-    __builtin_memset(scene.fits, 0, sizeof scene.fits);
     begin(&content, to->width);
     ui_section(i);
     end(CLAY_ID("section"));
     section *d = &to->sections[to->count++];
     *d = (section){.key = key.key, .row = key.row, .position = key.position, .top = top,
                    .height = content.header->height, .command = to->header.count,
-                   .node = to->node_count, .text = to->text_used, .docks_here = scene.docks_here,
-                   .in_span = scene.in_span};
+                   .node = to->node_count, .text = to->text_used, .in_span = scene.in_span};
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
                                                   : (Clay_BoundingBox){0};
@@ -813,7 +815,6 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
         d->fields[f][1] = b.y;
         d->fields[f][2] = b.width;
         d->fields[f][3] = b.height;
-        d->fits[f] = scene.fits[f];
     }
     for (uint32_t n = 0; n < content.header->count; n++) {
         if (to->header.count == MAX_COMMANDS) {
@@ -969,7 +970,7 @@ static void join_nodes(store *to) {
 static void lay_content(float width) {
     store *last = &stores[shown_store], *next = &stores[!shown_store];
     const uint32_t *palette = ui_palette(&state);
-    uint32_t count = ui_sections(&state, width);
+    uint32_t count = ui_sections(&state, width, dock.header->height);
     count = count < MAX_SECTIONS ? count : MAX_SECTIONS;
     static kit_section keys[MAX_SECTIONS];
     static int32_t found[MAX_SECTIONS];
@@ -986,7 +987,7 @@ static void lay_content(float width) {
         found[i] = -1;
         for (uint32_t j = 0; width == last->width && j < last->count; j++) {
             uint32_t at = (i + j) % last->count;
-            if (!taken[at] && last->sections[at].key == k && !refits(&last->sections[at])) {
+            if (!taken[at] && last->sections[at].key == k) {
                 found[i] = (int32_t)at;
                 taken[at] = true;
                 break;
@@ -1016,15 +1017,9 @@ static void lay_content(float width) {
     next->header.height = top;
     join_nodes(next);
     shown_store = !shown_store;
-    scene.dock_at = 0;
-    for (uint32_t f = 0; f < KIT_FIELDS; f++) {
-        scene.fields[f][0] = scene.fields[f][1] = scene.fields[f][2] = scene.fields[f][3] = 0;
-    }
+    __builtin_memset(scene.fields, 0, sizeof scene.fields);
     for (uint32_t i = 0; i < next->count; i++) {
         const section *d = &next->sections[i];
-        if (d->docks_here) {
-            scene.dock_at = d->node + d->nodes;
-        }
         for (uint32_t f = 0; f < KIT_FIELDS; f++) {
             if (d->field[f]) {
                 scene.fields[f][0] = d->fields[f][0];
@@ -1075,7 +1070,7 @@ KIT_EXPORT(kit_sections) const kit_sections_header *kit_sections(void) {
 
 KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
     static const float none[4];
-    return field < KIT_FIELDS ? scene.fields[field] : none;
+    return field >= KIT_FIELDS ? none : scene.field_docked[field] ? scene.dock_fields[field] : scene.fields[field];
 }
 
 KIT_EXPORT(kit_field_content) uint32_t kit_field_content(uint32_t field, float height) {
@@ -1083,13 +1078,7 @@ KIT_EXPORT(kit_field_content) uint32_t kit_field_content(uint32_t field, float h
         return 0;
     }
     scene.content[field] = height;
-    const store *shown = &stores[shown_store];
-    for (uint32_t i = 0; i < shown->count; i++) {
-        if (refits(&shown->sections[i])) {
-            return 1;
-        }
-    }
-    return 0;
+    return refits();
 }
 
 KIT_EXPORT(kit_activate) uint32_t kit_activate(uint32_t node) {
