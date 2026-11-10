@@ -78,7 +78,8 @@ export function named(version) {
 }
 
 /** Applies the update ready: the page reloads once the new worker is in
- *  control. False when no update is ready. */
+ *  control, however long the old worker's events hold it back. False when
+ *  no update is ready. */
 export function apply() {
   if (stale) {
     location.reload();

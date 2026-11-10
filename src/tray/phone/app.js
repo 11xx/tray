@@ -89,7 +89,14 @@
 // photo being made, and no upload sending. Until then the notice offers
 // Update, which applies it at once, but never while recording. Either way
 // the draft is stored first, and the reload keeps the visit: the hint label
-// picked and Link turned on by itself.
+// picked and Link turned on by itself. Applying waits until no upload runs
+// and every request the page asked is answered, then starts neither until
+// the reload; it never holds the upload lock while the new worker takes
+// over, as the old worker's Background Sync may be waiting on the lock,
+// and the takeover waits for the old worker's events. An update that does
+// not take over in time stays ready, and is tried again once REAPPLY has
+// passed, at a quiet moment or on a refused page at once; one that takes
+// over later still reloads the page.
 //
 // Every request to the service names this page's build (upload.js's
 // nameBuild). A service whose client gate refuses the build answers the
@@ -149,9 +156,10 @@ const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
 // so a page shown at once would hold one frame for all of them. The next
 // rows wait until the page shows the last.
 const OLDER_STEP = 4;
-// How long a moment stays quiet before an update ready applies, and how
-// long applying it may take before the page gives up on it.
-const QUIET = 2000, APPLYING = 10000;
+// How long a moment stays quiet before an update ready applies, how long
+// applying it may take before the page stops waiting for it, and how long
+// after an apply that failed the page waits before it tries again.
+const QUIET = 2000, APPLYING = 10000, REAPPLY = 10000;
 const $ = (id) => document.getElementById(id);
 
 // A launch's action and shared text are taken once: the address goes back
@@ -584,12 +592,21 @@ nameBuild(updates.running);
 // A request the service refused for this page's build.
 class Refused extends Error {}
 
-// Asks the service for PATH as INIT says, naming this page's build. A
-// refusal of the build marks the page refused, and any other answer under
-// 500 marks it answered again; a 5xx may come from between the phone and
-// the service, and says nothing of the build.
+// The requests asked and not yet answered, and while an update is being
+// applied, what resolves once the page has stopped waiting for it.
+const asking = new Set();
+let applied = null;
+
+// Asks the service for PATH as INIT says, naming this page's build, once
+// no update is being applied (applyUpdate). A refusal of the build marks
+// the page refused, and any other answer under 500 marks it answered
+// again; a 5xx may come from between the phone and the service, and says
+// nothing of the build.
 async function ask(path, init = {}) {
-  const response = await fetch(path, {...init, headers: {...clientHeaders(), ...init.headers}});
+  while (applied) await applied;
+  const request = fetch(path, {...init, headers: {...clientHeaders(), ...init.headers}});
+  asking.add(request);
+  const response = await request.finally(() => asking.delete(request));
   if (response.status === 426) {
     const answer = await response.clone().json().catch(() => null);
     if (answer?.schema === CLIENT_REFUSED) refuse(true);
@@ -760,12 +777,16 @@ function sending(id) {
   else renderQueue();
 }
 
+// Sends what waits in the queue, unless an update is being applied, which
+// the reload would cut off; the new page sends it.
 async function upload({recent = true} = {}) {
-  try {
-    const waiting = await drain(sending);
-    if (waiting === 0 && app.status.error) say("");
-  } catch (error) {
-    say(`Upload failed: ${error.message}`, "error");
+  if (!app.updating) {
+    try {
+      const waiting = await drain(sending);
+      if (waiting === 0 && app.status.error) say("");
+    } catch (error) {
+      say(`Upload failed: ${error.message}`, "error");
+    }
   }
   await Promise.all([renderQueue(), recent && renderRecent()]);
 }
@@ -1594,23 +1615,21 @@ function quiet() {
     !cameraShown() && !photos.viewing() && !photos.working() && !picking && app.sending === null;
 }
 
-// Applies the update ready once the moment has stayed quiet for QUIET:
-// called on every render and every touch, each of which starts the wait
-// again.
-let lull = null;
+// Applies the update ready once the moment has stayed quiet for QUIET, or
+// on a refused page at once: called on every render and every touch, each
+// of which starts the wait again. After an apply that failed, neither
+// tries again before REAPPLY has passed.
+let lull = null, retryAt = 0;
 
 function settleUpdate() {
   clearTimeout(lull);
   lull = null;
   if (!app.update || app.updating) return;
-  if (app.refused) {
-    applyUpdate();
-    return;
-  }
+  const after = Math.max(retryAt - performance.now(), app.refused ? 0 : QUIET);
   lull = setTimeout(() => {
     lull = null;
-    if (quiet()) applyUpdate();
-  }, QUIET);
+    if (app.refused || quiet()) applyUpdate();
+  }, after);
 }
 
 function updateReady() {
@@ -1636,26 +1655,36 @@ function lostUpdate() {
 }
 
 // Applies the update ready, never while recording: the draft stored, the
-// visit kept for the reload, and under the upload lock, held until the
-// page reloads, so no upload is cut off.
+// visit kept for the reload, and once no upload runs and every request
+// asked is answered, none of the page's own starting after (upload, ask):
+// a request the old worker sees as the new one takes over can keep it from
+// ever taking over. An update that does not take over within APPLYING
+// stays ready for the next attempt.
 async function applyUpdate() {
   if (app.updating || app.recording !== null || app.saving) return;
   app.updating = true;
   document.body.dataset.update = "applying";
   say("Updating", "shown");
+  let asked = false, done = () => {};
+  applied = new Promise((resolve) => { done = resolve; });
   try {
     if (typing !== null) storeText();
     await storing;
     sessionStorage.setItem(VISIT_KEY, JSON.stringify({hint: app.hint, auto: app.draft.auto}));
-    await exclusive(() => {
-      if (!updates.apply()) throw new Error("no update is ready");
-      return new Promise((resolve) => setTimeout(resolve, APPLYING));
-    });
+    await exclusive(() => {});
+    await Promise.allSettled(asking);
+    asked = updates.apply();
+    if (!asked) throw new Error("no update is ready");
+    await new Promise((resolve) => setTimeout(resolve, APPLYING));
     throw new Error("the new version did not take over");
   } catch (error) {
     sessionStorage.removeItem(VISIT_KEY);
-    Object.assign(app, {update: false, updating: false, seeking: false});
-    delete document.body.dataset.update;
+    Object.assign(app, {update: asked, updating: false, seeking: false});
+    if (asked) document.body.dataset.update = "ready";
+    else delete document.body.dataset.update;
+    retryAt = performance.now() + REAPPLY;
+    applied = null;
+    done();
     say(`Could not update: ${error.message}`, "error");
   }
 }

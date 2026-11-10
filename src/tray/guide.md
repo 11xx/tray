@@ -677,9 +677,11 @@ held, neither the note field nor Add's field focused or open, no note opened, no
 shown whole, viewfinder or picker open, no photo being prepared and no upload sending.
 Until then the notice offers **Update**, which applies it at once, but never while
 recording. The note being written is stored first, and the hint label picked and Link,
-turned on by itself, stay as they were. A copy of the app older than these updates offers
-no Update: the new build downloads as it opens, and runs once the app has been closed and
-opened again.
+turned on by itself, stay as they were. An upload or a request under way finishes first,
+and the app starts none until the reload. An update that does not take over within ten
+seconds stays ready and is tried again ten seconds later, and reloads the app if it takes
+over meanwhile. A copy of the app older than these updates offers no Update: the new build
+downloads as it opens, and runs once the app has been closed and opened again.
 
 A service whose `min_client` is newer than the app's build refuses the list, notes,
 settings, labels, Discard and Restore (see The client gate). The app then says an update
