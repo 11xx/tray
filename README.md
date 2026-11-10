@@ -63,7 +63,9 @@ appearance shares, and a palette for each of light, dark and black, which Settin
 Dark style pick.
 On an emulated phone, `scripts/phone_perf.py` measures how it scrolls, `scripts/phone_startup.py`
 how fast it opens, `scripts/phone_use.py` its memory and a recording's cost, and
-`scripts/phone_actions.py` what each discrete action costs the main thread. The C sources
+`scripts/phone_actions.py` what each discrete action costs the main thread.
+`scripts/phone_screens.py` draws each of its screens in light, dark and black, over generic notes
+and a clock held still, so a visual change can be compared screen by screen. The C sources
 are in `phone/` (`phone/kit/kit.h` describes the contract with the page). `phone/build.sh`
 builds them into `src/tray/phone/tray.wasm`, which `tray serve` serves from a checkout and Git
 does not track; after changing them, run it again:
