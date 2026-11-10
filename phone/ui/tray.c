@@ -1189,40 +1189,48 @@ static void wrapped(Clay_String text, Clay_TextElementConfig config, float room,
     }
 }
 
-/* Recording K of the expanded row: its length under the wave, then its
- * transcript whole, or what stands in for it. */
-static void transcript(uint32_t k, int32_t item, float room) {
+/* What an opened note's recording says when the service could not
+ * transcribe it. */
+static const Clay_String NOT_TRANSCRIBED = CLAY_STRING_CONST("Not transcribed. The recording is kept.");
+
+/* Recording K of the opened note's COUNT: its label, numbered when there
+ * are several, "Recording 2 of 3, 0:42", over its transcript whole, or
+ * what stands in for it. */
+static void transcript(uint32_t k, uint32_t count, int32_t item, float room) {
     const kit_recording *r = &S->recordings[k];
     Clay_String text = text_of(r->transcript);
     scene_begin_string();
     scene_append_text(CLAY_STRING("Recording"));
-    if (S->recording_count > 1) {
+    if (count > 1) {
         scene_append(" ", 1);
         scene_append_uint(k + 1);
+        scene_append_text(CLAY_STRING(" of "));
+        scene_append_uint(count);
     }
     if (r->duration >= 0) {
         scene_append_text(CLAY_STRING(", "));
         clock_text((uint32_t)r->duration);
     }
     Clay_String head = scene_end_string();
+    bool failed = text.length == 0 && r->state == KIT_TRANSCRIPT_FAILED;
     Clay_String stand_in = text.length > 0                         ? (Clay_String){0}
+                           : failed                               ? NOT_TRANSCRIBED
                            : r->state == KIT_TRANSCRIPT_PENDING ? CLAY_STRING("(transcribing)")
-                           : r->state == KIT_TRANSCRIPT_FAILED  ? CLAY_STRING("(transcription failed)")
                                                                 : CLAY_STRING("(no transcript)");
     Clay_ElementId head_id = CLAY_IDI("recording-head", k), text_id = CLAY_IDI("recording-text", k);
     scene_node(KIT_ROLE_TEXT, 0, item, 0, head, head_id);
     if (stand_in.length > 0) {
         scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in, text_id);
     }
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 6, .padding = {0, 0, 4, 0},
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 4,
                      .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        CLAY({.id = head_id, .layout = {.childGap = 6, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-            icon(KIT_ICON_WAVE, BASE.small_icon, KIT_STEEL);
+        CLAY({.id = head_id, .layout = {.childGap = 7, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+            icon(KIT_ICON_WAVE, BASE.small_icon, KIT_QUIET);
             CLAY_TEXT(head, words(BASE.meta, KIT_BOLD, tone(KIT_QUIET)));
         }
         CLAY({.id = text_id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}}}) {
             if (stand_in.length > 0) {
-                CLAY_TEXT(stand_in, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
+                CLAY_TEXT(stand_in, words(failed ? BASE.meta : BASE.body, failed ? KIT_BOLD : KIT_REGULAR, tone(failed ? KIT_TALLY : KIT_QUIET)));
             } else {
                 wrapped(text, line(BASE.read, KIT_REGULAR, tone(KIT_INK)), room, 12, item, text);
             }
@@ -1230,18 +1238,31 @@ static void transcript(uint32_t k, int32_t item, float room) {
     }
 }
 
-/* The expanded row I's COUNT photos, three across ROOM, each the control
- * that shows it full screen. */
-static void photo_grid(uint32_t i, uint32_t count, int32_t item, float room) {
-    enum { ACROSS = 3, GAP = 8 };
-    float side = (room - (ACROSS - 1) * GAP) / ACROSS;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = GAP, .padding = {0, 0, 4, 0},
-                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        for (uint32_t at = 0; at < count; at += ACROSS) {
-            CLAY({.layout = {.childGap = GAP}}) {
-                for (uint32_t k = at; k < count && k < at + ACROSS; k++) {
+enum { PHOTO_GAP = 4 };
+
+/* The opened row I's COUNT photos, square-cornered and uncropped, each the
+ * control that shows it full screen: one as wide as ROOM, more in two
+ * columns PHOTO_GAP apart, each photo under the shorter column. */
+
+static void photo_columns(uint32_t i, uint32_t count, int32_t item, float room) {
+    uint32_t columns = count > 1 ? 2 : 1;
+    float side = (room - (columns - 1) * PHOTO_GAP) / columns, tall[2] = {0, 0}, h[KIT_PHOTOS];
+    uint8_t column[KIT_PHOTOS];
+    for (uint32_t k = 0; k < count; k++) {
+        h[k] = side * (S->photo_shapes[k] ? S->photo_shapes[k] / 1024.0f : 1);
+        column[k] = tall[1] < tall[0];
+        tall[column[k]] += h[k] + PHOTO_GAP;
+    }
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = PHOTO_GAP,
+                     .padding = {0, 0, 2, 2}}}) {
+        for (uint32_t c = 0; c < columns; c++) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIT(0)}, .childGap = PHOTO_GAP,
+                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                for (uint32_t k = 0; k < count; k++) {
+                    if (column[k] != c) {
+                        continue;
+                    }
                     uint32_t action = KIT_ACTION_AT(KIT_DO_VIEW, i, k);
-                    bool pressed = scene_pressed() == action;
                     scene_begin_string();
                     scene_append_text(CLAY_STRING("Photo "));
                     scene_append_uint(k + 1);
@@ -1249,10 +1270,10 @@ static void photo_grid(uint32_t i, uint32_t count, int32_t item, float room) {
                     scene_append_uint(count);
                     Clay_ElementId id = CLAY_IDI("recent-photo", k);
                     scene_node(KIT_ROLE_BUTTON, 0, item, action, scene_end_string(), id);
-                    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIXED(side)}}}) {
-                        scene_image(S->photos[k], side, side, 0, tone(KIT_RULE));
-                        if (pressed) {
-                            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIXED(side)}},
+                    CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIXED(h[k])}}}) {
+                        scene_image(S->photos[k], side, h[k], 0, tone(KIT_RULE));
+                        if (scene_pressed() == action) {
+                            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(side), CLAY_SIZING_FIXED(h[k])}},
                                   .border = {.color = tone(KIT_INK), .width = CLAY_BORDER_OUTSIDE(3)},
                                   .floating = {.attachTo = CLAY_ATTACH_TO_PARENT}}) {}
                         }
@@ -1263,39 +1284,57 @@ static void photo_grid(uint32_t i, uint32_t count, int32_t item, float room) {
     }
 }
 
-/* What the opened row I offers to change, at the foot of its slip: Discard
- * for this device's open note, quiet as the queue's Discard, since Undo
- * takes it back; Restore, in ink, for a note this device discarded. */
-static void offer(uint32_t i, int32_t item) {
-    if (S->offer != KIT_OFFER_DISCARD && S->offer != KIT_OFFER_RESTORE) {
-        return;
-    }
-    bool restore = S->offer == KIT_OFFER_RESTORE;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 0}}}) {
-        if (restore) {
-            small_button(CLAY_STRING("Restore"), CLAY_STRING("Restore this note"),
-                         KIT_ACTION(KIT_DO_RESTORE_NOTE, i), item, CLAY_ID("restore-note"), true);
-        } else {
-            small_button(CLAY_STRING("Discard"), CLAY_STRING("Discard this note"),
-                         KIT_ACTION(KIT_DO_DISCARD_NOTE, i), item, CLAY_ID("discard-note"), false);
+/* The opened row I's foot row, BASE.touch tall under 8 more above it:
+ * what it offers to change, at the left, Discard for this device's open
+ * note, Restore for one this device discarded, or for a note sent from
+ * elsewhere why it offers neither; and Close, filled with ink, at the
+ * right. */
+static void note_actions(uint32_t i, int32_t item) {
+    Clay_ElementId row = CLAY_ID("note-actions");
+    int32_t group = scene_node(KIT_ROLE_GROUP, 0, item, 0, CLAY_STRING("Actions"), row);
+    CLAY({.id = row, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 8, 0},
+                                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        if (S->offer == KIT_OFFER_DISCARD || S->offer == KIT_OFFER_RESTORE) {
+            bool restore = S->offer == KIT_OFFER_RESTORE;
+            uint32_t action = KIT_ACTION(restore ? KIT_DO_RESTORE_NOTE : KIT_DO_DISCARD_NOTE, i);
+            Clay_ElementId id = restore ? CLAY_ID("restore-note") : CLAY_ID("discard-note");
+            scene_node(KIT_ROLE_BUTTON, 0, group, action,
+                       restore ? CLAY_STRING("Restore this note") : CLAY_STRING("Discard this note"), id);
+            framed(id, CLAY_SIZING_FIT(BASE.touch), pressed_tone(KIT_SLIP, scene_pressed() == action), KIT_QUIET,
+                   restore ? CLAY_STRING("Restore") : CLAY_STRING("Discard"), KIT_BOLD, KIT_INK);
+        } else if (S->offer == KIT_OFFER_ELSEWHERE) {
+            Clay_String said = CLAY_STRING("Sent from another device");
+            Clay_ElementId id = CLAY_ID("elsewhere");
+            scene_node(KIT_ROLE_TEXT, 0, group, 0, said, id);
+            CLAY({.id = id}) {
+                CLAY_TEXT(said, words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
+            }
         }
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0)}}}) {}
+        uint32_t action = KIT_ACTION_AT(KIT_DO_EXPAND, i, 1);
+        Clay_ElementId id = CLAY_ID("close-note");
+        scene_node(KIT_ROLE_BUTTON, 0, group, action, CLAY_STRING("Close"), id);
+        framed(id, CLAY_SIZING_FIT(BASE.touch), scene_pressed() == action ? faded(KIT_INK, 0.8f) : tone(KIT_INK),
+               KIT_INK, CLAY_STRING("Close"), KIT_BOLD, KIT_PAPER);
     }
 }
 
-/* A row opened: a square slip pulled out of the list, its state's edge down
- * its left, with its date and time in full and Hide over the note's whole
- * text, in the reading type, then its details, wrapped. The
- * header is the control that folds it again. The text, each transcript,
- * and the targets and the triage note at the foot can be selected; the
- * targets' and the note's nodes name nothing, as the item's name says
- * them. */
-static void open_row(uint32_t i, int32_t list) {
+/* A row opened: a square slip across the screen, pulled out of the list,
+ * its state's edge down its left. Its head, the date and time in full and
+ * Close's cross, is the control that folds it again. Under it, in the
+ * reading type, the note's whole text, each recording's transcript and
+ * the photos; then its details, wrapped, and the foot row. The text, each
+ * transcript, and the targets and the triage note at the foot can be
+ * selected; the targets' and the note's nodes name nothing, as the item's
+ * name says them. It is kept out of line, as the sections' layout it would
+ * join is large enough that it costs the module a kilobyte there. */
+SHARED static void open_row(uint32_t i, int32_t list) {
     const kit_recent_row *r = &S->recent[i];
     bool placeholder;
     Clay_String first = first_of(r, &placeholder), stamp = text_of(S->stamp), body = text_of(S->body);
     Clay_String note = text_of(r->note), st = text_of(r->state);
     Clay_TextElementConfig meta = line(BASE.meta, KIT_REGULAR, tone(KIT_QUIET));
-    float room = width_now - 2 * BASE.pad - BASE.open_edge - BASE.edge_gap - BASE.slip_right - 2 * BASE.inset;
+    float room = width_now - BASE.open_edge - BASE.edge_gap - BASE.slip_right;
     Clay_ElementId id = CLAY_IDI("recent-item", item_of(i)), head = CLAY_IDI("recent-head", item_of(i));
     Clay_ElementId text = CLAY_IDI("recent-body", item_of(i));
     int32_t item = scene_node(KIT_ROLE_ITEM, 0, list, 0, details_said(r, stamp.length ? stamp : text_of(r->when)), id);
@@ -1313,54 +1352,48 @@ static void open_row(uint32_t i, int32_t list) {
         scene_node(KIT_ROLE_TEXT, 0, item, 0, stand_in, text);
     }
     texts_wrapped = 0;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 10, 10}}}) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 6, 8}}}) {
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                                   .padding = {BASE.open_edge + BASE.edge_gap, BASE.slip_right, 6, 16}},
+                                   .padding = {BASE.open_edge + BASE.edge_gap, BASE.slip_right, 0, 14},
+                                   .layoutDirection = CLAY_TOP_TO_BOTTOM},
               .backgroundColor = tone(KIT_SLIP)}) {
             edge(state_mark(st), BASE.open_edge, 0);
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
-                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.touch + 4)}, .childGap = 12,
-                                             .padding = {BASE.inset, BASE.inset, 0, 0}, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-                      .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_SLIP, 0),
-                      .cornerRadius = CLAY_CORNER_RADIUS(BASE.press_radius)}) {
-                    one_line(stamp.length ? stamp : text_of(r->when), line(BASE.body, KIT_BOLD, tone(KIT_INK)), true);
-                    CLAY_TEXT(CLAY_STRING("Hide"), words(BASE.body, KIT_REGULAR, tone(KIT_STEEL)));
-                }
-                CLAY({.id = text, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
-                                             .padding = {BASE.inset, BASE.inset, 0, 0}, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                    if (stand_in.length > 0) {
-                        CLAY_TEXT(stand_in, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
-                    } else {
-                        if (body.length > 0) {
-                            wrapped(body, line(BASE.read, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
-                        }
-                        for (uint32_t k = 0; k < recordings; k++) {
-                            transcript(k, item, room);
-                        }
-                        if (photos > 0) {
-                            photo_grid(i, photos, item, room);
-                        }
+            CLAY({.id = head, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.open_head)},
+                                         .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
+                  .backgroundColor = pressed ? faded(KIT_RULE, 0.6f) : faded(KIT_SLIP, 0)}) {
+                one_line(stamp.length ? stamp : text_of(r->when), line(BASE.body, KIT_BOLD, tone(KIT_INK)), true);
+                icon(KIT_ICON_REMOVE, BASE.icon, KIT_INK);
+            }
+            CLAY({.id = text, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 12,
+                                         .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                if (stand_in.length > 0) {
+                    CLAY_TEXT(stand_in, words(BASE.body, KIT_REGULAR, tone(KIT_QUIET)));
+                } else {
+                    if (body.length > 0) {
+                        wrapped(body, line(BASE.read, KIT_REGULAR, tone(KIT_INK)), room, 12, item, body);
                     }
-                    if (S->body_state == KIT_BODY_CUT) {
-                        CLAY_TEXT(CLAY_STRING("(the rest is too long to show here)"),
-                                  words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
+                    for (uint32_t k = 0; k < recordings; k++) {
+                        transcript(k, recordings, item, room);
+                    }
+                    if (photos > 0) {
+                        photo_columns(i, photos, item, room);
                     }
                 }
-                CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {BASE.inset, BASE.inset, 10, 10},
-                                 .childGap = 4, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(1)}},
-                          .backgroundColor = tone(KIT_RULE)}) {}
-                    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(6)}}}) {}
-                    meta_line(r, (Clay_String){0});
-                    if (r->targets.length > 0) {
-                        wrapped(targets_said(r), meta, room, 4, item, (Clay_String){0});
-                    }
-                    if (note.length > 0) {
-                        wrapped(note, meta, room, 4, item, (Clay_String){0});
-                    }
-                    offer(i, item);
+                if (S->body_state == KIT_BODY_CUT) {
+                    CLAY_TEXT(CLAY_STRING("(the rest is too long to show here)"),
+                              words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
                 }
+            }
+            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 16, 0},
+                             .childGap = 2, .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+                meta_line(r, (Clay_String){0});
+                if (r->targets.length > 0) {
+                    wrapped(targets_said(r), meta, room, 4, item, (Clay_String){0});
+                }
+                if (note.length > 0) {
+                    wrapped(note, meta, room, 4, item, (Clay_String){0});
+                }
+                note_actions(i, item);
             }
         }
     }
@@ -1488,11 +1521,17 @@ static void recent_head(void) {
  * of its day's. */
 static void recent_row(uint32_t i) {
     const kit_recent_row *r = &S->recent[i];
+    bool open = S->expanded == (int32_t)i;
     if (r->marks & KIT_ROW_DAY) {
-        pile_heading(text_of(r->day), r->marks & KIT_ROW_AFTER_SLIP ? BASE.day_gap : 0, KIT_SPAN,
-                     CLAY_IDI("day", item_of(i)));
+        /* Over the opened row, whose section lies across the screen, the
+         * heading keeps the inset the folded rows' sections give it. */
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                         .padding = {open ? BASE.slip_margin : 0, 0, 0, 0}}}) {
+            pile_heading(text_of(r->day), r->marks & KIT_ROW_AFTER_SLIP ? BASE.day_gap : 0, KIT_SPAN,
+                         CLAY_IDI("day", item_of(i)));
+        }
     }
-    if (S->expanded == (int32_t)i) {
+    if (open) {
         open_row(i, KIT_SPAN);
         return;
     }
@@ -1750,8 +1789,9 @@ kit_section ui_section_key(uint32_t i) {
             }
             key = key_word(key, S->photo_count);
             for (uint32_t k = 0; k < S->photo_count && k < KIT_PHOTOS; k++) {
-                key = key_word(key, S->photos[k]);
+                key = key_word(key_word(key, S->photos[k]), S->photo_shapes[k]);
             }
+            key = key_word(key, scene_pressed() == KIT_ACTION_AT(KIT_DO_EXPAND, row, 1));
             key = key_word(key, pressing(KIT_DO_VIEW) ? scene_pressed() & ~0xffu : 0);
             key = key_word(key_word(key, S->offer), pressing(KIT_DO_DISCARD_NOTE) || pressing(KIT_DO_RESTORE_NOTE));
         }
@@ -1775,10 +1815,12 @@ kit_section ui_section_key(uint32_t i) {
 
 void ui_section(uint32_t i) {
     uint32_t kind = sections.kind[i];
-    /* Above each part of the page, and between the pile's parts: its rows
-     * are inset as slips are. */
+    /* Above each part of the page, and between the pile's parts. */
     uint16_t top = kind == RECENT ? 12 : kind == SETTINGS ? 32 : kind == OLDER ? 4 : 0;
-    uint16_t side = kind == CAPTURE || kind == RECENT ? 0 : kind == ROW ? BASE.slip_margin : BASE.pad;
+    /* Its rows are inset as slips are, but for the opened one, which lies
+     * across the screen. */
+    bool open = kind == ROW && S->expanded == sections.row_of[i];
+    uint16_t side = kind == CAPTURE || kind == RECENT || open ? 0 : kind == ROW ? BASE.slip_margin : BASE.pad;
     uint16_t bottom = kind == SETTINGS ? (uint16_t)sections.below : kind == RECENT ? 4 : 0;
     CLAY({.id = CLAY_ID("section"), .layout = {.sizing = {CLAY_SIZING_FIXED(width_now), CLAY_SIZING_FIT(0)},
                                                .padding = {side, side, top, bottom},

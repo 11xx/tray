@@ -358,8 +358,8 @@ enum kit_flags {
 
 /* What the expanded row offers to change, in tray_state's offer: its note
  * is this device's and open, or this device discarded it and its media is
- * still held. */
-enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2 };
+ * still held; or nothing, as its note is open and was sent from elsewhere. */
+enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2, KIT_OFFER_ELSEWHERE = 3 };
 
 /* The composer's modes and the settings' choices, in tray_state's modes. */
 enum kit_modes {
@@ -486,8 +486,11 @@ typedef struct tray_state {
                                                           the settings when not empty */
     kit_text label;                            /*  14080: the instance's label, shown in a
                                                           band atop the dock when not empty */
-    char pool[KIT_POOL];                       /*  14088 */
-} tray_state;                                  /* 112392 bytes */
+    uint16_t photo_shapes[KIT_PHOTOS];         /*  14088: the expanded row's photos'
+                                                          heights per their widths, in
+                                                          1024ths, 0 for one not known */
+    char pool[KIT_POOL];                       /*  14120 */
+} tray_state;                                  /* 112424 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -518,8 +521,9 @@ KIT_CHECK(hold_for, 14064);
 KIT_CHECK(open_count, 14068);
 KIT_CHECK(version, 14072);
 KIT_CHECK(label, 14080);
-KIT_CHECK(pool, 14088);
-_Static_assert(sizeof(tray_state) == 112392, "tray_state size");
+KIT_CHECK(photo_shapes, 14088);
+KIT_CHECK(pool, 14120);
+_Static_assert(sizeof(tray_state) == 112424, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

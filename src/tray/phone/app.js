@@ -26,7 +26,8 @@
 // This device acts on its own notes alone: an opened row offers Discard
 // when its note is open and this device sent it, and Restore when this
 // device discarded it and its media is still held; the service refuses
-// the rest. Both need the service, and neither queues.
+// the rest. An open note sent from elsewhere says so where Discard would
+// be. Both need the service, and neither queues.
 //
 // After Send, a recording sent at once, or a Discard, the status line
 // offers Undo for the Undo window, until the next message replaces it.
@@ -74,8 +75,9 @@ const DEVICE_SCHEMA = "tray-device/1";
 const TAP = 400;
 // How long typing rests before the draft's text is stored.
 const TYPING = 400;
-// Recent photos' thumbnails kept, at most.
-const THUMBS_KEPT = 48;
+// Recent photos' thumbnails kept, at most: an opened note's every photo,
+// and some of the last opened.
+const THUMBS_KEPT = 24;
 // Recent items to a page, the most the service answers at once, and how
 // long a burst of changes is gathered into one fetch.
 const PAGE = 20, MOST = 100, SETTLE = 150, RECONNECT = 5000;
@@ -139,6 +141,9 @@ const app = {
   bodies: new Map(),
   // Recent photos' thumbnails by blob: the handle, 0 while it is made.
   thumbs: new Map(),
+  // Their photos' heights over their widths by blob, as the thumbnails,
+  // which stand upright, have them.
+  shapes: new Map(),
   loadingBodies: new Set(),
   failedBodies: new Set(),
   generation: null,
@@ -215,21 +220,25 @@ function firstLine(text) {
 const clocks = (durations) => durations.map((seconds) => clock(seconds ?? 0)).join(", ");
 
 // What the expanded row shows of ITEM, the note fetched whole: its text,
-// its recordings with their transcripts, and its photos' blobs.
+// its recordings with their transcripts, and its photos' blobs with their
+// heights over their widths as the service has them, or 0.
 function opened(item) {
   const audio = item.parts.filter((part) => part.kind === "audio");
+  const images = item.parts.filter((part) => part.kind === "image");
   return {
     body: item.text,
     recordings: audio.map((part) => ({transcript: part.transcript_text ?? "", duration: part.duration,
                                       state: part.transcript})),
-    photos: item.parts.filter((part) => part.kind === "image").map((part) => part.blob.replace("sha256:", "")),
+    photos: images.map((part) => part.blob.replace("sha256:", "")),
+    shapes: images.map((part) => (part.width && part.height ? part.height / part.width : 0)),
   };
 }
 
-// What ITEM's opened row offers this device: "discard", "restore" or null.
+// What ITEM's opened row offers this device: "discard", "restore", or
+// null, "elsewhere" for an open note another device or a client sent.
 function offerOf(item) {
   if (!item || app.device === null) return null;
-  if (item.state === "open" && item.device === app.device) return "discard";
+  if (item.state === "open") return item.device === app.device ? "discard" : "elsewhere";
   if (item.state === "discarded" && item.discarded_by === app.device && !item.purged) return "restore";
   return null;
 }
@@ -294,6 +303,7 @@ function view() {
     body: fetched?.body ?? "",
     recordings: fetched?.recordings ?? [],
     photos: (fetched?.photos ?? []).map((blob) => app.thumbs.get(blob) ?? 0),
+    shapes: (fetched?.photos ?? []).map((blob, i) => app.shapes.get(blob) ?? fetched.shapes[i]),
     bodyState: fetched ? "shown" : app.failedBodies.has(app.expanded) ? "failed" : "loading",
     offer: expanded >= 0 ? offerOf(recent[expanded]) : null,
     // Every item; the host makes rows of those it shows, and places them
@@ -1005,7 +1015,9 @@ async function loadThumbs(blobs) {
     app.thumbs.set(blob, 0);
     try {
       const image = photos.handle();
-      app.host.addImage(image, await photos.thumbAt(`/blobs/${blob}`));
+      const thumb = await photos.thumbAt(`/blobs/${blob}`);
+      app.shapes.set(blob, thumb.height / thumb.width);
+      app.host.addImage(image, thumb);
       app.thumbs.set(blob, image);
     } catch {
       app.thumbs.delete(blob);
@@ -1018,6 +1030,7 @@ async function loadThumbs(blobs) {
     if (app.thumbs.size <= THUMBS_KEPT) break;
     if (shown.has(blob) || image === 0) continue;
     app.thumbs.delete(blob);
+    app.shapes.delete(blob);
     forget(image);
   }
 }

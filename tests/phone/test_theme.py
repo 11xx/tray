@@ -77,9 +77,11 @@ PAIRS = [
     ("quiet", "paper", TEXT),  # meta lines, the status line, settings' lines
     ("quiet", "slip", TEXT),  # an opened row's meta, a stand-in, the placeholder
     ("steel", "paper", TEXT),  # Hide and Show
-    ("steel", "slip", TEXT),  # Undo, Hide on an opened row
+    ("steel", "slip", TEXT),  # Undo
     ("on-steel", "steel", TEXT),  # a picked destination or choice, Handled on
     ("tally", "paper", TEXT),  # the status line's failure
+    ("tally", "slip", TEXT),  # a recording not transcribed, in an opened note
+    ("paper", "ink", TEXT),  # Close on an opened note
     ("amber", "slip", TEXT),  # a queue entry's problem
     ("on-amber", "amber", TEXT),  # words on amber
     ("on-tally", "tally", LARGE),  # the timer and Stop while recording
@@ -88,7 +90,7 @@ PAIRS = [
     ("steel", "paper", LARGE),  # a picked control's fill, a filed or done edge
     ("steel", "slip", LARGE),  # Link on, a picked choice in its row
     ("tally", "paper", LARGE),  # the record bar while recording
-    ("ink", "slip", LARGE),  # the tools' and a photo's remove icons
+    ("ink", "slip", LARGE),  # the tools' and a photo's remove icons, Close's fill
     ("quiet", "paper", LARGE),  # icons, outlines and a discarded edge on the page
     ("quiet", "slip", LARGE),  # outlines and a discarded edge on a slip
     ("amber", "paper", LARGE),  # a queue entry's problem edge

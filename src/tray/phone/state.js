@@ -41,7 +41,7 @@ export const ROW_MARKS = {day: 1, afterSlip: 2};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
-const OFFERS = {discard: 1, restore: 2};
+const OFFERS = {discard: 1, restore: 2, elsewhere: 3};
 const BODY_CUT = 3;
 
 export const RECENT = 128; // the most rows of the recent list's window
@@ -55,7 +55,7 @@ const AT = {
   recentBefore: 13580, recentAfter: 13584, modes: 13588, attachmentCount: 13592, attachments: 13596,
   recordingCount: 13852, recordings: 13856, photoCount: 13984, photos: 13988, microphone: 14052,
   offer: 14056, holdAt: 14060, holdFor: 14064, openCount: 14068, version: 14072, label: 14080,
-  pool: 14088,
+  photoShapes: 14088, pool: 14120,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 96, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -66,6 +66,10 @@ const LONG = 160;
 // its BODY allowance; its body takes the rest of the allowance.
 const WHOLE = 2048;
 const RECENT_FREE = new Set(["text", "targets", "note"]);
+// A photo's height over its width, as the state holds it: in 1024ths,
+// within these, so the shape of a panorama or a long screenshot is cut to
+// one a column can hold.
+const SHAPE_LEAST = 1 / 4, SHAPE_MOST = 4;
 const RECENT_WHOLE = new Set(["targets", "note"]);
 
 const encoder = new TextEncoder();
@@ -111,8 +115,10 @@ function itemHash(id) {
  *   expanded, the window's row shown whole or -1, and for it body, stamp,
  *   bodyState ("shown", "loading" or "failed"), recordings: [{transcript,
  *   duration, state}] and photos, its thumbnails' handles, 0 for one not
- *   held yet, and offer, what it offers to change: "discard", "restore" or
- *   none}. Every short detail is written first. The expanded row's
+ *   held yet, with shapes, each photo's height over its width, or 0 for
+ *   one not known, and offer, what it offers to change: "discard",
+ *   "restore", or none, "elsewhere" for an open note another device
+ *   sent}. Every short detail is written first. The expanded row's
  *  targets and note, up to WHOLE bytes each, then its body and its
  *  transcripts take the next BODY bytes; a text cut there is shown as
  *  cut. Free text (a row's words, error, targets and note) is cut to LONG
@@ -209,7 +215,12 @@ export function writeState(memory, address, view) {
   const photos = shown >= 0 ? (view.photos ?? []).slice(0, PHOTOS) : [];
   data.setUint32(AT.recordingCount, recordings.length, true);
   data.setUint32(AT.photoCount, photos.length, true);
-  photos.forEach((handle, i) => data.setUint32(AT.photos + 4 * i, handle ?? 0, true));
+  photos.forEach((handle, i) => {
+    data.setUint32(AT.photos + 4 * i, handle ?? 0, true);
+    const shape = view.shapes?.[i];
+    const held = shape > 0 ? Math.min(SHAPE_MOST, Math.max(SHAPE_LEAST, shape)) : 0;
+    data.setUint16(AT.photoShapes + 2 * i, Math.round(held * 1024), true);
+  });
   const allowance = used + BODY;
   for (const [offset, value] of whole) put(offset, value, WHOLE);
   // The body, then each transcript, in the allowance's room; one cut short

@@ -4,13 +4,14 @@
 // dozen.
 //
 // The page sends {id, file, keep, thumb}, {id, held, thumb} or {id, url,
-// thumb}: FILE a photo to make a part of, kept as it is with KEEP when it
-// is of a type the service takes, else encoded as JPEG at QUALITY with its
-// longer side at most LONGEST; HELD a part's photo, or URL the address of
-// one, of which only the thumbnail is wanted; THUMB the thumbnail's side in
-// pixels. The answer is {id, part, thumb, error}: PART {blob, type, sha256,
-// size, width, height} for a FILE, THUMB a square ImageBitmap cropped from
-// the middle of the decoded photo, ERROR what failed, or null.
+// thumb, whole}: FILE a photo to make a part of, kept as it is with KEEP
+// when it is of a type the service takes, else encoded as JPEG at QUALITY
+// with its longer side at most LONGEST; HELD a part's photo, or URL the
+// address of one, of which only the thumbnail is wanted; THUMB the
+// thumbnail's side in pixels, and with WHOLE its longer side. The answer is {id, part, thumb,
+// error}: PART {blob, type, sha256, size, width, height} for a FILE, THUMB
+// an ImageBitmap of the decoded photo, a square cropped from its middle,
+// or with WHOLE all of it, ERROR what failed, or null.
 //
 // Decoding applies the orientation the photo records, so what is encoded
 // stands upright, and encoding writes only pixels: no EXIF, so no place or
@@ -34,6 +35,14 @@ function thumbnail(bitmap, side) {
                            {resizeWidth: side, resizeHeight: side, resizeQuality: "medium"});
 }
 
+// All of BITMAP, at most SIDE pixels on its longer side.
+function whole(bitmap, side) {
+  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+  return createImageBitmap(bitmap, {resizeWidth: Math.max(1, Math.round(bitmap.width * scale)),
+                                    resizeHeight: Math.max(1, Math.round(bitmap.height * scale)),
+                                    resizeQuality: "medium"});
+}
+
 // BITMAP as a JPEG at most LONGEST pixels on its longer side.
 async function encoded(bitmap) {
   const scale = Math.min(1, LONGEST / Math.max(bitmap.width, bitmap.height));
@@ -49,11 +58,11 @@ async function encoded(bitmap) {
   return {blob, width, height};
 }
 
-async function work({id, file, held, url, keep, thumb}) {
+async function work({id, file, held, url, keep, thumb, whole: all}) {
   const source = file ?? held ?? (await fetched(url));
   const bitmap = await createImageBitmap(source, {imageOrientation: "from-image"});
   try {
-    const small = await thumbnail(bitmap, thumb);
+    const small = await (all ? whole : thumbnail)(bitmap, thumb);
     if (!file) return {id, part: null, thumb: small, error: null};
     const made = keep && KEPT.has(source.type)
       ? {blob: source, width: bitmap.width, height: bitmap.height}

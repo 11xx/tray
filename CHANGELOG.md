@@ -14,6 +14,12 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   tray says what to do. A copy of the service set up for testing can name itself with
   `instance_label`, shown in an amber band on the phone, whose Record then says "into the
   test copy".
+- An opened note on the phone is a slip across the whole screen, headed by its date and
+  a cross that closes it, with a Close button at its foot and Discard or Restore beside it
+  when this phone may change it. A note sent from elsewhere says "Sent from another device"
+  where Discard would be. Several recordings are numbered, "Recording 2 of 3", a recording
+  that could not be transcribed says so and that it is kept, and photos show whole at their
+  own shape, one across the note or several in two columns.
 - The phone app takes on its new look. The page is a deeper grey green, notes are square
   paper with an edge in their state's colour, yellow while open, and the buttons are slimmer
   pills with darker outlines that still take a full finger's tap. In light, the yellow edge

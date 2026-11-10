@@ -297,18 +297,24 @@ The screen, top to bottom:
   its own. A note shows its first line, or what stands in for it, such as "Transcribing",
   "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
   an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
-  "for" its destination. Tapping a note opens
-  it in place to its whole text, each recording's transcript and its photos, with its date
-  and time, destination, state, targets and triage note; tapping its date folds it again,
-  and one note is open at a time. Its text, each transcript, and its targets and triage
-  note can be selected as on any page: a long press selects a word, the phone's handles
-  widen it, and its menu copies or shares it as written. Nothing else on the screen can be
-  selected. A photo opens over the whole screen, and Back closes it.
-  An open note this phone sent offers **Discard**, which discards it on the service at once,
-  without asking: the status line then offers Undo, which restores it. A note this phone
-  discarded offers **Restore**, under Handled, while its recordings and photos are held.
-  Notes from Emacs, a terminal or another phone, and notes triaged by `tray triage`, offer
-  neither. Both need the service, and say so when it cannot be reached; neither is queued.
+  "for" its destination. Tapping a note opens it in place, a slip across the screen with
+  its state's edge, headed by its date and time and a cross. Under the head come its whole text, then each recording, labelled with
+  its length and, when there are several, its number, "Recording 2 of 3, 0:42", over its
+  transcript, or "Not transcribed. The recording is kept." when transcription failed; then
+  its photos, uncropped, one as wide as the text or more in two columns. Its destination,
+  state, targets and triage note follow, and a row with **Close** at the right. The cross,
+  the head and Close fold it again, and one note is open at a time. Its text, each
+  transcript, and its targets and triage note can be selected as on any page: a long press
+  selects a word, the phone's handles widen it, and its menu copies or shares it as
+  written. Nothing else on the screen can be selected. A photo opens whole over the screen,
+  and Back closes it.
+  An open note this phone sent offers **Discard** at the left of that row, which discards
+  it on the service at once, without asking: the status line then offers Undo, which
+  restores it. A note this phone discarded offers **Restore** there, under Handled, while
+  its recordings and photos are held. An open note from Emacs, a terminal or another phone
+  says "Sent from another device" there instead, and notes triaged by `tray triage` offer
+  Close alone. Both need the service, and say so when it cannot be reached; neither is
+  queued.
   **Show older items** follows the list while older notes remain, 20 at a time, as far back
   as they go. **Handled**, beside the heading, is a toggle that adds the filed, done and
   discarded notes to the list; the phone remembers it from one launch to the next. With it

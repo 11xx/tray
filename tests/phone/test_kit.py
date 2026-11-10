@@ -276,6 +276,7 @@ def test_every_control_has_a_named_node(node):
         (2, "a note"),
         (2, "Photo 1 of 2"),
         (2, "Photo 2 of 2"),
+        (2, "Close"),
         (2, "Settings"),
         (3, "Keep original photos"),
         (10, "System"),

@@ -6,7 +6,7 @@ service."""
 import json
 import time
 
-from conftest import control, listed
+from conftest import control, listed, mirrored_text
 from test_composer import (
     LINK,
     RECORDING,
@@ -268,10 +268,11 @@ def test_restore_under_handled_reopens_a_note_this_device_discarded(phone):
 
 
 def test_neither_control_is_offered_on_notes_not_this_devices_to_change(phone):
-    """No Discard on an open note another device sent, or the CLI did, and
-    no Restore on this device's note that triage discarded or filed.
-    Rejects a phone reaching notes it did not send or decisions made
-    elsewhere."""
+    """No Discard on an open note another device sent, or the CLI did, which
+    say instead that they were sent from another device, and no Restore on
+    this device's note that triage discarded or filed, which say nothing of
+    the kind. Rejects a phone reaching notes it did not send or decisions
+    made elsewhere, and a foot row silent on why it offers nothing."""
     p = phone()
     p.open()
     device = p.browser.evaluate(DEVICE)
@@ -284,15 +285,17 @@ def test_neither_control_is_offered_on_notes_not_this_devices_to_change(phone):
     p.press("Show handled notes")
     p.browser.wait_for(f"{listed()} === 4", what="the four notes")
     offered = f"!!({control('Discard this note')} ?? {control('Restore this note')})"
-    for first_line in (
-        "from another phone",
-        "from the terminal",
-        "discarded by triage",
-        "filed by triage",
+    elsewhere = f"{mirrored_text()}.includes('Sent from another device')"
+    for first_line, sent_elsewhere in (
+        ("from another phone", True),
+        ("from the terminal", True),
+        ("discarded by triage", False),
+        ("filed by triage", False),
     ):
         open_row(p, first_line)
         time.sleep(0.3)
         assert not p.browser.evaluate(offered), first_line
+        assert p.browser.evaluate(elsewhere) is sent_elsewhere, first_line
 
 
 def test_holding_record_past_its_length_drops_the_recording(phone):

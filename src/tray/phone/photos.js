@@ -4,9 +4,14 @@
 
 import {GRID, GRID_STROKE, ICONS} from "./draw.js";
 
-/** A thumbnail's side in pixels: a composer tile or an expanded row's photo
- *  at a phone's density, about 100 CSS pixels at 3.5. */
+/** A composer tile's thumbnail's side in pixels, about 100 CSS pixels at a
+ *  phone's density of 3.5. */
 export const THUMB = 360;
+
+/** An opened note's photo's thumbnail's longer side in pixels: the whole
+ *  photo, which the note shows from 184 CSS pixels wide to its text's
+ *  width. */
+export const WHOLE = 720;
 
 let worker = null;
 let asked = 0;
@@ -36,7 +41,7 @@ function ask(message) {
   const id = ++asked;
   return new Promise((resolve, reject) => {
     waiting.set(id, {resolve, reject});
-    encoder().postMessage({...message, id, thumb: THUMB});
+    encoder().postMessage({thumb: THUMB, ...message, id});
   });
 }
 
@@ -50,8 +55,8 @@ export const make = (file, keep) => ask({file, keep});
 /** The thumbnail of a part's photo BLOB. */
 export const thumbOf = async (held) => (await ask({held})).thumb;
 
-/** The thumbnail of the photo at URL. */
-export const thumbAt = async (url) => (await ask({url})).thumb;
+/** The thumbnail of the whole photo at URL, uncropped. */
+export const thumbAt = async (url) => (await ask({url, thumb: WHOLE, whole: true})).thumb;
 
 /** Holds keyboard focus inside DIALOG while it is shown: Tab from its
  *  last control goes to its first, and Shift Tab back. The page under it

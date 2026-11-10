@@ -36,10 +36,10 @@ static const struct skin_base {
     uint16_t stroke;       /* a trace bar's width */
     uint16_t trace;        /* the trace's height */
     uint16_t edge;         /* a note's state edge, down its left side */
-    uint16_t open_edge;    /* an opened note's state edge */
-    uint16_t edge_gap;     /* between an opened note's edge and its content */
-    uint16_t slip_right;
-    uint16_t inset;        /* an opened row's content inside its slip */
+    uint16_t open_edge;    /* an opened note's state edge, down the screen's left */
+    uint16_t edge_gap;     /* between an opened note's edge and its text */
+    uint16_t slip_right;   /* an opened note's text from the screen's right */
+    uint16_t open_head;    /* an opened note's head: its date and Close */
     uint16_t tool;         /* a tool's width; it is touch tall */
     uint16_t tool_gap;
     uint16_t tool_pill;    /* a tool's pill, which shows it on or pressed */
@@ -68,7 +68,7 @@ static const struct skin_base {
 } BASE = {
     .pad = 20, .touch = 48, .pill = 40, .bar = 112, .note = 168, .outline = 1, .press_radius = 12, .dock_top = 14,
     .dock_gap = 12, .dock_bottom = 18, .bar_radius = 24, .pitch = 6, .stroke = 3, .trace = 64, .edge = 4,
-    .open_edge = 6, .edge_gap = 6, .slip_right = 16, .inset = 8, .tool = 56, .tool_gap = 8, .tool_pill = 44,
+    .open_edge = 6, .edge_gap = 14, .slip_right = 20, .open_head = 56, .tool = 56, .tool_gap = 8, .tool_pill = 44,
     .send_gap = 20, .icon = 24, .small_icon = 16, .tile = 80, .tile_gap = 10, .badge = 28, .pill_pad = 14, .fuse = 6,
     .chip_pad = 16, .chip_gap = 8, .for_gap = 12, .slip_margin = 8, .slip_pad = 12, .slip_gap = 2, .day = 28,
     .day_gap = 10, .notice = 64, .notice_gap = 9, .band = 40,
