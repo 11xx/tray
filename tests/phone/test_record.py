@@ -420,6 +420,39 @@ def test_after_send_during_saving_the_composer_shows_what_the_store_holds(phone)
     assert shown == held
 
 
+# Every text the live region has held since the page loaded, in order.
+HEARD = """
+window.__heard = [];
+new MutationObserver(() => window.__heard.push(document.getElementById('status').textContent))
+  .observe(document.getElementById('status'), {childList: true, characterData: true, subtree: true});
+"""
+
+
+@pytest.mark.parametrize("trouble", ["refused", "unreachable"])
+def test_the_receipt_says_kept_once_the_upload_fails(phone, trouble):
+    """A note whose upload fails, the service refusing it for now or the
+    connection lost on the way, turns its receipt from "Note sent" to "Note
+    kept" while Undo still shows, and a screen reader hears both in turn.
+    Rejects a receipt that says "sent" for the whole Undo window because the
+    page reached the service before the note was sent."""
+    p = phone(undo_seconds=60)
+    p.open()
+    p.browser.evaluate(HEARD)
+    if trouble == "refused":
+        p.proxy.fail_puts = True
+    else:
+        p.proxy.drop_puts = True
+    type_note(p, "the spare key")
+    p.press("Send")
+    p.browser.wait_for(
+        f"{DOCK_TEXTS}.includes('Note kept. text') && !!{control('Undo')}",
+        what="the receipt turned to kept",
+    )
+    heard = p.browser.evaluate("window.__heard")
+    assert heard.index("Note sent. text") < heard.index("Note kept. text")
+    assert p.items() == []
+
+
 # The module under node.
 
 TALLY, ON_TALLY, STEEL, INK_FILL, PAPER = (

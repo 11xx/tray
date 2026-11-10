@@ -32,7 +32,9 @@
 // After Send, a recording sent at once, or a Discard, the receipt above
 // the dock names what was sent, what it held and where it went, and offers
 // Undo for the Undo window, until the next message replaces it; then the
-// notice slot holds what it held before, or nothing.
+// notice slot holds what it held before, or nothing. A capture's receipt
+// says "kept" in place of "sent" while the capture waits on the phone, its
+// upload failed or the phone offline.
 // What was sent is kept on the page meanwhile, even once its receipt
 // comes. Undoing a capture still queued takes it out of the queue, while
 // no upload runs, so it never reaches the service; one the service holds,
@@ -115,8 +117,9 @@ const app = {
   // This device's ID, once read.
   device: null,
   // What Undo would undo while the receipt offers it: {kind: "capture",
-  // id, content: {text, hint, parts}} or {kind: "discard", id, item}, with
-  // the receipt's title and meta, and at, when it was offered.
+  // what, id, content: {text, hint, parts}}, WHAT "Note" or "Recording", or
+  // {kind: "discard", id, item}, with the receipt's title and meta, and at,
+  // when it was offered.
   undo: null,
   // While Record is held to discard: {at, for}, when the hold shows, in ms
   // after the recording started, and how long from then it runs.
@@ -249,9 +252,29 @@ function receiptMeta(parts, hint) {
   return [...(held.length ? held : ["text"]), ...(hint ? [`for ${hint}`] : [])].join(", ");
 }
 
-// What a capture's receipt says it was: sent, or kept on the phone while
-// the service cannot be reached.
-const sentOrKept = (what) => `${what} ${app.offline ? "kept" : "sent"}`;
+// The title of the receipt of the capture UNDO: sent, until its upload
+// fails or the phone is offline, and kept while it waits on the phone.
+function captureTitle({what, id}) {
+  const failed = app.entries.some((entry) => entry.id === id && entry.error);
+  return `${what} ${failed || app.offline ? "kept" : "sent"}`;
+}
+
+// Offers Undo of the capture ID, a WHAT of CONTENT, on its receipt.
+function offerCapture(what, id, content) {
+  offerUndo(captureTitle({what, id}), receiptMeta(content.parts, content.hint),
+            {kind: "capture", what, id, content});
+}
+
+// Keeps the receipt of a capture saying what became of it, and tells a
+// screen reader when that changes.
+function followReceipt() {
+  const undo = app.undo;
+  if (undo?.kind !== "capture") return;
+  const title = captureTitle(undo);
+  if (title === undo.title) return;
+  undo.title = title;
+  announce(undo.meta ? `${title}. ${undo.meta}` : title);
+}
 
 // What the expanded row shows of ITEM, the note fetched whole: its text,
 // its recordings with their transcripts, and its photos' blobs with their
@@ -574,8 +597,7 @@ async function stopRecording() {
   }
   const entry = await stopAndSave(recording, into);
   if (entry) {
-    offerUndo(sentOrKept("Recording"), receiptMeta(entry.parts, entry.hint),
-              {kind: "capture", id: entry.id, content: {text: "", hint: entry.hint, parts: entry.parts}});
+    offerCapture("Recording", entry.id, {text: "", hint: entry.hint, parts: entry.parts});
   } else {
     say("Nothing was recorded", "shown");
   }
@@ -859,8 +881,7 @@ async function sendNote() {
   try {
     await store(() => queue.sendDraft({id, text, hint, created: created.toISOString(),
                                        parts: parts.map((part) => part.id), linked: base}));
-    offerUndo(sentOrKept("Note"), receiptMeta(parts, hint),
-              {kind: "capture", id, content: {text, hint, parts, link: {chosen, auto}}});
+    offerCapture("Note", id, {text, hint, parts, link: {chosen, auto}});
     captured();
   } catch (error) {
     // Nothing was queued, and the stored draft is as it was.
@@ -1025,6 +1046,7 @@ async function renderQueue() {
   if (entries.length < entriesKnown) renderRecent();
   entriesKnown = entries.length;
   app.entries = entries;
+  followReceipt();
   render();
 }
 
@@ -1075,6 +1097,7 @@ async function fetchRecent() {
   } catch {
     app.offline = true;
   }
+  followReceipt();
   render();
 }
 

@@ -301,7 +301,8 @@ It holds everything that makes a note:
 
 - One notice at a time sits on top of the dock, over the end of the list, never moving
   the dock. After Send, or a recording sent at once, a dark receipt says what went, "Note
-  sent" or "Recording sent" ("kept" while offline), over what it held and where it went,
+  sent" or "Recording sent", which turns to "kept" while it waits on the phone because its
+  upload failed or the phone is offline, over what it held and where it went,
   such as "0:07, for arc" or "2 photos, for garden", and offers **Undo** for
   `undo_seconds`, until the app says something else; a line along its foot shortens as
   the time runs out, and with reduced motion stays whole until the receipt leaves. Once

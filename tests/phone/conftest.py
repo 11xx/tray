@@ -101,7 +101,8 @@ class Proxy:
     event stream is passed on as it arrives, until either side closes. It
     records each PUT it forwards. With fail_puts it answers PUTs 503 itself,
     as it does PUTs to any path in fail_paths, recording the paths it
-    refused; with tamper it rewrites the digest of each note's receipt. With shape, a
+    refused; with drop_puts it closes each PUT's connection unanswered, as a
+    connection lost on the way does; with tamper it rewrites the digest of each note's receipt. With shape, a
     (seconds, bytes a second) pair, each answer waits a round trip and then
     its turn on one link of that throughput, as a slow network would hold
     it, the service worker's fetches included."""
@@ -114,6 +115,7 @@ class Proxy:
         self.fail_puts = False
         self.fail_paths = set()
         self.refused = []
+        self.drop_puts = False
         self.tamper = False
         self.shape = None
         self.link = threading.Lock()
@@ -154,6 +156,9 @@ class Proxy:
             def forward(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else None
+                if self.command == "PUT" and proxy.drop_puts:
+                    self.close_connection = True
+                    return
                 failing = proxy.fail_puts or self.path in proxy.fail_paths
                 if self.command == "PUT" and failing:
                     proxy.refused.append(self.path)
