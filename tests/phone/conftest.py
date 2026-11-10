@@ -107,7 +107,8 @@ class Proxy:
     connection lost on the way does; with tamper it rewrites the digest of each note's receipt. With shape, a
     (seconds, bytes a second) pair, each answer waits a round trip and then
     its turn on one link of that throughput, as a slow network would hold
-    it, the service worker's fetches included."""
+    it, the service worker's fetches included. With before, each request
+    calls it with its method and path before it goes on."""
 
     def __init__(self, upstream):
         self.upstream = upstream
@@ -120,6 +121,7 @@ class Proxy:
         self.drop_puts = False
         self.tamper = False
         self.shape = None
+        self.before = None
         self.link = threading.Lock()
         self.link_free = 0.0
 
@@ -156,6 +158,8 @@ class Proxy:
                 self.forward()
 
             def forward(self):
+                if proxy.before is not None:
+                    proxy.before(self.command, self.path)
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else None
                 if self.command == "PUT" and proxy.drop_puts:
