@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<!-- The page never zooms: a pinch or a double tap on it is the app's.
+     Chrome's "Force enable zoom" setting still zooms it for a person who
+     needs it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#e7ece8">
 <script>
 // The appearance before the first paint, as state.js's appearance resolves
