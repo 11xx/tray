@@ -18,8 +18,10 @@ own. The store holds generic notes: texts, recordings with transcripts,
 photos the script draws, and three hint labels, arc, karst and garden.
 The page reads a clock the script holds still at 4:05 PM on Tuesday,
 November 10, 2026, in UTC and the en-US locale, and moves only when a
-screen moves it, so a recording's length, the receipt's line and the hold's
-line are where each screen puts them. The screens:
+screen moves it, so a recording's length is where each screen puts it. The
+receipt's line and the hold's line run on the page's compositor, on the
+browser's own clock, so a screen that shows one stops its run where the
+held clock puts it. The screens:
 
 - home: the pile at rest, six open notes under Today and Yesterday, one of
   them a recording still being transcribed;
@@ -675,6 +677,17 @@ class Screen:
         window."""
         self.wait(f"!!{control('Undo')}", what="the receipt")
         self.advance(share * UNDO_SECONDS * 1000)
+        self.stop_lines(share)
+
+    def stop_lines(self, share):
+        """Stops each progress line's run SHARE of the way through, as the
+        held clock has it."""
+        self.wait("document.querySelector('#dock .line') !== null", what="a line")
+        self.evaluate(
+            "document.querySelectorAll('#dock .line > div').forEach((run) =>"
+            " run.getAnimations().forEach((a) => {"
+            f" a.pause(); a.currentTime = {share} * a.effect.getTiming().duration; }}))"
+        )
 
     def receipt_gone(self):
         """Waits for the receipt, and for it to leave as its Undo window
@@ -787,6 +800,7 @@ def record_held_to_discard(s):
     # HOLD_MS after it, on the page's timers.
     time.sleep(TAP_MS / 1000 + 0.3)
     s.set_clock(down + TAP_MS + (HOLD_MS - TAP_MS) / 2)
+    s.stop_lines(1 / 2)
 
 
 def just_sent(s):
