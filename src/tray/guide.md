@@ -248,7 +248,7 @@ The units run with the systemd user manager's environment, so set `data_dir` and
 The service serves the phone app at its tailnet address. Open it in Chrome on the phone and
 install it ("Install app"); Chrome makes it a real app. Its icon is a white slip with a
 yellow edge, leaning in a tray, on green. Long-pressing the icon offers **Record**, which
-starts recording at once, and **Type**, which opens the text box. Text and links shared from
+starts recording at once a voice note of its own, whatever the composer holds, and **Type**, which opens the text box. Text and links shared from
 other apps through the share sheet become items.
 
 The screen, top to bottom:
@@ -299,9 +299,14 @@ The screen, top to bottom:
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls.
 It holds everything that makes a note:
 
-- One notice at a time sits on top of the dock. After Send, or a recording sent at once, a
-  dark notice says what went and offers **Undo** for `undo_seconds`, until the app says
-  something else. Undo takes the note back: one still waiting on the phone leaves the queue
+- One notice at a time sits on top of the dock, over the end of the list, never moving
+  the dock. After Send, or a recording sent at once, a dark receipt says what went, "Note
+  sent" or "Recording sent" ("kept" while offline), over what it held and where it went,
+  such as "0:07, for arc" or "2 photos, for garden", and offers **Undo** for
+  `undo_seconds`, until the app says something else; a line along its foot shortens as
+  the time runs out, and with reduced motion stays whole until the receipt leaves. Once
+  Undo has gone the slot holds the next notice there is, or nothing. Undo takes the note
+  back: one still waiting on the phone leaves the queue
   and never reaches the service, and one the service has is discarded there (see This
   device). Its text and parts come back to the composer, after anything it holds, as
   anything joining it does, so redoing a note is fixing it and sending it again. Undo
@@ -323,7 +328,13 @@ It holds everything that makes a note:
   goes, and the list above stays where it was. Along its foot are three tools and Send:
   - **Link** (a toggle, green while on): while it is on, Record says it records into the
     note, and a stopped recording joins the composer instead of being sent; while it is
-    off, a recording is a voice note of its own, sent at once. Link turns off after Send.
+    off, a recording is a voice note of its own, sent at once. Turned on while a recording
+    runs, it keeps that recording for the note too. As the composer comes to hold anything,
+    text, a photo or a recording, Link turns on by itself, and a screen reader hears so once.
+    Set by hand, Link stays as set for that note, through a reload too, however much more
+    is typed. Once the note is sent or the composer emptied, Link goes back to what it was
+    set to by hand before the note. Link's turning on by itself lasts the visit: an app
+    opened again with a note still in the composer shows Link as set by hand.
   - **Photo**: the phone's picker, for one photo or several, which join the composer.
   - **Camera**: the camera's viewfinder over the whole screen, the rear camera first, with
     Close, the shutter and, on a phone with two cameras, Switch. Each photo taken joins the
@@ -338,10 +349,13 @@ It holds everything that makes a note:
   scrolls sideways when they do not fit; a button the screen's edge cuts shows that more
   follow. The picked one, filled dark, is the hint of whatever is recorded or typed next; tapping it
   again clears it. Picking one never reorders the row.
-- **Record**: starts and stops a voice note, showing the elapsed time and the input level.
-  It says "into the note" while Link is on; the destination picked shows on its chip, not
-  on Record. While recording, holding Record discards: held past a tap, it shows the hold
-  filling along its foot and says what holding on and letting go do; held for
+- **Record**: a wide green button that keeps its place and size whatever it shows. It
+  starts a voice note; it says "into the note" under its name while Link is on; the
+  destination picked shows on its chip, not on Record. While recording it turns red in
+  place: its dot squares off into a stop mark, beside the elapsed time over "Tap to send,
+  hold to discard" ("Tap to add" while the recording joins the note), with the input level
+  at its right end; a tap stops it. Holding Record discards: held past a tap, it says
+  what holding on and letting go do over a line filling along its foot; held for
   `discard_hold_ms`, it stops and keeps nothing of the recording, neither sent nor joined
   to the composer. Let go sooner, it goes on recording. With reduced motion the hold
   shows without its filling. Keys and screen readers have **Discard recording** for it,

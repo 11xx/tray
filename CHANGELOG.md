@@ -15,6 +15,18 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   green when there is something to send. While typing, the whole dock rides on the
   keyboard instead of stepping aside. A picked destination, and Handled while on, are
   filled dark. Undo, errors and work under way show in the notice above the dock.
+- Record on the phone is one wide button that stays put: recording turns it red in place,
+  with a stop mark, the time over "Tap to send, hold to discard" and the input level at its
+  end, and holding it to discard fills a line along its foot. After a send a dark receipt
+  above the dock says what went and where, such as "Recording sent, 0:07, for arc", with
+  Undo and a line that shortens as Undo's time runs out; it then leaves for good, where a
+  "Note queued" line used to stay on.
+- Link on the phone turns on by itself as soon as the note box holds anything, so a
+  recording then joins the note being written; turned off or on by hand it stays that way
+  for that note, and after Send it goes back to what was set by hand. Opened again with a
+  note still in the box, the app shows Link as set by hand. Turning Link on during a
+  recording keeps that recording for the note. The Record shortcut on the home screen
+  always records a note of its own.
 
 ## 2026.11.9
 
