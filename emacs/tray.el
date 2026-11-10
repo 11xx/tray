@@ -652,26 +652,33 @@ naming its file."
     (seq-do-indexed (lambda (part index) (tray-view--part part (1+ index)))
                     (alist-get 'parts item))))
 
-(defun tray-view--revert (&rest _)
-  "Fetch the item again and redraw the read view."
-  (let ((item (tray--call-json (list "show" (alist-get 'id tray-view--item) "--json")))
-        (line (line-number-at-pos))
-        (inhibit-read-only t))
+(defun tray-view--draw (item &optional line)
+  "Draw ITEM, as `tray show --json' prints it, with point on LINE."
+  (let ((inhibit-read-only t))
     (setq tray-view--item item)
     (erase-buffer)
     (tray-view--insert item)
     (goto-char (point-min))
-    (forward-line (1- line))))
+    (forward-line (1- (or line 1)))))
+
+(defun tray-view--revert (&rest _)
+  "Fetch the item again and redraw the read view."
+  (tray-view--draw
+   (tray--call-json (list "show" (alist-get 'id tray-view--item) "--json"))
+   (line-number-at-pos)))
 
 ;;;###autoload
 (defun tray-view (id)
-  "Show the tray item ID: its text, each transcript and each photo."
+  "Show the tray item ID: its text, each transcript and each photo.
+ID is a full item ID or its four-character tail, resolved by `tray show'
+into the note's buffer, named by its full ID."
   (interactive "sItem ID: ")
-  (let ((buffer (get-buffer-create (format "*tray: %s*" id))))
+  (let* ((item (tray--call-json (list "show" id "--json")))
+         (buffer (get-buffer-create (format "*tray: %s*" (alist-get 'id item)))))
     (with-current-buffer buffer
-      (tray-view-mode)
-      (setq tray-view--item (list (cons 'id id)))
-      (revert-buffer))
+      (let ((line (and (derived-mode-p 'tray-view-mode) (line-number-at-pos))))
+        (tray-view-mode)
+        (tray-view--draw item line)))
     (pop-to-buffer buffer)))
 
 (defun tray-view--part-at-point ()

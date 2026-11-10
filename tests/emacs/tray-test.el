@@ -360,6 +360,20 @@ as a path where Emacs can display it, and a raw file out of reach."
         (should (equal (plist-get (cdr shown) :file)
                        (expand-file-name "fixtures/photo.png" tray-test--dir)))))))
 
+(ert-deftest tray-test-view-takes-a-tail ()
+  "`tray-view' given a note's four-character tail asks `tray show' once
+with it and opens the note's view under its full ID, the same buffer the
+list's RET opens.  Rejects a view named by what was typed, which a later
+visit by the full ID would open a second time."
+  (tray-test--with-stub nil
+    (tray-view "c3d4")
+    (should (eq major-mode 'tray-view-mode))
+    (should (equal (buffer-name) "*tray: 20261105T081500Z-c3d4*"))
+    (should (equal (mapcar (lambda (call) (alist-get 'argv call))
+                           (tray-test--calls "show"))
+                   '(("show" "c3d4" "--json"))))
+    (should (string-search "Pick up the prints" (buffer-string)))))
+
 (ert-deftest tray-test-list-discard-and-filter ()
   "`d' discards the item at point, and `/' filters rows until cleared.
 Rejects discarding another row, discarding without the state option,

@@ -4,10 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
-- A note's four-character tail stands for its ID in `tray show`, `tray path`, `tray triage`
-  and `tray transcribe`: `tray show o9fa` shows the note whose ID ends in `-o9fa`. The tail
-  is matched in any case, and `o`, `i` and `l` are read as `0` and `1` when no note matches
-  it as typed. A tail several notes share is refused, naming each note newest first.
+- A note's four-character tail stands for its ID in `tray show`, `tray path`, `tray triage`,
+  `tray transcribe` and Emacs's `tray-view`: `tray show o9fa` shows the note whose ID ends
+  in `-o9fa`. The tail is matched in any case, and `o`, `i` and `l` are read as `0` and `1`
+  when no note matches it as typed. A tail several notes share is refused, naming each note
+  newest first.
 - A new note's ID ends in four characters without `i`, `l`, `o` or `u`, so a tail read
   aloud or copied by eye is not taken for `1`, `0` or `v`. IDs made before keep working
   as they are.

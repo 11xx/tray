@@ -574,6 +574,9 @@ refreshes and `/` filters. An open list refreshes itself half a second after the
 and keeps point on its note; this needs Emacs with file notification, and without it the
 list refreshes on `g` alone.
 
+`tray-view` asks for a note's ID and opens its read view; the four-character tail stands for
+the ID, as it does for the commands.
+
 The read view shows the note's text, each recording with its whole transcript, and each
 photo, inline where Emacs can display it and as its file name elsewhere. An inline JPEG
 stands as its Exif orientation says, turned and mirrored, and fits 800 by 600 as shown; a
