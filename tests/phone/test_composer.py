@@ -281,7 +281,7 @@ def test_the_viewfinder_adds_a_photo_and_releases_the_camera(phone):
     assert p.browser.evaluate(LIVE_VIDEO) == 1
     p.click("#shutter")
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo taken")
-    p.click("#camera-close")
+    p.click("#camera-done")
     p.browser.wait_for("document.getElementById('camera').hidden")
     assert p.browser.evaluate(LIVE_VIDEO) == 0
 
@@ -297,7 +297,7 @@ def test_the_viewfinder_adds_a_photo_and_releases_the_camera(phone):
         "document.dispatchEvent(new Event('visibilitychange'))"
     )
     p.browser.wait_for(f"{LIVE_VIDEO} === 1", what="the camera on return")
-    p.click("#camera-close")
+    p.click("#camera-done")
     p.browser.wait_for(f"{LIVE_VIDEO} === 0")
 
 
@@ -435,8 +435,8 @@ def ax_controls(phone):
 
 def test_the_composer_and_the_viewfinder_controls_have_roles_and_names(phone, tmp_path):
     """Link is a toggle that says whether it is pressed; Photo, Camera,
-    each part's remove, and the viewfinder's Close, shutter and Switch are
-    buttons with names, in a modal dialog named Camera that keeps Tab
+    each part's remove, and the viewfinder's Done, Take photo, Switch
+    cameras and the photo's shape are buttons with names, in a modal dialog named Camera that keeps Tab
     inside it. Rejects icon controls a screen reader cannot name, a Link
     that hides its state, and focus that leaves the viewfinder for the
     page it covers."""
@@ -460,23 +460,27 @@ def test_the_composer_and_the_viewfinder_controls_have_roles_and_names(phone, tm
 
     p.press("Take a photo")
     p.browser.wait_for(
-        "!document.getElementById('camera-switch').hidden", what="Switch"
+        "!document.getElementById('camera-switch').hidden"
+        " && !document.getElementById('camera-shape').hidden",
+        what="Switch and the photo's shape",
     )
     controls = ax_controls(p)
-    for name in ("Close the camera", "Take the photo", "Switch cameras"):
+    for name in ("Done", "Take photo", "Switch cameras"):
         assert controls.get(name, ("",))[0] == "button", (name, sorted(controls))
+    shape = [n for n in controls if n.startswith("Photo shape, ")]
+    assert [controls[n][0] for n in shape] == ["button"], sorted(controls)
     nodes = p.browser.call("Accessibility.getFullAXTree")["nodes"]
     [dialog] = [n for n in nodes if n.get("role", {}).get("value") == "dialog"]
     assert dialog["name"]["value"] == "Camera"
     properties = {x["name"]: x["value"].get("value") for x in dialog["properties"]}
     assert properties.get("modal") is True
     # Tab from the last control comes back to the first, not to the page.
-    p.browser.evaluate("document.getElementById('camera-switch').focus()")
+    p.browser.evaluate("document.getElementById('shutter').focus()")
     p.browser.call(
         "Input.dispatchKeyEvent",
         {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9},
     )
-    assert p.browser.evaluate("document.activeElement.id") == "camera-close"
+    assert p.browser.evaluate("document.activeElement.id") == "camera-shape"
 
 
 PREVIEW_LONGEST = 1920  # the viewfinder's picture, at most, on its longer side
@@ -501,7 +505,7 @@ def test_the_viewfinder_asks_for_a_picture_near_the_screen_s_size(phone):
 
 
 def test_back_closes_the_viewfinder_and_releases_the_camera(phone):
-    """Back closes the viewfinder and stops its camera track, and Close
+    """Back closes the viewfinder and stops its camera track, and Done
     takes the viewfinder's step out of the history as Back does, leaving
     the page where it was. Rejects a viewfinder Back walks past, which
     sends the installed app away with the camera to start again on its
@@ -519,7 +523,7 @@ def test_back_closes_the_viewfinder_and_releases_the_camera(phone):
     assert p.browser.evaluate(LIVE_VIDEO) == 0
     p.press("Take a photo")
     p.browser.wait_for(f"{LIVE_VIDEO} === 1", what="the camera again")
-    p.click("#camera-close")
+    p.click("#camera-done")
     p.browser.wait_for("document.getElementById('camera').hidden")
     assert p.browser.evaluate(LIVE_VIDEO) == 0
     p.browser.wait_for("history.state === null", what="the step taken out")

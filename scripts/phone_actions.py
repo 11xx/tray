@@ -457,7 +457,7 @@ def actions(phone, run, photo):
         ("remove a photo", nothing, press("Remove photo 1")),
         ("open the viewfinder", nothing, press("Take a photo"), 2),
         ("the shutter", viewfinder, element("#shutter"), PHOTO_SETTLE),
-        ("close the viewfinder", nothing, element("#camera-close")),
+        ("close the viewfinder", nothing, element("#camera-done")),
         (
             "send a note with parts",
             lambda: (remove_all(), typed(), photos(2)()),

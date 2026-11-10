@@ -14,6 +14,9 @@
   --quiet: #51625a;
   --rule: #cdd7d1;
   --steel: #1d6a51;
+  --on-steel: #ffffff;
+  --amber: #8a5300;
+  --on-amber: #ffffff;
   --focus: #15241d;
   --selection: rgb(29 106 81 / 0.22);
   background: var(--paper);
@@ -27,6 +30,9 @@
   --quiet: #a1b5ab;
   --rule: #31443b;
   --steel: #7ccba8;
+  --on-steel: #0e1f18;
+  --amber: #edb85a;
+  --on-amber: #241600;
   --focus: #f2d34a;
   --selection: rgb(124 203 168 / 0.18);
 }
@@ -268,9 +274,8 @@ html {
 }
 
 /* The camera's viewfinder and a photo shown whole lie over everything.
-   The viewfinder is in the appearance's colours, on its paper, so in black
-   it is a camera's black. A photo shown whole is on a dark ground whatever
-   the appearance, as a picture is judged best against dark surroundings. */
+   A photo shown whole is on a dark ground whatever the appearance, as a
+   picture is judged best against dark surroundings. */
 #camera, #viewer {
   position: fixed;
   inset: 0;
@@ -279,26 +284,63 @@ html {
   color: #e4eee8;
 }
 
-#camera {
-  background: var(--paper);
-  color: var(--ink);
-}
-
 #camera[hidden], #viewer[hidden] {
   display: none;
 }
 
-
+/* The viewfinder: the field, where the camera's frame lies whole at its
+   own shape on the dock's top edge, over the dock, which is the app's dock
+   with "Take photo" at Record's place and size. Pinch on it is the
+   camera's zoom, so the browser takes no gesture there. The dock's rows
+   hold their places whatever the frame's shape: the lens row, the row of
+   Switch cameras, the photos taken and Done, and "Take photo". */
 #camera {
   display: grid;
-  grid-template-rows: 1fr auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--paper);
+  color: var(--ink);
+  touch-action: none;
+  user-select: none;
+}
+
+/* The field is dark in every appearance, so a pale page never surrounds
+   the picture: ink in light, the paper in dark and black, with the dark
+   look's quiet text and focus. */
+#camera-field {
+  position: relative;
+  container-type: size;
+  overflow: hidden;
+  background: var(--field-ground);
+  color: var(--paper);
+  --field-ground: var(--ink);
+  --field-quiet: #a1b5ab;
+  --focus: #f2d34a;
+}
+
+:root[data-appearance="dark"] #camera-field, :root[data-appearance="black"] #camera-field {
+  color: var(--ink);
+  --field-ground: var(--paper);
+  --field-quiet: var(--quiet);
+}
+
+/* The frame: as wide as the field, or as tall, at the shape camera.js
+   sets, --wide by --tall. The picture fills it: the camera's own frame,
+   or the middle of it the still of a shape the camera makes holds. */
+#camera-frame {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(100cqw, 100cqh * var(--wide, 3) / var(--tall, 4));
+  aspect-ratio: var(--wide, 3) / var(--tall, 4);
+  translate: -50% 0;
+  overflow: hidden;
 }
 
 #viewfinder {
+  display: block;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 /* A photo taken dims the picture for a moment; without motion it is
@@ -307,22 +349,246 @@ html {
   opacity: 0.35;
 }
 
+/* The glyphs and labels that turn as the phone is held, a quarter at a
+   time, by --turn; without motion they turn at once. */
+#camera .turns {
+  display: inline-block;
+  rotate: var(--turn, 0deg);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   #viewfinder {
     transition: opacity 120ms ease-out;
   }
+
+  #camera .turns {
+    transition: rotate 220ms cubic-bezier(0.2, 0, 0, 1);
+  }
 }
 
-/* Close, the shutter and Switch along the bottom, where a thumb rests. */
-#camera-controls {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+#camera :where(button) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+
+#camera button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* The photo's shape, at the field's top right, and the shapes the camera
+   makes, a row of choices across the field's top while it is open. Each
+   lies on the field's own colour, so it reads over the picture too. */
+#camera-shape {
+  position: absolute;
+  top: calc(12px + env(safe-area-inset-top));
+  right: 12px;
+  width: 72px;
+  height: 40px;
+  border-radius: 20px;
+  box-shadow: inset 0 0 0 1px var(--field-quiet);
+  background: inherit;
+  font: 17px/24px Tray, sans-serif;
+}
+
+#camera-shapes {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  background: inherit;
+}
+
+#camera-shapes .choices {
+  display: flex;
+  height: 48px;
+  border-radius: 24px;
+  box-shadow: inset 0 0 0 1px var(--field-quiet);
+}
+
+#camera-shapes .choices button {
+  flex: 1;
+  border-radius: 24px;
+  font: 17px/24px Tray, sans-serif;
+}
+
+#camera-shapes .choices button[aria-checked="true"] {
+  background: currentColor;
+  font-weight: 700;
+}
+
+#camera-shapes .choices button[aria-checked="true"] span {
+  color: var(--field-ground);
+}
+
+#camera-shapes p {
+  margin: 8px 8px 4px;
+  font: 14px/20px Tray, sans-serif;
+  color: var(--field-quiet);
+}
+
+/* The dock: the app's dock's paper, rule and padding, and its band while
+   the instance has one. */
+#camera-dock {
+  padding: 8px 8px 16px;
+  border-top: 1px solid var(--rule);
+}
+
+#camera-band {
+  height: 40px;
+  margin: -9px -8px 8px;
+  padding: 0 20px;
+  overflow: hidden;
+  background: var(--amber);
+  color: var(--on-amber);
+  font: 700 17px/40px Tray, sans-serif;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#camera-band[hidden] {
+  display: none;
+}
+
+/* The lens row: the camera's zoom, quiet, at its middle; while a pinch
+   moves it, filled. */
+#camera-lenses {
+  display: flex;
   align-items: center;
-  justify-items: center;
-  padding: 24px 20px calc(28px + env(safe-area-inset-bottom));
+  justify-content: center;
+  height: 40px;
 }
 
-#camera-close, #camera-switch, #viewer-close {
+#camera-zoom {
+  min-width: 56px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  box-sizing: border-box;
+  text-align: center;
+  font: 14px/32px Tray, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+
+#camera-zoom[data-live] {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 700;
+}
+
+#camera-zoom[hidden] {
+  display: none;
+}
+
+/* Switch cameras, the newest photos taken at 40 px, how many, and Done. */
+#camera-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+}
+
+#camera-switch {
+  flex: none;
+  width: 48px;
+  height: 48px;
+}
+
+#camera-switch[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
+#camera-switch svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  margin: auto;
+}
+
+#camera-taken {
+  display: flex;
+  gap: 4px;
+}
+
+#camera-taken canvas {
+  display: block;
+  width: 40px;
+  height: 40px;
+}
+
+#camera-count {
+  margin: 0 auto 0 8px;
+  font: 14px/20px Tray, sans-serif;
+  color: var(--quiet);
+  white-space: nowrap;
+}
+
+#camera-done {
+  flex: none;
+  height: 40px;
+  margin: 4px 0;
+  padding: 0 16px;
+  border-radius: 20px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 700 17px/24px Tray, sans-serif;
+}
+
+/* Take photo: the record bar's place, size and steel, with a ring where
+   Record has its dot. Held sideways, its words cannot turn within its
+   height, so the ring stands alone. */
+#shutter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  width: 100%;
+  height: 72px;
+  margin-top: 6px;
+  border-radius: 36px;
+  background: var(--steel);
+  color: var(--on-steel);
+  font: 700 28px/34px Tray, sans-serif;
+}
+
+#shutter i {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  border: 4px solid currentColor;
+  border-radius: 12px;
+}
+
+#camera[data-sideways] #shutter span {
+  display: none;
+}
+
+/* Held sideways, Done's word stands across the pill, which fills its
+   48 px row to hold it. */
+#camera[data-sideways] #camera-done {
+  height: 48px;
+  margin: 0;
+  border-radius: 24px;
+}
+
+/* A pressed control is tinted a fifth of the way towards its words' colour,
+   and Take photo, as Record is, towards the ink. */
+#camera button:active {
+  box-shadow: inset 0 0 0 100px color-mix(in srgb, currentColor 20%, transparent);
+}
+
+#camera #shutter:active {
+  box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+
+#viewer-close {
   width: 56px;
   height: 56px;
   margin: 0;
@@ -334,48 +600,19 @@ html {
   cursor: pointer;
 }
 
-#camera-close, #camera-switch {
-  background: var(--slip);
-}
-
-#camera-close svg, #camera-switch svg, #viewer-close svg {
+#viewer-close svg {
   display: block;
   width: 24px;
   height: 24px;
-}
-
-#camera-close { justify-self: start; }
-#camera-switch { justify-self: end; }
-#camera-switch[hidden] { display: block; visibility: hidden; }
-
-/* The shutter: a ring with a disc in it, which darkens as it is pressed. */
-#shutter {
-  width: 80px;
-  height: 80px;
-  margin: 0;
-  padding: 0;
-  border: 4px solid var(--ink);
-  border-radius: 40px;
-  background: var(--ink);
-  box-shadow: inset 0 0 0 4px var(--paper);
-  cursor: pointer;
 }
 
 #viewer-close:active {
   background: #a1b5ab;
 }
 
-#shutter:active, #camera-close:active, #camera-switch:active {
-  background: var(--quiet);
-}
-
-#camera button:focus-visible, #viewer button:focus-visible {
+#viewer button:focus-visible {
   outline: 3px solid #f2d34a;
   outline-offset: 3px;
-}
-
-#camera button:focus-visible {
-  outline-color: var(--focus);
 }
 
 #viewer-image {

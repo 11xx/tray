@@ -827,8 +827,9 @@ function toggleLink() {
 }
 
 // Photos join the composer in the order given, each as the photo worker
-// finishes it.
-async function addPhotos(files) {
+// finishes it, turned upright by QUARTERS, the clockwise quarter turns the
+// phone was held from upright as the camera took them.
+async function addPhotos(files, quarters = 0) {
   let added = 0;
   for (const file of files) {
     if (app.draft.parts.length >= ATTACHMENTS) {
@@ -837,7 +838,7 @@ async function addPhotos(files) {
     }
     let made;
     try {
-      made = await photos.make(file, app.originals);
+      made = await photos.make(file, app.originals, quarters);
     } catch (error) {
       say(`Could not read a photo: ${error.message}`, "error");
       continue;
@@ -862,9 +863,10 @@ function removePart(index) {
 
 function takePhoto() {
   openCamera({
-    photo: (file) => addPhotos([file]),
+    photo: (file, quarters) => addPhotos([file], quarters),
     said: (text) => say(text, "shown"),
     closed: () => render(),
+    label: app.settings.instance_label,
   });
 }
 

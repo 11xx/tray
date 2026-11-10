@@ -348,10 +348,9 @@ It holds everything that makes a note:
     set to by hand before the note. Link's turning on by itself lasts the visit: an app
     opened again with a note still in the composer shows Link as set by hand.
   - **Photo**: the phone's picker, for one photo or several, which join the composer.
-  - **Camera**: the camera's viewfinder over the whole screen, the rear camera first, with
-    Close, the shutter and, on a phone with two cameras, Switch. Each photo taken joins the
-    composer. Where the app cannot use the camera, or it is refused, the phone's own camera
-    app takes the photo, and the app says so.
+  - **Camera**: the camera's viewfinder over the whole screen, the rear camera first (see
+    Viewfinder). Each photo taken joins the composer. Where the app cannot use the camera,
+    or it is refused, the phone's own camera app takes the photo, and the app says so.
   - **Send**, at the end, outlined while the composer is empty and green once it holds
     anything, makes one note of the text and every part. Tapped while Record is saving a
     recording that joins the note, it waits for the recording and sends it with the note;
@@ -398,7 +397,8 @@ pixels are off. A choice applies at once, as does the phone turning dark while T
 System, and the phone remembers it: the app opens in it, with no light flash first. Notes
 are square paper, and the controls round pills. In light, a yellow edge has a thin dark line
 along its inner side, so it stands out against white; dark and black need none. The
-camera's viewfinder takes the same look; a photo shown whole stays on a dark ground. The
+camera's viewfinder takes the same look, its picture on a dark field in all three; a photo
+shown whole stays on a dark ground. The
 installed app's splash screen is light whatever the choice, as the app's manifest cannot
 follow a setting. The typeface is Cantarell, under the SIL Open Font
 License (`cantarell-OFL.txt`, served beside the app).
@@ -425,9 +425,39 @@ off or the app in the background; the app keeps the screen awake while it is in 
 encoded again as JPEG at quality 0.85, at most 2560 pixels on its longer side; encoding
 keeps only its pixels, so its location and camera details are gone. That is Settings' Photos
 at **Smaller**; at **Original**, a JPEG, PNG or WebP photo goes as it was taken, and a photo
-of another type is encoded all the same. Its thumbnail comes from the decoded photo. The viewfinder takes the
-camera's own still where the browser can, else the frame it shows, and it holds the camera
-only while it is open and the app is in front.
+of another type is encoded all the same. Its thumbnail comes from the decoded photo. A photo
+the viewfinder took with the phone held on its side is turned upright in its pixels, not by
+a tag a viewer may ignore, so it stands upright on the phone, in Emacs and in the stored
+file: at Smaller as above, at Original encoded again at its full size at quality 0.95.
+
+**Viewfinder.** The camera's frame shows whole at its own shape, resting on the dock, on a
+dark field: ink in light, the page's dark in dark and black. The dock is the app's dock,
+with **Take photo** at Record's place and size. Above it, a row holds **Switch cameras**
+on a phone with two, the newest photos taken this time, how many ("2 taken"), and
+**Done**, which closes the viewfinder, as Back and Escape do. Above that row is the lens
+row, which holds the camera's zoom factor. The screen stays portrait, and the page itself
+never zooms; Chrome's accessibility setting "Force enable zoom" still can. Everything the
+viewfinder offers is the camera's own, as the browser reaches it:
+
+- **Zoom.** Pinching the picture moves the camera's own zoom, the video track's `zoom`,
+  within its range and step, such as 1.0x to 8.0x; the factor is filled while it moves and
+  quiet after, and the photo is taken at it by the camera. The picture is never scaled, so
+  a camera without zoom shows no factor and a pinch does nothing.
+- **Held sideways.** The viewfinder follows how the phone is held through its motion
+  sensor, even with the system's auto-rotate off: its glyphs and labels turn a quarter at a
+  time ("Take photo" shows its ring alone on its side), and each photo is stored upright.
+  Without a motion sensor nothing turns, and photos are stored as the screen stands.
+- **Shape.** The pill at the field's top right names the photo's shape, the camera's whole
+  still at first, 4:3 on nearly every phone. Opened, it offers the other shapes this camera
+  makes itself, of 16:9 and 1:1: the first time, the app asks the camera for a still of
+  each and offers those that come back at that shape, never a crop it makes. The picture
+  then shows the chosen shape, with the dock's controls where they were. The phone keeps
+  the choice, and the shapes each camera makes; a camera that does not make the chosen
+  shape takes its whole still. Where the browser cannot say what stills a camera takes,
+  the pill does not show.
+
+The viewfinder takes the camera's own still where the browser can, else the frame it
+shows, and it holds the camera only while it is open and the app is in front.
 
 **Live.** While it is in front, the app listens to `GET /events` and fetches the list again,
 and the open item, whenever the store's generation moves, whenever the stream reconnects and

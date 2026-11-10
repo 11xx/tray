@@ -59,7 +59,7 @@ def box_height(p):
 
 def close_camera(p):
     if p.browser.evaluate("!document.getElementById('camera').hidden"):
-        p.browser.evaluate("document.getElementById('camera-close').click()")
+        p.browser.evaluate("document.getElementById('camera-done').click()")
         p.browser.wait_for("document.getElementById('camera').hidden")
 
 

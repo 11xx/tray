@@ -92,7 +92,7 @@ import {mirror} from "./tree.js";
 const FAMILY = "Tray";
 const FONT = {url: "/cantarell.woff2", weight: "100 800"};
 const COLORS = ["paper", "slip", "ink", "quiet", "steel", "on-steel", "tally", "on-tally", "amber",
-                "canary", "rule", "focus", "selection"];
+                "canary", "rule", "focus", "selection", "on-amber"];
 export const TILE = 256, AHEAD = 256, KEEP = 512;
 // The keyboard is up when the visual viewport is less than this share of
 // the tallest it has been at this width.

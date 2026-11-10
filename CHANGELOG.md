@@ -4,6 +4,14 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone's camera shows its whole picture at its own shape, on a dark field above a dock
+  like the app's: "Take photo" where Record is, and above it Switch cameras, the photos
+  taken so far, how many, and Done. Pinching the picture zooms the camera itself, with the
+  factor shown, and the photo is taken at that zoom. Held sideways, the viewfinder's
+  controls turn to face you and the photo is saved upright, with the screen still portrait.
+  A pill at the top offers the photo shapes the camera itself takes, such as 16:9 or 1:1
+  beside its usual 4:3, and the phone remembers the choice. The app no longer zooms like a
+  web page when pinched or double-tapped.
 - Installing tray from its source builds the phone app's screen from its C sources, so
   clang and wasm-ld need to be installed first; without them the install stops and names
   them.

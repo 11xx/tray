@@ -49,8 +49,10 @@ function ask(message) {
 export const handle = () => ++handles;
 
 /** FILE, an image Blob or ImageBitmap, made a part: {part: {blob, type,
- *  sha256, size, width, height}, thumb}, kept as taken with KEEP. */
-export const make = (file, keep) => ask({file, keep});
+ *  sha256, size, width, height}, thumb}, kept as taken with KEEP, and
+ *  turned upright by QUARTERS, the clockwise quarter turns the phone was
+ *  held from upright as the camera took it. */
+export const make = (file, keep, quarters = 0) => ask({file, keep, quarters});
 
 /** The thumbnail of a part's photo BLOB. */
 export const thumbOf = async (held) => (await ask({held})).thumb;

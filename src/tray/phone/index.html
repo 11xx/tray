@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<!-- The page never zooms: a pinch or a double tap on it is the app's.
-     Chrome's "Force enable zoom" setting still zooms it for a person who
-     needs it. -->
+<!-- The page never zooms: a pinch or a double tap is the app's, and in the
+     viewfinder a pinch is the camera's zoom. Chrome's "Force enable zoom"
+     setting still zooms it for a person who needs it. -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#e7ece8">
 <script>
@@ -53,11 +53,21 @@
 <input id="photo-input" type="file" accept="image/*" multiple hidden>
 <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
 <div id="camera" role="dialog" aria-modal="true" aria-label="Camera" hidden>
-  <video id="viewfinder" playsinline muted></video>
-  <div id="camera-controls">
-    <button id="camera-close" type="button" aria-label="Close the camera"></button>
-    <button id="shutter" type="button" aria-label="Take the photo"></button>
-    <button id="camera-switch" type="button" aria-label="Switch cameras" hidden></button>
+  <div id="camera-field">
+    <div id="camera-frame"><video id="viewfinder" playsinline muted></video></div>
+    <button id="camera-shape" type="button" aria-expanded="false" aria-controls="camera-shapes" hidden><span class="turns"></span></button>
+    <div id="camera-shapes" role="radiogroup" aria-label="Photo shape" hidden></div>
+  </div>
+  <div id="camera-dock">
+    <p id="camera-band" hidden></p>
+    <div id="camera-lenses"><span id="camera-zoom" class="turns" hidden></span></div>
+    <div id="camera-row">
+      <button id="camera-switch" type="button" aria-label="Switch cameras" hidden></button>
+      <div id="camera-taken"></div>
+      <span id="camera-count" class="turns"></span>
+      <button id="camera-done" type="button"><span class="turns">Done</span></button>
+    </div>
+    <button id="shutter" type="button"><i class="turns"></i><span>Take photo</span></button>
   </div>
 </div>
 <div id="viewer" role="dialog" aria-modal="true" aria-label="Photo" hidden>
