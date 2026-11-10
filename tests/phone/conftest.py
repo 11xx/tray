@@ -24,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+import screen_build
 
 from tray.config import defaults
 from tray.service import Server
@@ -387,10 +388,12 @@ def mirrored_text():
 
 class Phone:
     """The service, the proxy in front of it and a browser on the page,
-    started with FLAGS besides its own."""
+    started with FLAGS besides its own. The page is served from src/tray in
+    place, so the screen module is built first when it is missing or stale."""
 
     def __init__(self, tmp_path, tools, tone, config, flags=()):
         browser, node = tools
+        screen_build.built()
         self.store = Store(tmp_path / "data")
         self.server = Server(
             ("127.0.0.1", 0),

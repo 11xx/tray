@@ -1,39 +1,26 @@
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import screen_build
 
 from tray.store import Store
-
-ROOT = Path(__file__).parents[1]
-SCREEN_MODULE = ROOT / "src" / "tray" / "phone" / "tray.wasm"
 
 
 @pytest.fixture(scope="session")
 def screen_module():
-    """src/tray/phone/tray.wasm, which phone/build.sh writes there; built
-    once per session when it is missing or older than any file under
-    phone/."""
-    sources = (ROOT / "phone").rglob("*")
-    newest = max(path.stat().st_mtime for path in sources if path.is_file())
-    if SCREEN_MODULE.exists() and SCREEN_MODULE.stat().st_mtime >= newest:
-        return SCREEN_MODULE
-    if not (shutil.which("clang") and shutil.which("wasm-ld")):
-        pytest.skip("tray.wasm is out of date and clang or wasm-ld is not installed")
-    built = subprocess.run(
-        ["bash", str(ROOT / "phone" / "build.sh")],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if built.returncode != 0:
-        pytest.fail(f"phone/build.sh failed:\n{built.stderr}", pytrace=False)
-    return SCREEN_MODULE
+    """src/tray/phone/tray.wasm, built once per session by
+    screen_build.built when it is missing or stale."""
+    try:
+        return screen_build.built()
+    except screen_build.Unbuildable as reason:
+        pytest.skip(str(reason))
+    except RuntimeError as failure:
+        pytest.fail(str(failure), pytrace=False)
 
 
 @pytest.fixture

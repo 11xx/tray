@@ -76,7 +76,8 @@ phone/build.sh
 
 It needs clang and wasm-ld; tray is built with clang and wasm-ld 23.1.1, and the same sources
 and clang make the same bytes. Building the package runs it and packs the module, and
-`uv run pytest` runs it when the module is missing or older than any file under `phone/`.
+`uv run pytest` and the `scripts/phone_*.py` that serve the page run it when the module is
+missing or older than any file under `phone/`.
 
 The typeface is Cantarell, under the SIL Open Font License (`src/tray/phone/cantarell-OFL.txt`),
 subset by `scripts/phone_font.py` from `Cantarell-VF.otf`.
