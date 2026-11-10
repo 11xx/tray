@@ -297,3 +297,32 @@ def test_discard_on_an_opened_failed_note_takes_it_out_of_the_queue(phone):
         what="the notice to leave",
     )
     assert p.items() == []
+
+
+def test_a_note_the_store_cannot_take_yet_waits_and_goes_once_it_can(phone):
+    """A note sent while the service's store is another version stays
+    ready with the service's message, not refused, and goes on the next
+    attempt once the store is back. Rejects the service's own fault read
+    as a refusal of the note, which Retry could never cure."""
+    p = phone()
+    p.open()
+    version = p.store.root / "version"
+    p.note("held")
+    version.write_text("tray-store/3\n")
+    p.browser.evaluate("document.getElementById('text').value = 'buy oat milk'")
+    p.press("Send")
+    p.browser.wait_for(
+        "import('/queue.js').then((q) => q.list()).then((es) => es.length === 1 && es[0].error)",
+        what="the failed upload",
+    )
+    [entry] = p.queue()
+    assert (entry["state"], entry["error"]) == ("ready", "the store is unavailable")
+
+    version.write_text("tray-store/2\n")
+    p.browser.evaluate("window.dispatchEvent(new Event('online'))")
+    p.wait_items(2)
+    p.browser.wait_for(
+        "import('/queue.js').then((q) => q.list()).then((es) => es.length === 0)",
+        what="the queue emptied",
+    )
+    assert sorted(item.body for item in p.items()) == ["buy oat milk", "held"]
