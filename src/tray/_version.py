@@ -32,6 +32,20 @@ def _release(value: str) -> tuple[int, ...]:
     return parts if len(parts) == 4 else (*parts, 0)
 
 
+def build_order(value: str) -> tuple[int, ...]:
+    """A key that orders tray versions as PEP 440 does: by release, then a
+    development build of a release before the release itself, then by its
+    count. The commit and .dirty do not count. A value that is not a tray
+    version raises VersionError."""
+    match = _VERSION.fullmatch(value)
+    if not match:
+        raise VersionError(f"Invalid tray version: {value!r}")
+    development = match[2]
+    if development is None:
+        return (*_release(match[1]), 1, 0)
+    return (*_release(match[1]), 0, int(development))
+
+
 def _git(root: Path, *args: str) -> str:
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("GIT_")

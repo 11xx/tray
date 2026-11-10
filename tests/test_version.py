@@ -393,3 +393,33 @@ def test_cli_and_package_metadata_report_the_derived_version():
     assert importlib.metadata.version("tray") == derived
     if (PROJECT / ".git").exists():
         assert derived == _version.build_identity(PROJECT)["version"]
+
+
+def test_build_order_follows_pep_440_without_the_commit():
+    """Builds order as PEP 440 orders them: by release, a development build
+    before the release it leads to, its count in number order, so dev10
+    follows dev9, and two builds that differ only by commit or .dirty are
+    equal. Rejects an order by text, which puts dev10 before dev9 and a
+    release before its own development builds, and one that tells builds
+    apart by their commit."""
+    a, b = "a" * 40, "b" * 64
+    ordered = [
+        "2026.11.9",
+        f"2026.11.9.1a0.dev2+g{a}",
+        "2026.11.9.1",
+        f"2026.11.10a0.dev9+g{a}",
+        f"2026.11.10a0.dev10+g{a}",
+        "2026.11.10",
+        "2026.11.10.2",
+        "2026.11.10.10",
+        "2026.12.1",
+    ]
+    keys = [_version.build_order(value) for value in ordered]
+    assert all(x < y for x, y in pairwise(keys))
+    assert all(Version(x) < Version(y) for x, y in pairwise(ordered))
+    assert _version.build_order(f"2026.11.10a0.dev9+g{a}") == _version.build_order(
+        f"2026.11.10a0.dev9+g{b}.dirty"
+    )
+    for wrong in ("2026.11", "2026.11.31", "2026.11.10a0.dev9", "next"):
+        with pytest.raises(_version.VersionError):
+            _version.build_order(wrong)

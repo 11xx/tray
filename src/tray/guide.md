@@ -782,7 +782,9 @@ was built from, as PEP 440 `<next>a0.dev<N>+g<commit>`: `<next>` is the HEAD com
 date, or the latest release plus `.1` when that date is not later; `N` counts the commits
 since the latest release, or since the first commit; `.dirty` follows when the tree has
 changes. Only annotated `v*` tags reachable from HEAD are releases, and a shallow clone has
-no version until it is deepened. Schema versions, such as `tray-item/3`, are counted apart
+no version until it is deepened. Builds order as PEP 440 orders them: by release, a
+development build before the release it leads to, and development builds by `N`; the
+commit and `.dirty` do not count. Schema versions, such as `tray-item/3`, are counted apart
 and do not follow releases.
 
 The version is derived from Git at build time and frozen into each wheel and sdist, which
