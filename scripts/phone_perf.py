@@ -349,14 +349,18 @@ def button(name):
 def reveal(browser, name):
     """Scrolls to the row whose first line starts with NAME. A row is built
     once it is near the viewport, wherever notes made in the same second
-    put it: the list is scrolled through until it is."""
+    put it: the list is scrolled through until it is, each step given a
+    second for its rows to be built, as a throttled page takes a few
+    frames to build them."""
     scroller = "document.getElementById('scroller')"
     end = browser.evaluate(f"{scroller}.scrollHeight")
     for top in range(0, int(end) + 600, 600):
         browser.evaluate(f"{scroller}.scrollTo(0, {top})")
-        time.sleep(0.2)
-        if browser.evaluate(f"!!{button(name)}"):
-            break
+        try:
+            browser.wait_for(f"!!{button(name)}", timeout=1, what=name)
+            return
+        except AssertionError:
+            continue
     browser.wait_for(f"!!{button(name)}", what=name)
 
 
