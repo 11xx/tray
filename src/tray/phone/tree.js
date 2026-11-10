@@ -103,12 +103,14 @@ function lineUp([x, y, w, h], words, floats, count, text, source) {
  *  click or 0 for a key or a screen reader's, and PRESS(key, down, at) as
  *  a pointer goes down on them and comes up, AT the performance.now() of
  *  the event; the mirror's indexOf(key) is that node's index in the last
- *  tree shown, or undefined once it has gone. FIELDS are the native fields, by
+ *  tree shown, or undefined once it has gone, and its keyOf(element) the
+ *  key of the node an element shows. FIELDS are the native fields, by
  *  kit_field: each takes its node's place and order, and is hidden, not
  *  removed, while its node is absent, so it keeps its value. SCROLLED(left)
  *  hears where a group that scrolls sideways is scrolled to as it moves. */
 export function mirror(root, activate, press, fields, scrolled = () => {}) {
   const shown = new Map();
+  const keys = new WeakMap(); // each element's key
   let indexOf = new Map();
 
   const element = (role, flags, nodeKey) => {
@@ -163,6 +165,7 @@ export function mirror(root, activate, press, fields, scrolled = () => {}) {
       });
       shown.set(key, e);
     }
+    keys.set(e, key);
     return [key, e];
   };
 
@@ -344,5 +347,6 @@ export function mirror(root, activate, press, fields, scrolled = () => {}) {
   }
 
   show.indexOf = (key) => indexOf.get(key);
+  show.keyOf = (e) => keys.get(e);
   return show;
 }

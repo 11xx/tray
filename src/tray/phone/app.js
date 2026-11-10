@@ -1370,21 +1370,67 @@ async function loadThumbs(blobs, source = (blob) => `/blobs/${blob}`) {
 // The address the opened failed entry's photo is shown from, while it is.
 let entryPhoto = null;
 
-// Shows photo INDEX of the opened note full screen: the opened entry's, or
-// recent row ROW's.
-function viewPhoto(row, index) {
+// Photo INDEX of the opened note at its full size, the opened entry's own
+// file or recent row ROW's stored photo: {url, name}, or null.
+function photoOf(row, index) {
   const entry = app.entries.find((held) => held.id === app.entry);
   if (entry) {
     const images = entry.parts.filter((part) => part.kind === "image");
-    if (index >= images.length) return;
+    if (index >= images.length) return null;
     if (entryPhoto) URL.revokeObjectURL(entryPhoto);
     entryPhoto = URL.createObjectURL(images[index].blob);
-    photos.viewPhoto(entryPhoto, `Photo ${index + 1} of ${images.length}`);
-    return;
+    return {url: entryPhoto, name: `Photo ${index + 1} of ${images.length}`};
   }
   const item = app.recent?.[row];
   const blobs = item ? app.bodies.get(item.id)?.photos ?? [] : [];
-  if (index < blobs.length) photos.viewPhoto(`/blobs/${blobs[index]}`, `Photo ${index + 1} of ${blobs.length}`);
+  return index < blobs.length ? {url: `/blobs/${blobs[index]}`, name: `Photo ${index + 1} of ${blobs.length}`}
+    : null;
+}
+
+// Shows PHOTO, photoOf's, full screen, as the pinch FROM has it, if any.
+function viewPhoto(photo, from = null) {
+  if (photo !== null) photos.viewPhoto(photo.url, photo.name, from);
+}
+
+// Two fingers that land on an opened note's photo and spread by OPENS
+// open it full screen, the photo going on following them (zoom.js). The
+// listeners are passive, and those that follow the fingers are there only
+// while two rest on a photo, so a scroll's touches cost nothing and are
+// never held up.
+const OPENS = 1.08;
+function watchPinches() {
+  let pinch = null; // {photo, rect, at, apart}
+  const spread = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1;
+  const kinds = ["touchmove", "touchend", "touchcancel"];
+  const stop = () => {
+    pinch = null;
+    for (const kind of kinds) removeEventListener(kind, follow);
+  };
+  const follow = (event) => {
+    if (pinch === null || event.touches.length !== 2) {
+      stop();
+      return;
+    }
+    if (spread(event.touches) / pinch.apart < OPENS) return;
+    const {photo, rect, at, apart} = pinch;
+    stop();
+    viewPhoto(photo, {rect, at, apart, touches: event.touches});
+  };
+  $("scroller").addEventListener("touchstart", async (event) => {
+    stop();
+    if (event.touches.length !== 2) return;
+    const touches = [...event.touches];
+    const control = touches.map((touch) => touch.target.closest?.("#tree button")).find(Boolean);
+    if (!control) return;
+    const {action, first} = await app.host.actionOf(control);
+    if (((action >> 8) & 0xff) !== VIEW) return;
+    const photo = photoOf(first + (action & 0xff), action >>> 16);
+    if (photo === null) return;
+    const [a, b] = touches;
+    pinch = {photo, rect: control.getBoundingClientRect(), apart: spread(touches),
+             at: {x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2}};
+    for (const kind of kinds) addEventListener(kind, follow, {passive: true});
+  }, {passive: true});
 }
 
 // The opened row's item, fetched unless this generation's copy is kept.
@@ -1558,7 +1604,7 @@ async function act(action, first, held = 0) {
       removePart(row);
       break;
     case VIEW:
-      viewPhoto(first + row, at);
+      viewPhoto(photoOf(first + row, at));
       break;
     case ORIGINALS:
       app.originals = row === 1;
@@ -1682,6 +1728,7 @@ async function start() {
   render();
   app.host.frame();
   bind();
+  watchPinches();
   prepareMeter();
   navigator.serviceWorker?.register("/sw.js", {type: "module", scope: "/", updateViaCache: "none"})
     .catch(() => {});

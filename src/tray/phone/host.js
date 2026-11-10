@@ -933,6 +933,16 @@ export async function startHost({tiles, dock, scroller, content, tree, fields}, 
       handed.add(handle);
       painter.postMessage({images: [[handle, bitmap]]}, [bitmap]);
     },
+    /** Resolves to {action, first}: the action of the control the
+     *  mirror's ELEMENT shows, 0 for none, and the recent list's row its
+     *  window starts at, as ON_ACTION has them, once the page shows the
+     *  tree the module holds. */
+    actionOf(element) {
+      return new Promise((done) => whenShown(() => {
+        const index = mirrorTree.indexOf(mirrorTree.keyOf(element));
+        done({action: index === undefined ? 0 : kit.kit_action(index), first: windowed.first});
+      }));
+    },
     /** Lets the image HANDLE go: no state names it any more. */
     forgetImage(handle) {
       images.get(handle)?.close();
