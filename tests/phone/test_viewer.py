@@ -136,11 +136,15 @@ def test_a_pinch_over_an_opened_notes_photo_opens_it_and_elsewhere_does_not(phon
         f" && getComputedStyle({IMAGE}).visibility === 'visible'",
         what="the photo opened by the pinch",
     )
-    held = rect(p, IMAGE)
     # Three times as far apart as the pinch began: the photo three times
-    # its size on the note, about the fingers, which have not moved.
-    assert near(held["w"], 3 * photo["w"], 4)
-    assert near(held["x"] + held["w"] / 2, x, 4)
+    # its size on the note, about the fingers, which have not moved, once
+    # the pinch's last moves have landed.
+    p.browser.wait_for(
+        f"(() => {{ const r = {IMAGE}.getBoundingClientRect();"
+        f" return Math.abs(r.width - {3 * photo['w']}) <= 4"
+        f" && Math.abs(r.x + r.width / 2 - {x}) <= 4; }})()",
+        what="the photo following the pinch to three times its size",
+    )
     p.browser.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
     settled = at_rest(p)
     assert FIT_W - 1 <= settled["w"] <= MOST * FIT_W + 1
