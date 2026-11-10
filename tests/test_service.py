@@ -209,6 +209,20 @@ def test_a_repeat_is_idempotent_and_a_different_manifest_conflicts(service):
     assert store.item_path(ID).read_bytes() == stored
 
 
+def test_routes_take_only_a_full_id_not_its_tail(service):
+    """Every route naming a note takes its full ID: its bare tail is 404 in a
+    path and 400 as before=, though a note has that tail. Rejects a service
+    that resolves the tail the command line and Emacs take."""
+    _, port, _ = service()
+    assert put(port, ID, "buy oat milk")[0] == 201
+    tail = ID[-4:]
+    assert request(port, "GET", f"/items/{tail}")[0] == 404
+    assert request(port, "POST", f"/items/{tail}/discard")[0] == 404
+    assert put_note(port, tail, manifest("other"))[0] == 404
+    assert request(port, "GET", f"/items?recent=5&before={tail}")[0] == 400
+    assert request(port, "GET", f"/items/{ID}")[0] == 200
+
+
 def test_a_manifest_with_a_missing_blob_is_422_until_the_blobs_arrive(service):
     """A manifest naming blobs the service lacks answers 422 with each
     missing digest and stores nothing; after the blobs arrive the same

@@ -119,6 +119,12 @@ kept.
 - `tray config --json`: print the effective configuration.
 - `tray --version`: print tray's version (see Versions).
 
+Where a command takes a note's ID, its four-character tail stands for it: `tray show o9fa`
+shows the note whose ID ends in `-o9fa`. The tail is matched in any case, and when no note
+matches it as typed, `o` is read as `0` and `i` and `l` as `1`. A tail several notes share
+is refused, naming each of them newest first, so the full ID can be given. `tray add --id`
+takes a full ID only, and the service's routes take full IDs.
+
 Errors print `tray: <message>` and exit 1.
 
 ### Configuration

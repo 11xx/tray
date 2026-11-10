@@ -432,3 +432,61 @@ def test_config_flag_overrides_the_default_path(tray, tmp_path):
     assert tray("--config", str(other), "config", "--json")["format"] == "org"
     tray("--config", str(other), "add", "--id", ID, "org item")
     assert tray("path", ID).stdout.strip().endswith(f"{ID}.org")
+
+
+def test_a_unique_tail_stands_for_its_note(tray):
+    """show, path, triage and transcribe take a note's bare four-character
+    tail for its full ID when one note has it. Rejects a CLI that refuses the
+    tail as an invalid ID, or acts on another note."""
+    full = "20261110T090000Z-o9fa"
+    tray("add", "--id", full, "the note")
+    tray("add", "--id", "20261110T090100Z-7f3k", "another note")
+    assert tray("show", "o9fa", "--json")["id"] == full
+    assert tray("path", "o9fa").stdout.strip().endswith(f"{full}.md")
+    assert tray("triage", "o9fa", "--state", "done").stdout.strip() == full
+    assert tray("show", full, "--json")["state"] == "done"
+    refused = tray("transcribe", "o9fa", check=False)
+    assert refused.stderr == f"tray: item {full} has no audio to transcribe\n"
+
+
+def test_a_shared_tail_is_refused_naming_each_note_newest_first(tray):
+    """A tail several notes share is refused, naming each full ID newest
+    first and asking for the full ID, and nothing is triaged. Rejects picking
+    one of them, and an error that leaves the person to find the IDs."""
+    older, newer = "20261109T080000Z-7f3k", "20261110T080000Z-7f3k"
+    tray("add", "--id", newer, "newer")
+    tray("add", "--id", older, "older")
+    refused = tray("triage", "7f3k", "--state", "done", check=False)
+    assert refused.returncode == 1
+    assert refused.stderr == (
+        f"tray: several notes end in 7f3k: {newer}, {older}; give the full ID\n"
+    )
+    assert [item["state"] for item in tray("list", "--json")["items"]] == [
+        "open",
+        "open",
+    ]
+
+
+def test_a_tail_in_capitals_or_with_look_alikes_finds_its_note(tray):
+    """A tail typed in capitals finds its note, and one typed with o for 0,
+    or i or l for 1, finds the note whose tail has the digit once no note
+    matches it as typed. Rejects a case-sensitive match, a mapping that
+    shadows a note whose tail has the letter, and a tail nothing matches
+    reported as anything but a missing note."""
+    tray("add", "--id", "20261110T090000Z-o9fa", "letter o")
+    tray("add", "--id", "20261110T090100Z-0k1z", "digits")
+    assert tray("show", "O9FA", "--json")["id"] == "20261110T090000Z-o9fa"
+    assert tray("show", "ok1z", "--json")["id"] == "20261110T090100Z-0k1z"
+    assert tray("show", "OKLZ", "--json")["id"] == "20261110T090100Z-0k1z"
+    assert tray("show", "0kiz", "--json")["id"] == "20261110T090100Z-0k1z"
+    missing = tray("show", "zzzz", check=False)
+    assert (missing.returncode, missing.stderr) == (1, "tray: no item zzzz\n")
+
+
+def test_add_id_still_takes_only_a_full_id(tray):
+    """add --id creates a note under the ID given, so a bare tail is refused
+    even when a note has it. Rejects add resolving the tail to that note."""
+    tray("add", "--id", "20261110T090000Z-o9fa", "the note")
+    refused = tray("add", "--id", "o9fa", "another", check=False)
+    assert refused.returncode == 1 and "invalid item ID 'o9fa'" in refused.stderr
+    assert len(tray("list", "--json")["items"]) == 1

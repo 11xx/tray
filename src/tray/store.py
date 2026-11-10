@@ -58,6 +58,9 @@ BLOB_FILE = re.compile(r"([0-9a-f]{64})\.([0-9a-z]+)")
 HEX = re.compile(r"[0-9a-f]{64}")
 EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
 TRIAGE_STATES = tuple(state for state in STATES if state != "open")
+TAIL = re.compile(r"[0-9a-z]{4}", re.IGNORECASE)
+# The Crockford look-alikes a person may type for a digit.
+LOOK_ALIKES = str.maketrans("oil", "011")
 RETRY_SCHEMA = "tray-transcribe-state/2"
 RETRY_KEYS = ("attempts", "next_at", "last_exit", "last_error")
 NOTE_SCHEMA = "tray-note/2"
@@ -391,6 +394,37 @@ class Store:
         if len(found) > 1:
             raise Damaged(f"item {id} exists as both {found[0]} and {found[1]}")
         return found[0] if found else None
+
+    def resolve(self, typed):
+        """The full ID a person means by typed: a full ID is itself, and a
+        bare four-character tail is the one note whose ID ends in it, matched
+        case-insensitively, then with look-alikes read as digits when nothing
+        matches as typed. Reads only the names in the items directory."""
+        if not TAIL.fullmatch(typed):
+            return check_id(typed)
+        ids = self._ids()
+        tail = typed.lower()
+        for candidate in dict.fromkeys((tail, tail.translate(LOOK_ALIKES))):
+            found = sorted((id for id in ids if id[-4:] == candidate), reverse=True)
+            if len(found) == 1:
+                return found[0]
+            if found:
+                raise ValueError(
+                    f"several notes end in {typed}: {', '.join(found)};"
+                    " give the full ID"
+                )
+        raise UnknownItem(f"no item {typed}")
+
+    def _ids(self):
+        """The ID of every item file, by name alone."""
+        items = self.path("items")
+        if not self._check() or not items.exists():
+            return set()
+        return {
+            match[1]
+            for name in os.listdir(items)
+            if (match := ITEM_FILE.fullmatch(name))
+        }
 
     def read(self, id):
         """The item's path, raw bytes and parsed item."""

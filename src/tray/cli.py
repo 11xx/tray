@@ -156,7 +156,7 @@ def part_lines(described, number):
 
 
 def show(store, args, _config):
-    _, raw, item = store.read(args.id)
+    _, raw, item = store.read(store.resolve(args.id))
     if args.json:
         emit(store.describe(item))
         return
@@ -169,14 +169,17 @@ def show(store, args, _config):
 
 
 def path(store, args, _config):
-    found = store.item_path(args.id)
+    id = store.resolve(args.id)
+    found = store.item_path(id)
     if found is None:
-        raise ValueError(f"no item {args.id}")
+        raise ValueError(f"no item {id}")
     print(found)
 
 
 def triage(store, args, _config):
-    item = store.triage(args.id, args.state, args.target, args.note, amend=args.amend)
+    item = store.triage(
+        store.resolve(args.id), args.state, args.target, args.note, amend=args.amend
+    )
     if args.json:
         emit(store.describe(item))
     else:
@@ -197,14 +200,13 @@ def purge(store, args, config):
 def transcribe(store, args, config):
     transcriber = Transcriber(store, config["transcriber"])
     if args.id:
-        audio = [part for part in store.get(args.id).parts if part.kind == "audio"]
+        id = store.resolve(args.id)
+        audio = [part for part in store.get(id).parts if part.kind == "audio"]
         if not audio:
-            raise ValueError(f"item {args.id} has no audio to transcribe")
+            raise ValueError(f"item {id} has no audio to transcribe")
         chosen = [part.hex for part in audio if args.force or part.transcript != "done"]
         if not chosen:
-            raise ValueError(
-                f"item {args.id} is already transcribed; --force runs it again"
-            )
+            raise ValueError(f"item {id} is already transcribed; --force runs it again")
         results = [
             transcriber.attempt(hex, force=args.force) for hex in dict.fromkeys(chosen)
         ]
