@@ -333,6 +333,93 @@ def test_under_reduced_motion_the_receipt_leaves_when_undo_does(phone):
     assert p.browser.evaluate(DOCK_TEXTS) == []
 
 
+# Holds the draft's store for as long as window.__blocked stays true, with a
+# read-write transaction of its own, so every later read-write transaction
+# over the draft waits for it, in the order they were opened; and lists in
+# window.__writes the stores of each read-write transaction the page opens.
+BLOCK = """
+(() => {
+  const opened = IDBDatabase.prototype.transaction;
+  window.__writes = [];
+  IDBDatabase.prototype.transaction = function (names, mode, ...rest) {
+    if (mode === 'readwrite') window.__writes.push([].concat(names).sort().join(' '));
+    return opened.call(this, names, mode, ...rest);
+  };
+  return new Promise((held) => {
+    const request = indexedDB.open('tray');
+    request.onsuccess = () => {
+      const draft = request.result.transaction(['draft'], 'readwrite').objectStore('draft');
+      window.__blocked = true;
+      const spin = () => { if (window.__blocked) draft.get('note').onsuccess = spin; };
+      spin();
+      held(true);
+    };
+  });
+})()
+"""
+FINISHING = "window.__writes.includes('chunks draft entries')"
+SHOWN_PARTS = "[...document.querySelectorAll('#tree button')].filter((e) => e.textContent.startsWith('Remove ')).length"
+
+
+def send_while_saving(p, text):
+    """Types TEXT, records into the note, taps Stop, and taps Send twice while
+    Record says Saving, the recording's draft part written but held from
+    committing until both taps are in."""
+    type_note(p, text)
+    p.browser.wait_for(f"{PRESSED} === 'true'", what="Link on")
+    stored(p, f"(d) => d.text === {text!r}", "the text stored")
+    p.press("Start recording into the note")
+    p.browser.wait_for(f"{RECORDING} === 'true'")
+    time.sleep(1.2)
+    assert p.browser.evaluate(BLOCK)
+    p.press("Stop recording into the note")
+    p.browser.wait_for(FINISHING, what="the recording's part being written")
+    assert p.browser.evaluate(RECORDING) == "saving"
+    p.press("Send")
+    p.press("Send")
+    time.sleep(0.2)
+    p.browser.evaluate("window.__blocked = false")
+
+
+def test_send_while_a_joining_recording_saves_sends_it_with_the_note(phone):
+    """Send tapped twice while a recording that joins the note is still
+    being saved makes one note of the text and the recording, and leaves
+    neither the composer nor the stored draft holding a part. Rejects a note
+    sent without its recording, the recording deleted from the store while
+    the composer still shows it, and a second note from the second tap."""
+    p = phone()
+    p.open()
+    send_while_saving(p, "the gate code")
+    [item] = p.wait_items(1)
+    assert item.body == "the gate code"
+    assert [part.kind for part in item.parts] == ["audio"]
+    queue_empty(p)
+    p.browser.wait_for(f"{RECORDING} === 'false'")
+    time.sleep(0.5)
+    assert p.browser.evaluate(SHOWN_PARTS) == 0
+    assert p.browser.evaluate(f"{DRAFT}.then((d) => d.parts.length)") == 0
+    assert len(p.items()) == 1
+
+
+def test_after_send_during_saving_the_composer_shows_what_the_store_holds(phone):
+    """After Send during Saving, the composer shows the parts the stored
+    draft holds, and shows the same again after a reload. Rejects a composer
+    showing a recording the store no longer holds, which a reload or the
+    next Send loses."""
+    p = phone()
+    p.open()
+    send_while_saving(p, "the boiler")
+    p.wait_items(1)
+    p.browser.wait_for(f"{RECORDING} === 'false'")
+    time.sleep(0.5)
+    shown = p.browser.evaluate(SHOWN_PARTS)
+    held = p.browser.evaluate(f"{DRAFT}.then((d) => d.parts.length)")
+    p.browser.reload()
+    time.sleep(0.5)
+    assert (shown, held) == (p.browser.evaluate(SHOWN_PARTS), held)
+    assert shown == held
+
+
 # The module under node.
 
 TALLY, ON_TALLY, STEEL, INK_FILL, PAPER = (

@@ -341,7 +341,9 @@ It holds everything that makes a note:
     composer. Where the app cannot use the camera, or it is refused, the phone's own camera
     app takes the photo, and the app says so.
   - **Send**, at the end, outlined while the composer is empty and green once it holds
-    anything, makes one note of the text and every part.
+    anything, makes one note of the text and every part. Tapped while Record is saving a
+    recording that joins the note, it waits for the recording and sends it with the note;
+    tapping again meanwhile changes nothing.
 
   The composer is kept on the phone as it changes, so a reload or a closed app finds it as
   it was.

@@ -543,6 +543,10 @@ async function startRecording(alone = false) {
   renderMics();
 }
 
+// While a recording stopping into the note is saved, settles once it has
+// joined the composer, or turned out empty; else null.
+let joining = null;
+
 async function stopRecording() {
   const recording = app.recording;
   // A recording Link took for the note goes on its own if the note is full.
@@ -553,22 +557,22 @@ async function stopRecording() {
   app.saving = true;
   document.body.dataset.recording = "saving";
   render();
-  let entry;
-  try {
-    entry = await recording.stop(into);
-  } finally {
-    app.saving = false;
-    app.recordingInto = null;
-    document.body.dataset.recording = "false";
-    render();
-  }
   if (into === "draft") {
-    if (entry) app.draft.parts.push(entry);
-    settleLink();
-    if (entry) say(`Recorded ${clock(entry.duration)} into the note`);
-    else say("Nothing was recorded", "shown");
+    let joined;
+    joining = new Promise((resolve) => { joined = resolve; });
+    try {
+      const part = await stopAndSave(recording, into);
+      if (part) app.draft.parts.push(part);
+      settleLink();
+      if (part) say(`Recorded ${clock(part.duration)} into the note`);
+      else say("Nothing was recorded", "shown");
+    } finally {
+      joining = null;
+      joined();
+    }
     return;
   }
+  const entry = await stopAndSave(recording, into);
   if (entry) {
     offerUndo(sentOrKept("Recording"), receiptMeta(entry.parts, entry.hint),
               {kind: "capture", id: entry.id, content: {text: "", hint: entry.hint, parts: entry.parts}});
@@ -577,6 +581,19 @@ async function stopRecording() {
   }
   // The upload runs on its own, so the next recording need not wait for it.
   captured();
+}
+
+// Stops RECORDING, INTO as Recording.stop's, and answers what it saved;
+// Record says it is saving meanwhile.
+async function stopAndSave(recording, into) {
+  try {
+    return await recording.stop(into);
+  } finally {
+    app.saving = false;
+    app.recordingInto = null;
+    document.body.dataset.recording = "false";
+    render();
+  }
 }
 
 // Stops the recording running and keeps nothing of it.
@@ -811,7 +828,19 @@ async function restoreDraft() {
   }
 }
 
+// Whether a Send waits for a recording joining the note.
+let sendWaits = false;
+
+// Sends the composer as one note. A recording stopping into the note goes
+// with it: Send waits for it to join the composer, and a Send tapped
+// meanwhile adds nothing to the wait.
 async function sendNote() {
+  if (joining) {
+    if (sendWaits) return;
+    sendWaits = true;
+    await joining;
+    sendWaits = false;
+  }
   const field = $("text");
   const text = field.value;
   const {parts, chosen, auto, base} = app.draft;
