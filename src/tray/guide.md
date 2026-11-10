@@ -228,10 +228,12 @@ every such request is refused, and `tray serve` warns on start.
   "hints"}`. An empty label, a place that is not a whole number and any other body are
   400; a label the list holds in any case, or one past its 16, is 409; removing a label it
   does not hold is 404.
-- `GET /events`: a `text/event-stream` that sends the store's generation on connect and
-  again whenever an item or the hint list changes, through the service, `tray` in a shell or an editor. Each
-  event's data is `{"schema": "tray-events/1", "generation": N}`, a number to compare for
-  equality only, never item content; a client fetches what it shows when it moves. A comment
+- `GET /events`: a `text/event-stream` that sends the store's generation and the service's
+  version on connect and again whenever an item or the hint list changes, through the
+  service, `tray` in a shell or an editor. Each event's data is `{"schema": "tray-events/2",
+  "generation": N, "version": V}`: N is a number to compare for equality only, never item
+  content, and a client fetches what it shows when it moves; V is the build the service
+  runs, which a phone app running another build looks for an update to. A comment
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
@@ -240,7 +242,10 @@ every such request is refused, and `tray serve` warns on start.
   as `hints` and again as `destinations`, for a copy of the app that reads them by that
   name.
 - `GET /readyz`: `ready`.
-- Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`.
+- Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`. Each
+  answer names the service's version in a `Tray-Version` header, and the service writes it
+  into `index.html` and `sw.js` as it serves them, so each build's service worker differs
+  from every other's.
 
 A 4xx refuses the request: what it sends, or who sends it. A fault of the service's own is
 a 5xx with `{"error": "..."}`: 503 `the store is unavailable` while the store cannot be
@@ -414,9 +419,9 @@ The screen, top to bottom:
   Handled shows; with it on and no notes at all, it says "No notes yet."
 - **Settings**, always shown at the end of the page: **Microphone**, **Photos** (Smaller or
   Original), **Theme** and **Dark style**, each a row of choices of which one is filled, then
-  **Recording quality**, the bitrate in use, and **Version**, the service's version, such as
-  `2026.11.9`, with a build's commit cut to 7 hex digits. Keys move along a row of choices
-  with the arrow keys.
+  **Recording quality**, the bitrate in use, and **Version**, the version of the app the
+  phone runs, such as `2026.11.9`, with a build's commit cut to 7 hex digits. Keys move
+  along a row of choices with the arrow keys.
 
 The dock stays at the bottom of the screen, within reach of a thumb, as the rest scrolls.
 It holds everything that makes a note:
@@ -441,9 +446,11 @@ It holds everything that makes a note:
   own, so the notice stays until nothing has failed. While none of them can go, as the
   service refused each note itself, Retry gives way and the notice says "1 note cannot be
   sent" over "Open it to discard it" (see Queue). Otherwise the notice says what the screen does
-  not show, an error in red or work under way such as "Undoing" in dark; and offline, a
-  thin dark line says notes wait on the phone. A screen reader also hears the routine news
-  the notice leaves out, such as "Photo added".
+  not show, an error in red or work under way such as "Undoing" in dark; then, while an
+  update of the app is ready and no recording runs, a dark notice says "Update ready" over
+  "Loads when you pause" and offers **Update**, which loads it at once (see Updates); and
+  offline, a thin dark line says notes wait on the phone. A screen reader also hears the
+  routine news the notice leaves out, such as "Photo added".
 - When the configuration sets `instance_label`, an amber band across the top of the dock
   shows it, on one line, and Record says "into the test copy" while Link is off.
 - **The note box**: the note being written, the composer. Above its text are the parts it
@@ -629,8 +636,25 @@ send a note the service refused for what the note is: malformed or with text too
 it does not take (415). Any other refusal, of the login, of the rate or from something
 between the phone and the service, concerns what may change, and Retry sends that note
 again. Anything else, an unreachable service or a fault of the service's own (5xx)
-included, is tried again later, each note on its own. The app opens from the phone's own
-copy, offline too, and an updated app shows from the next open.
+included, is tried again later, each note on its own.
+
+**Updates.** The app opens from the phone's own copy, offline too, and that copy is one
+build whole. Its service worker belongs to one build and keeps that build's files in a
+cache of its own, each downloaded past the browser's cache and checked to name that build,
+so a deploy that lands during the download is tried again later rather than mixed in; a
+page is answered from one build's cache alone, and the caches of other builds go as a new
+build takes over. While the app is in front it looks for a new build as it opens, as it
+comes back to the front and as soon as `GET /events` names a build other than its own, so
+a deploy is found within seconds; offline it looks for nothing. A new build downloads in
+the background and waits. It applies by one reload at the next quiet moment: two seconds
+with nothing touched, nothing recording or being saved, no Undo offered and Record not
+held, neither the note field nor Add's field focused or open, no note opened, no photo
+shown whole, viewfinder or picker open, no photo being prepared and no upload sending.
+Until then the notice offers **Update**, which applies it at once, but never while
+recording. The note being written is stored first, and the hint label picked and Link,
+turned on by itself, stay as they were. A copy of the app older than these updates offers
+no Update: the new build downloads as it opens, and runs once the app has been closed and
+opened again.
 
 ## Emacs
 
@@ -716,8 +740,9 @@ shape does:
 - `tray-hints/1`: `tray hints --json`, `POST /hints/add` and `/hints/remove`'s answers, and
   the store's `hints.json`: `hints`, the labels in order.
 - `tray-hint/1`: the body of `POST /hints/add` and `/hints/remove`.
-- `tray-events/1` and `tray-phone-settings/5`: `GET /events` and `GET /settings`, with
-  `version`, `hints` and, when set, `instance_label`.
+- `tray-events/2`: `GET /events`, with `generation` and `version`.
+- `tray-phone-settings/5`: `GET /settings`, with `version`, `hints` and, when set,
+  `instance_label`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
 
 ## Versions
@@ -736,7 +761,8 @@ The version is derived from Git at build time and frozen into each wheel and sdi
 report it without Git. Every surface shows it:
 
 - `tray --version`.
-- The phone app, at the foot of Settings, from `GET /settings`.
+- The phone app, at the foot of Settings: the build it runs, which the service writes into
+  its page.
 - `emacs/tray.el`'s `Version:` header, the latest release, and `tray-version` in Emacs.
 - `CHANGELOG.md`'s top heading, at a release.
 

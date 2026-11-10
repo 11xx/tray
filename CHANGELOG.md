@@ -4,6 +4,14 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.10
 
+- The phone app updates in one step. While it is open it finds a new version within
+  seconds of the service being updated, downloads it whole in the background, and reloads
+  into it at the next pause: nothing recording, no Undo offered, not typing, no note or
+  photo open. Until then the notice says "Update ready" and offers Update, which loads it
+  at once. The note being written, the label picked and Link stay as they were, and the app
+  never runs files of two versions together. Settings' Version names the version the phone
+  runs. The first time, the new version runs once the app has been closed and opened
+  again.
 - A development copy of tray runs beside the one used day to day: `tray unit --checkout DIR`
   writes `tray-dev.service`, which runs a checkout on a port, configuration and store of its
   own, with a band saying so, and the phone installs it as a second app from its own
