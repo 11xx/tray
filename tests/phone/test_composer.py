@@ -531,7 +531,8 @@ def test_switch_while_the_camera_starts_takes_the_other_camera(phone):
 def test_the_notice_says_only_what_the_screen_does_not_show(phone, tmp_path):
     """News the screen already shows, Link turned on and a photo added, is
     announced through the live region but not drawn in the notice above the
-    dock; the Undo offer after Send is both, with Undo drawn beside it.
+    dock; the receipt after Send is both, what was sent over what it held,
+    with Undo drawn beside it.
     Rejects a notice that repeats what the composer shows, and a live
     region that loses what the notice leaves out."""
     p = open_phone(phone)
@@ -550,8 +551,9 @@ def test_the_notice_says_only_what_the_screen_does_not_show(phone, tmp_path):
 
     type_note(p, "said and shown")
     p.press("Send")
-    p.browser.wait_for(f"{status} === 'Note queued'", what="the Undo offer")
+    p.browser.wait_for(f"{status} === 'Note sent. 1 photo'", what="the Undo offer")
     p.browser.wait_for(
-        f"{drawn}.includes('Note queued') && {drawn}.includes('Undo')",
+        f"{drawn}.includes('Note sent') && {drawn}.includes('1 photo')"
+        f" && {drawn}.includes('Undo')",
         what="the Undo offer drawn",
     )

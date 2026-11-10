@@ -29,8 +29,10 @@
 // the rest. An open note sent from elsewhere says so where Discard would
 // be. Both need the service, and neither queues.
 //
-// After Send, a recording sent at once, or a Discard, the notice above the
-// dock offers Undo for the Undo window, until the next message replaces it.
+// After Send, a recording sent at once, or a Discard, the receipt above
+// the dock names what was sent, what it held and where it went, and offers
+// Undo for the Undo window, until the next message replaces it; then the
+// notice slot holds what it held before, or nothing.
 // What was sent is kept on the page meanwhile, even once its receipt
 // comes. Undoing a capture still queued takes it out of the queue, while
 // no upload runs, so it never reaches the service; one the service holds,
@@ -102,8 +104,9 @@ const app = {
   settings: {...FALLBACK_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "null")},
   // This device's ID, once read.
   device: null,
-  // What Undo would undo while the notice offers it: {kind: "capture",
-  // id, content: {text, hint, parts}} or {kind: "discard", id, item}.
+  // What Undo would undo while the receipt offers it: {kind: "capture",
+  // id, content: {text, hint, parts}} or {kind: "discard", id, item}, with
+  // the receipt's title and meta, and at, when it was offered.
   undo: null,
   // While Record is held to discard: {at, for}, when the hold shows, in ms
   // after the recording started, and how long from then it runs.
@@ -219,6 +222,22 @@ function firstLine(text) {
 
 const clocks = (durations) => durations.map((seconds) => clock(seconds ?? 0)).join(", ");
 
+// A receipt's meta line for a note of PARTS for HINT: one recording's
+// length, or how many there are, how many photos, or "text" for neither,
+// then where it goes, "0:07, for arc".
+function receiptMeta(parts, hint) {
+  const audio = parts.filter((part) => part.kind === "audio");
+  const photos = parts.length - audio.length;
+  const counted = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const held = [audio.length === 1 ? clock(audio[0].duration ?? 0) : audio.length ? counted(audio.length, "recording") : "",
+                photos ? counted(photos, "photo") : ""].filter(Boolean);
+  return [...(held.length ? held : ["text"]), ...(hint ? [`for ${hint}`] : [])].join(", ");
+}
+
+// What a capture's receipt says it was: sent, or kept on the phone while
+// the service cannot be reached.
+const sentOrKept = (what) => `${what} ${app.offline ? "kept" : "sent"}`;
+
 // What the expanded row shows of ITEM, the note fetched whole: its text,
 // its recordings with their transcripts, and its photos' blobs with their
 // heights over their widths as the service has them, or 0.
@@ -278,6 +297,10 @@ function view() {
     started: app.recording ? performance.now() - app.recording.elapsed() : 0,
     holdAt: app.holding?.at ?? 0,
     holdFor: app.holding?.for ?? 0,
+    receipt: app.undo?.title ?? "",
+    receiptMeta: app.undo?.meta ?? "",
+    undoAt: app.undo?.at ?? 0,
+    undoFor: app.undo ? app.settings.undo_seconds * 1000 : 0,
     bitrate,
     destinations,
     status: app.status.text,
@@ -384,9 +407,11 @@ function endUndo() {
   if (!undo.busy) release(undo);
 }
 
-// Says TEXT with Undo beside it, which undoes UNDO for the Undo window.
-function offerUndo(text, undo) {
-  say(text, "shown");
+// Offers Undo of UNDO for the Undo window, on a receipt saying TITLE over
+// META, which a screen reader hears.
+function offerUndo(title, meta, undo) {
+  say(meta ? `${title}. ${meta}` : title);
+  Object.assign(undo, {title, meta, at: performance.now()});
   app.undo = undo;
   undo.timer = setTimeout(() => {
     if (app.undo !== undo) return;
@@ -519,7 +544,7 @@ async function stopRecording() {
     return;
   }
   if (entry) {
-    offerUndo(`Recorded ${clock(entry.parts[0].duration)}`,
+    offerUndo(sentOrKept("Recording"), receiptMeta(entry.parts, entry.hint),
               {kind: "capture", id: entry.id, content: {text: "", hint: entry.hint, parts: entry.parts}});
   } else {
     say("Nothing was recorded", "shown");
@@ -743,7 +768,7 @@ async function sendNote() {
   try {
     await store(() => queue.sendDraft({id, text, hint, created: created.toISOString(),
                                        parts: parts.map((part) => part.id)}));
-    offerUndo("Note queued", {kind: "capture", id, content: {text, hint, parts}});
+    offerUndo(sentOrKept("Note"), receiptMeta(parts, hint), {kind: "capture", id, content: {text, hint, parts}});
     captured();
   } catch (error) {
     // Nothing was queued, and the stored draft is as it was.
@@ -875,7 +900,7 @@ async function discardNote(row) {
     return;
   }
   placeItem({...item, state: "discarded", discarded_by: app.device});
-  offerUndo("Note discarded", {kind: "discard", id: item.id, item});
+  offerUndo("Note discarded", "", {kind: "discard", id: item.id, item});
 }
 
 async function restoreNote(row) {

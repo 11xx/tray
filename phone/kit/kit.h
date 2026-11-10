@@ -353,7 +353,7 @@ enum kit_flags {
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
     KIT_TYPING = 512,        /* the note field has the focus */
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
-    KIT_UNDO = 2048,         /* Undo is offered for what status says just happened */
+    KIT_UNDO = 2048,         /* Undo is offered for the capture or discard receipt names */
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
     KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
 };
@@ -492,8 +492,15 @@ typedef struct tray_state {
     uint16_t photo_shapes[KIT_PHOTOS];         /*  14088: the expanded row's photos'
                                                           heights per their widths, in
                                                           1024ths, 0 for one not known */
-    char pool[KIT_POOL];                       /*  14120 */
-} tray_state;                                  /* 112424 bytes */
+    kit_text receipt;                          /*  14120: what Undo would undo, while
+                                                          it is offered: "Note sent" */
+    kit_text receipt_meta;                     /*  14128: what it held and where it
+                                                          went: "2 photos, for garden" */
+    double undo_at;                            /*  14136: now_ms() when Undo was offered */
+    uint32_t undo_for;                         /*  14144: ms from then that it lasts */
+    uint32_t reserved;                         /*  14148 */
+    char pool[KIT_POOL];                       /*  14152 */
+} tray_state;                                  /* 112456 bytes */
 
 #define KIT_CHECK(field, at) _Static_assert(offsetof(tray_state, field) == (at), #field)
 KIT_CHECK(started, 8);
@@ -525,8 +532,10 @@ KIT_CHECK(open_count, 14068);
 KIT_CHECK(version, 14072);
 KIT_CHECK(label, 14080);
 KIT_CHECK(photo_shapes, 14088);
-KIT_CHECK(pool, 14120);
-_Static_assert(sizeof(tray_state) == 112424, "tray_state size");
+KIT_CHECK(receipt, 14120);
+KIT_CHECK(undo_at, 14136);
+KIT_CHECK(pool, 14152);
+_Static_assert(sizeof(tray_state) == 112456, "tray_state size");
 _Static_assert(sizeof(kit_command) == 48, "kit_command size");
 _Static_assert(sizeof(kit_node) == 48, "kit_node size");
 _Static_assert(sizeof(kit_queue_row) == 48, "kit_queue_row size");

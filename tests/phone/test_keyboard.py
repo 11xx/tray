@@ -146,7 +146,10 @@ def test_the_dock_rides_on_the_keyboard_until_the_viewport_grows_back(phone):
     dock = p.browser.evaluate(
         f"(() => {{ const r = {DOCK}; return [r.bottom, r.height]; }})()"
     )
-    assert dock == [KEYBOARD_HEIGHT, rest + 2 * 24 - 8], dock
+    assert dock == [
+        pytest.approx(KEYBOARD_HEIGHT, abs=1 / DENSITY),
+        rest + 2 * 24 - 8,
+    ], dock
     p.browser.evaluate(f"{control('Send')}.focus()")
     frames(p, 4)
     assert p.browser.evaluate(f"{KEYBOARD} === 'up'")

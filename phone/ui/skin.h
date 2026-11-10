@@ -24,7 +24,12 @@ static const struct skin_base {
     uint16_t pad;          /* the page's side margin */
     uint16_t touch;        /* the least height of anything that takes a tap */
     uint16_t pill;         /* a control's drawn height, a full pill, centred in its touch-tall target */
-    uint16_t bar;          /* the record bar's height */
+    uint16_t bar;          /* the record bar's height, a full pill */
+    uint16_t bar_pad;      /* the record bar's padding either side, and its hold line's inset */
+    uint16_t mark;         /* the record bar's dot, and Stop */
+    uint16_t stop_radius;  /* Stop's corners */
+    uint16_t mark_gap;     /* between the record bar's mark, its words and its level */
+    uint16_t meter;        /* the level's width at the record bar's right end */
     uint16_t note;         /* the note field's height for one line of text, its padding included */
     uint16_t note_most;    /* the note field's height for six lines, past which its text scrolls */
     uint16_t outline;      /* a control's and the note box's frame */
@@ -34,7 +39,6 @@ static const struct skin_base {
     uint16_t dock_gap;     /* between the note box, the destinations and the record bar */
     uint16_t dock_bottom;  /* the dock's padding under the record bar */
     uint16_t dock_raised;  /* that padding while the keyboard is up, which the system bar leaves */
-    uint16_t bar_radius;
     uint16_t pitch;        /* a trace bar and the gap after it */
     uint16_t stroke;       /* a trace bar's width */
     uint16_t trace;        /* the trace's height */
@@ -47,6 +51,8 @@ static const struct skin_base {
     uint16_t icon;         /* a control's icon */
     uint16_t small_icon;   /* an icon in a line of meta text */
     uint16_t fuse;         /* the hold to discard's line along the record bar's foot */
+    uint16_t hold_below;   /* that line's height over the bar's foot */
+    uint16_t receipt_line; /* the line along the receipt's foot, as long as Undo has left */
     uint16_t chip_pad;     /* a pill's padding either side of its name */
     uint16_t chip_gap;     /* between destinations, and between the note box's parts */
     uint16_t for_gap;      /* between "For" and the first destination */
@@ -62,10 +68,11 @@ static const struct skin_base {
      * and the record label, which the timer shares. */
     type_step meta, body, read, head, label;
 } BASE = {
-    .pad = 20, .touch = 48, .pill = 40, .bar = 112, .note = 36, .note_most = 156, .outline = 1, .focus_edge = 2,
-    .press_radius = 12, .dock_top = 8, .dock_gap = 6, .dock_bottom = 16, .dock_raised = 8, .bar_radius = 24,
-    .pitch = 6, .stroke = 3, .trace = 64, .edge = 4, .open_edge = 6, .edge_gap = 14, .slip_right = 20,
-    .open_head = 56, .box_pad = 11, .icon = 24, .small_icon = 16, .fuse = 6, .chip_pad = 16, .chip_gap = 8,
+    .pad = 20, .touch = 48, .pill = 40, .bar = 72, .bar_pad = 28, .mark = 22, .stop_radius = 5,
+    .mark_gap = 14, .meter = 112, .note = 36, .note_most = 156, .outline = 1, .focus_edge = 2,
+    .press_radius = 12, .dock_top = 8, .dock_gap = 6, .dock_bottom = 16, .dock_raised = 8,
+    .pitch = 6, .stroke = 3, .trace = 40, .edge = 4, .open_edge = 6, .edge_gap = 14, .slip_right = 20,
+    .open_head = 56, .box_pad = 11, .icon = 24, .small_icon = 16, .fuse = 4, .hold_below = 8, .receipt_line = 3, .chip_pad = 16, .chip_gap = 8,
     .for_gap = 12, .slip_margin = 8, .slip_pad = 12, .slip_gap = 2, .day = 28, .day_gap = 10, .notice = 64,
     .notice_gap = 9, .band = 40,
     .meta = {14, 20}, .body = {17, 24}, .read = {17, 26}, .head = {21, 28}, .label = {28, 34},

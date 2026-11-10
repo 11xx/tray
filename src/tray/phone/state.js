@@ -57,7 +57,7 @@ const AT = {
   recentBefore: 13580, recentAfter: 13584, modes: 13588, attachmentCount: 13592, attachments: 13596,
   recordingCount: 13852, recordings: 13856, photoCount: 13984, photos: 13988, microphone: 14052,
   offer: 14056, holdAt: 14060, holdFor: 14064, openCount: 14068, version: 14072, label: 14080,
-  photoShapes: 14088, pool: 14120,
+  photoShapes: 14088, receipt: 14120, receiptMeta: 14128, undoAt: 14136, undoFor: 14144, pool: 14152,
 };
 const QUEUE_ROW = 48, RECENT_ROW = 96, ATTACHMENT = 16, RECORDING = 16;
 export const STATE_SIZE = AT.pool + POOL;
@@ -104,6 +104,10 @@ function itemHash(id) {
  *   label, openCount, the service's count of open notes,
  *   holdAt and holdFor, while Record is held to discard: when, in ms after
  *   started, the hold shows, and how long from then until it discards,
+ *   receipt and receiptMeta, while Undo is offered: what it would undo,
+ *   "Note sent", and what that held and where it went, "0:07, for arc",
+ *   with undoAt, when it was offered, in ms on now_ms's clock, and undoFor,
+ *   how long from then it lasts,
  *   queue: [{what, when, hint, error, recordings, photos, state,
  *            duration}], where voice: true stands for one recording,
  *   attachments: [{kind: "audio" | "image", image, duration}], the
@@ -158,12 +162,17 @@ export function writeState(memory, address, view) {
   data.setUint32(AT.bitrate, view.bitrate ?? 0, true);
   data.setUint32(AT.holdAt, view.holdAt ?? 0, true);
   data.setUint32(AT.holdFor, view.holdFor ?? 0, true);
+  data.setFloat64(AT.undoAt, view.undoAt ?? 0, true);
+  data.setUint32(AT.undoFor, view.undoFor ?? 0, true);
+  data.setUint32(AT.undoFor + 4, 0, true);
   const destinations = (view.destinations ?? []).slice(0, DESTINATIONS);
   data.setUint32(AT.destinationCount, destinations.length, true);
   destinations.forEach((name, i) => text(AT.destinations + 8 * i, name));
   text(AT.status, view.status);
   text(AT.version, view.version);
   text(AT.label, view.label);
+  text(AT.receipt, view.receipt);
+  text(AT.receiptMeta, view.receiptMeta);
   data.setUint32(AT.openCount, view.openCount ?? 0, true);
   data.setUint32(AT.statusError, view.statusError ? 1 : 0, true);
   const queue = (view.queue ?? []).slice(0, QUEUE);

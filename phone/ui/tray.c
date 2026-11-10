@@ -332,12 +332,15 @@ static void destinations(int32_t parent) {
 static const Clay_String INTO = CLAY_STRING_CONST("into the note");
 static const Clay_String INTO_COPY = CLAY_STRING_CONST("into the test copy");
 
+/* What the record bar says under the timer while recording: what a tap
+ * and a hold do, a tap sending the recording or adding it to the note. */
+static const Clay_String SEND_HINT = CLAY_STRING_CONST("Tap to send, hold to discard");
+static const Clay_String ADD_HINT = CLAY_STRING_CONST("Tap to add, hold to discard");
+
 /* What the record bar says while Record is held to discard: what holding
  * on and letting go do. */
 static const Clay_String HOLDING = CLAY_STRING_CONST("Keep holding to discard");
 static const Clay_String LET_GO = CLAY_STRING_CONST("Let go to keep recording");
-
-static void level_meter(double elapsed, float room);
 
 /* How far a hold to discard has run, 0 to 1. */
 static float hold_progress(double elapsed) {
@@ -348,83 +351,85 @@ static float hold_progress(double elapsed) {
     return into >= S->hold_for ? 1 : (float)(into / S->hold_for);
 }
 
-/* The hold's fuse along the record bar's foot, INNER wide: a faint track,
- * and over it the share of the hold run, burning towards the end, where
- * the recording is discarded. Reduced motion shows the track alone. */
-static void hold_fuse(float inner, float progress) {
-    Clay_Color fg = tone(KIT_ON_TALLY);
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(BASE.fuse)}},
-          .backgroundColor = faded(KIT_ON_TALLY, 0.3f), .cornerRadius = CLAY_CORNER_RADIUS(BASE.fuse / 2.0f),
-          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {24, -14},
+/* A line along the foot of the element it lies in, INSET from its sides
+ * and BELOW its foot, BASE.fuse tall, faint in FG with the share DONE
+ * whole; or, with TRACK clear, the share alone, solid. */
+static void foot_line(float inner, float inset, float below, uint16_t tall, Clay_Color fg, bool track, float done) {
+    Clay_Color faint = fg;
+    faint.a = track ? 255 * 0.35f : 0;
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner), CLAY_SIZING_FIXED(tall)}}, .backgroundColor = faint,
+          .floating = {.attachTo = CLAY_ATTACH_TO_PARENT, .offset = {inset, -below},
                        .attachPoints = {.element = CLAY_ATTACH_POINT_LEFT_BOTTOM,
                                         .parent = CLAY_ATTACH_POINT_LEFT_BOTTOM}}}) {
-        if (!has(KIT_REDUCED_MOTION) && progress > 0) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner * progress), CLAY_SIZING_GROW(0)}},
-                  .backgroundColor = fg, .cornerRadius = CLAY_CORNER_RADIUS(BASE.fuse / 2.0f)}) {}
+        if (done > 0) {
+            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(inner * done), CLAY_SIZING_GROW(0)}}, .backgroundColor = fg}) {}
         }
     }
 }
 
-/* The record bar while recording: the timer, the input level and Stop;
- * under the timer, while Link is on, that it records into the note. While Record is held to discard, what
- * holding on and letting go do stand where the level was and Stop, over
- * the hold's fuse. */
+/* The record bar's mark, BASE.mark square, in FG: a dot, or squared off
+ * into Stop while recording. */
+static void mark(Clay_Color fg, bool stop) {
+    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.mark), CLAY_SIZING_FIXED(BASE.mark)}}, .backgroundColor = fg,
+          .cornerRadius = CLAY_CORNER_RADIUS(stop ? BASE.stop_radius : BASE.mark / 2.0f)}) {}
+}
+
+/* FIRST in TOP's step and FONT over SECOND, if any, in META, in FG: a
+ * column that takes the record bar's room left, or with FIT no more than
+ * its texts need. */
+static void two_lines(Clay_String first, type_step top, uint16_t font, Clay_String second, Clay_Color fg, bool fit) {
+    float wide = 0;
+    if (fit) {
+        float under = second.length > 0 ? scene_width(second, BASE.meta.size, KIT_REGULAR) : 0;
+        wide = scene_width(first, top.size, font);
+        wide = under > wide ? under : wide;
+    }
+    CLAY({.layout = {.sizing = {fit ? CLAY_SIZING_FIXED(wide) : CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
+                     .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
+        scene_line(first, line(top, font, fg), !fit, 1);
+        if (second.length > 0) {
+            scene_line(second, line(BASE.meta, KIT_REGULAR, fg), !fit, 1);
+        }
+    }
+}
+
+static void level_meter(double elapsed);
+
+/* The record bar while recording, INNER wide: Stop, the timer over what a
+ * tap and a hold do, and the input level at the right end. While Record is
+ * held to discard, the timer, then what holding on and letting go do, over
+ * the hold's line along the bar's foot. */
 static void recording_face(float inner) {
     double elapsed = now_ms() - S->started;
     uint32_t seconds = elapsed > 0 ? (uint32_t)(elapsed / 1000) : 0;
-    bool holding = has(KIT_HOLDING);
+    Clay_Color fg = tone(KIT_ON_TALLY);
     scene_begin_string();
     clock_text(seconds);
     Clay_String timer = scene_end_string();
-    Clay_String stop = CLAY_STRING("Stop");
-    Clay_Color fg = tone(KIT_ON_TALLY);
-    float timer_w = scene_width(seconds >= 600 ? CLAY_STRING("00:00") : CLAY_STRING("0:00"), BASE.label.size, KIT_BOLD);
-    float stop_w = 16 + 10 + scene_width(stop, BASE.head.size, KIT_BOLD);
-    float room = inner - 2 * 24 - timer_w - stop_w - 2 * 20;
-    if (room < BASE.pitch) {
-        room = BASE.pitch;
-    }
-    bool linked = mode(KIT_INTO);
-    float into_w = linked ? scene_width(INTO, BASE.meta.size, KIT_REGULAR) : 0;
-    if (into_w > timer_w) {
-        room -= into_w - timer_w;
-        timer_w = into_w;
-    }
-    if (room < BASE.pitch) {
-        room = BASE.pitch;
-    }
-    CLAY({.id = CLAY_ID("timer"), .layout = {.sizing = {CLAY_SIZING_FIXED(timer_w), CLAY_SIZING_FIT(0)},
-                                            .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-        CLAY_TEXT(timer, words(BASE.label, KIT_BOLD, fg));
-        if (linked) {
-            CLAY_TEXT(INTO, words(BASE.meta, KIT_REGULAR, fg));
-        }
-    }
-    if (holding) {
-        CLAY({.id = CLAY_ID("holding"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 2,
+    if (has(KIT_HOLDING)) {
+        two_lines(timer, BASE.label, KIT_BOLD, (Clay_String){0}, fg, true);
+        CLAY({.id = CLAY_ID("holding"), .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                                                   .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
             one_line(HOLDING, line(BASE.body, KIT_BOLD, fg), true);
             one_line(LET_GO, line(BASE.meta, KIT_REGULAR, fg), true);
         }
-        hold_fuse(inner - 2 * 24, hold_progress(elapsed));
+        foot_line(inner - 2 * BASE.bar_pad, BASE.bar_pad, BASE.hold_below, BASE.fuse, fg, true,
+                  has(KIT_REDUCED_MOTION) ? 0 : hold_progress(elapsed));
         return;
     }
+    mark(fg, true);
+    two_lines(timer, BASE.label, KIT_BOLD, mode(KIT_INTO) ? ADD_HINT : SEND_HINT, fg, false);
     /* The level, in a box at least BASE.touch tall for Discard recording's node. */
-    CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(room), CLAY_SIZING_FIT(BASE.touch)},
+    CLAY({.id = CLAY_ID("level"), .layout = {.sizing = {CLAY_SIZING_FIXED(BASE.meter), CLAY_SIZING_FIT(BASE.touch)},
                                             .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
-        level_meter(elapsed, room);
-    }
-    CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .childGap = 10,
-                     .childAlignment = {CLAY_ALIGN_X_RIGHT, CLAY_ALIGN_Y_CENTER}}}) {
-        CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16)}}, .backgroundColor = fg,
-              .cornerRadius = CLAY_CORNER_RADIUS(3)}) {}
-        CLAY_TEXT(stop, words(BASE.head, KIT_BOLD, fg));
+        level_meter(elapsed);
     }
 }
 
-/* The input level, ROOM wide, ELAPSED into the recording. */
-static void level_meter(double elapsed, float room) {
+/* The input level, BASE.meter wide, ELAPSED into the recording. */
+static void level_meter(double elapsed) {
     Clay_Color fg = tone(KIT_ON_TALLY);
+    float room = BASE.meter;
     if (has(KIT_REDUCED_MOTION)) {
         /* One bar for the level now, which changes in place. */
         float level = peak_at(trace.last);
@@ -455,6 +460,10 @@ static void level_meter(double elapsed, float room) {
     }
 }
 
+/* Record, INNER wide, in PARENT: a BASE.bar tall pill in the same place and
+ * of the same size whatever it shows. At rest, steel, its dot and "Record",
+ * over where a recording goes when it joins the note or a test copy;
+ * recording, tally (recording_face); while a recording is stored, quiet. */
 static void record_bar(float inner, int32_t parent) {
     bool recording = has(KIT_RECORDING), saving = has(KIT_SAVING) && !recording;
     uint32_t action = KIT_ACTION(KIT_DO_RECORD, 0);
@@ -476,23 +485,18 @@ static void record_bar(float inner, int32_t parent) {
                    CLAY_STRING("Discard recording"), CLAY_ID("level"));
     }
     CLAY({.id = id,
-          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.bar)}, .padding = {24, 24, 0, 0},
-                     .childGap = 20, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
-          .backgroundColor = pressed_tone(back, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.bar_radius)}) {
+          .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(BASE.bar)},
+                     .padding = {BASE.bar_pad, BASE.bar_pad, 0, 0}, .childGap = BASE.mark_gap,
+                     .childAlignment = {recording ? CLAY_ALIGN_X_LEFT : CLAY_ALIGN_X_CENTER, CLAY_ALIGN_Y_CENTER}},
+          .backgroundColor = pressed_tone(back, pressed), .cornerRadius = CLAY_CORNER_RADIUS(BASE.bar / 2)}) {
         if (recording) {
             recording_face(inner);
         } else {
             Clay_Color fg = tone(saving ? KIT_PAPER : KIT_ON_STEEL);
-            CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(24), CLAY_SIZING_FIXED(24)}}, .backgroundColor = fg,
-                  .cornerRadius = CLAY_CORNER_RADIUS(12)}) {}
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                CLAY_TEXT(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), words(BASE.label, KIT_BOLD, fg));
-                /* The destination is the picked chip's to show. */
-                if (!saving && (linked || copy)) {
-                    one_line(linked ? INTO : INTO_COPY, line(BASE.body, KIT_REGULAR, fg), true);
-                }
-            }
+            mark(fg, false);
+            /* The destination is the picked chip's to show. */
+            two_lines(saving ? CLAY_STRING("Saving") : CLAY_STRING("Record"), BASE.label, KIT_BOLD,
+                      saving ? (Clay_String){0} : linked ? INTO : copy ? INTO_COPY : (Clay_String){0}, fg, true);
         }
     }
 }
@@ -559,9 +563,9 @@ static uint32_t failed_count(void) {
     return n;
 }
 
-/* What the notice slot holds: Undo's receipt while Undo is offered, else
- * the failed captures' notice while any capture has failed, else what the
- * app says the screen does not show otherwise, an error or work under way,
+/* What the notice slot holds: the receipt while Undo is offered, else the
+ * failed captures' notice while any capture has failed, else what the app
+ * says the screen does not show otherwise, an error or work under way,
  * else, while the service cannot be reached, the offline notice; or none. */
 enum { NO_NOTICE, RECEIPT, FAILED, SAID, OFFLINE };
 
@@ -570,18 +574,46 @@ static uint32_t notice_kind(void) {
            : has(KIT_OFFLINE) ? OFFLINE : NO_NOTICE;
 }
 
-/* The notice slot, just above the dock, inset as slips are, holding one
- * notice: BASE.notice tall, in ink, or in tally for failed captures and
- * errors, saying what happened, and with Undo for a receipt or one Retry
- * for every failed capture; or the offline notice, a thin ink one. Each is
- * text in GROUP for a screen reader. */
-static void notice(int32_t group) {
+/* How much of the Undo window is left, 1 to 0; whole under reduced motion,
+ * where the receipt's line stands still until the receipt leaves. */
+static float undo_left(void) {
+    double gone = now_ms() - S->undo_at;
+    if (has(KIT_REDUCED_MOTION) || S->undo_for == 0 || gone <= 0) {
+        return 1;
+    }
+    return gone >= S->undo_for ? 0 : 1 - (float)(gone / S->undo_for);
+}
+
+/* The notice of KIND's button, on its BACK fill in INK: Undo, over the
+ * receipt's line, or Retry. */
+static void buttons(uint32_t kind, uint32_t back, uint32_t ink, float width, int32_t group) {
+    uint32_t action = kind == RECEIPT ? KIT_ACTION(KIT_DO_UNDO, 0) : KIT_ACTION(KIT_DO_RETRY, 0);
+    Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : CLAY_STRING("Retry");
+    Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : CLAY_ID("retry");
+    scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
+    framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1), ink, label, KIT_BOLD, ink);
+    if (kind == RECEIPT) {
+        foot_line((width - 2 * BASE.slip_margin) * undo_left(), 0, 0, BASE.receipt_line, tone(ink), false,
+                  1);
+    }
+}
+
+/* The notice slot, WIDTH wide, just above the dock, inset as slips are,
+ * holding one notice: BASE.notice tall, saying what happened, in ink, or
+ * in tally for failed captures and errors; or the offline notice, a thin
+ * ink one. The receipt names what was sent in bold over what it held and
+ * where it went, with Undo, and a line along its foot in paper that
+ * shortens as the Undo window runs out; the failed captures' notice has
+ * one Retry for every failed capture. Each is text in GROUP for a screen
+ * reader. */
+static void notice(float width, int32_t group) {
     uint32_t kind = notice_kind(), n = failed_count();
     if (kind == NO_NOTICE) {
         return;
     }
-    Clay_String title = kind == OFFLINE ? CLAY_STRING("Offline. Notes wait on this phone.") : text_of(S->status);
-    Clay_String then = {0};
+    Clay_String title = kind == OFFLINE ? CLAY_STRING("Offline. Notes wait on this phone.")
+                        : kind == RECEIPT ? text_of(S->receipt) : text_of(S->status);
+    Clay_String then = kind == RECEIPT ? text_of(S->receipt_meta) : (Clay_String){0};
     if (kind == FAILED) {
         scene_begin_string();
         append_count(n, CLAY_STRING("note not sent"), CLAY_STRING("notes not sent"));
@@ -597,33 +629,19 @@ static void notice(int32_t group) {
     Clay_ElementId id = CLAY_ID("notice");
     scene_node(KIT_ROLE_TEXT, 0, group, 0, scene_end_string(), id);
     uint32_t back = kind == FAILED || (kind == SAID && S->status_error) ? KIT_TALLY : KIT_INK;
-    Clay_Color fg = tone(back == KIT_TALLY ? KIT_ON_TALLY : KIT_PAPER);
+    uint32_t ink = back == KIT_TALLY ? KIT_ON_TALLY : KIT_PAPER;
+    Clay_Color fg = tone(ink);
     CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
                      .padding = {BASE.slip_margin, BASE.slip_margin, 0, BASE.notice_gap}}}) {
         CLAY({.id = id, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIXED(kind == OFFLINE ? BASE.band : BASE.notice)},
                                    .padding = {BASE.slip_pad, BASE.slip_pad, 0, 0}, .childGap = BASE.slip_pad,
                                    .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}},
               .backgroundColor = tone(back)}) {
-            CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)},
-                             .layoutDirection = CLAY_TOP_TO_BOTTOM}}) {
-                if (kind == SAID) {
-                    scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, 2);
-                } else {
-                    one_line(title, kind == OFFLINE ? line(BASE.meta, KIT_REGULAR, fg) : line(BASE.body, KIT_BOLD, fg),
-                             true);
-                }
-                if (then.length > 0) {
-                    one_line(then, line(BASE.meta, KIT_REGULAR, fg), true);
-                }
-            }
-            if (kind == RECEIPT || kind == FAILED) {
-                uint32_t action = kind == RECEIPT ? KIT_ACTION(KIT_DO_UNDO, 0) : KIT_ACTION(KIT_DO_RETRY, 0);
-                Clay_String label = kind == RECEIPT ? CLAY_STRING("Undo") : CLAY_STRING("Retry");
-                Clay_ElementId button = kind == RECEIPT ? CLAY_ID("undo") : CLAY_ID("retry");
-                scene_node(KIT_ROLE_BUTTON, 0, group, action, label, button);
-                framed(button, CLAY_SIZING_FIT(0), faded(back, scene_pressed() == action ? 0.8f : 1),
-                       back == KIT_TALLY ? KIT_ON_TALLY : KIT_PAPER, label, KIT_BOLD,
-                       back == KIT_TALLY ? KIT_ON_TALLY : KIT_PAPER);
+            if (kind == SAID || kind == OFFLINE) {
+                scene_line(title, line(BASE.meta, KIT_REGULAR, fg), true, kind == SAID ? 2 : 1);
+            } else {
+                two_lines(title, BASE.body, KIT_BOLD, then, fg, false);
+                buttons(kind, back, ink, width, group);
             }
         }
     }
@@ -641,7 +659,7 @@ static void dock(float width) {
     CLAY({.id = id,
           .layout = {.sizing = {CLAY_SIZING_FIXED(width), CLAY_SIZING_FIT(0)}, .layoutDirection = CLAY_TOP_TO_BOTTOM},
           .backgroundColor = tone(KIT_PAPER)}) {
-        notice(group);
+        notice(width, group);
         if (S->label.length > 0) {
             Clay_ElementId band = CLAY_ID("band");
             Clay_String label = text_of(S->label);
@@ -1778,9 +1796,14 @@ void ui_dock(const tray_state *state, float width) {
     dock(width);
 }
 
+/* A recording's timer and level redraw the dock each display frame, or
+ * under reduced motion ten times a second; the receipt's line shortens
+ * each display frame while Undo is offered, and stands still under
+ * reduced motion. */
 double ui_wake(const tray_state *state) {
-    if (!(state->flags & KIT_RECORDING)) {
-        return -1;
+    bool still = state->flags & KIT_REDUCED_MOTION;
+    if (state->flags & KIT_RECORDING) {
+        return still ? 100 : 0;
     }
-    return state->flags & KIT_REDUCED_MOTION ? 100 : 0;
+    return state->flags & KIT_UNDO && state->undo_for > 0 && !still ? 0 : -1;
 }

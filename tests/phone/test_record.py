@@ -1,0 +1,412 @@
+"""Record and the receipt: in a headless browser against the real service,
+the receipt and the notice slot emptying once its time is up; under node,
+the record bar in each state, the receipt and its line, and what a
+recording frame redraws."""
+
+import time
+
+import pytest
+from conftest import control
+from test_composer import RECORDING, photos, queue_empty, removes, type_note
+from test_frames import emulate
+from test_kit import WIDTH, inside, node_named, recording_steps, run, state
+from test_theme import frames, pixel
+
+INK = "#15241d"  # the receipt's fill in light
+DOCK_TEXTS = "[...document.querySelectorAll('#tree .dock p')].map((e) => e.textContent)"
+STATUS = "document.getElementById('status').textContent"
+
+
+TEXT = "document.getElementById('text').value"
+DRAFT = "import('/queue.js').then((q) => q.loadDraft())"
+
+
+def box(p, name):
+    """The mirror's control NAME's box, as [x, y, w, h]."""
+    return p.browser.evaluate(
+        f"(() => {{ const b = {control(name)}.getBoundingClientRect();"
+        " return [b.x, b.y, b.width, b.height]; })()"
+    )
+
+
+def receipt_foot(p):
+    """A point inside the receipt, right of Undo and above its line, where
+    the page under the receipt shows only its side margin."""
+    _, y, _, h = box(p, "Undo")
+    return 400, round(y + h / 2 + 24)
+
+
+def test_the_notice_slot_empties_once_undo_has_passed(phone):
+    """After Send the receipt holds the notice slot with Undo; once the Undo
+    window has passed and the note has uploaded, the slot holds nothing:
+    no text in the dock's mirror, and the receipt's ink gone from the
+    pixels where it lay. Rejects a receipt that outlives Undo as a line of
+    text, in the mirror or in the drawing of the dock's strips."""
+    p = phone(undo_seconds=2)
+    emulate(p)
+    p.open()
+    type_note(p, "gone in a moment")
+    p.press("Send")
+    p.browser.wait_for(f"!!{control('Undo')}", what="the receipt")
+    frames(p)
+    x, y = receipt_foot(p)
+    assert pixel(p, x, y) == INK
+    p.wait_items(1)
+    queue_empty(p)
+    p.browser.wait_for(f"!{control('Undo')}", timeout=5, what="Undo to leave")
+    time.sleep(0.5)
+    frames(p)
+    assert p.browser.evaluate(DOCK_TEXTS) == []
+    assert pixel(p, x, y) != INK
+
+
+def test_a_note_still_uploading_leaves_the_slot_once_it_arrives(phone):
+    """A note whose upload outlasts the Undo window leaves the notice slot
+    empty once it arrives: nothing failed and the phone is online, so no
+    notice is owed. Rejects a line about the note that stays after its
+    upload completes."""
+    p = phone(undo_seconds=2)
+    emulate(p)
+    p.open()
+    p.proxy.shape = (3.0, 1_000_000)
+    type_note(p, "slow to arrive")
+    p.press("Send")
+    p.browser.wait_for(f"!!{control('Undo')}", what="the receipt")
+    p.browser.wait_for(f"!{control('Undo')}", timeout=5, what="Undo to leave")
+    p.wait_items(1, timeout=30)
+    p.proxy.shape = None
+    queue_empty(p)
+    time.sleep(0.5)
+    frames(p)
+    assert p.browser.evaluate(DOCK_TEXTS) == []
+
+
+def record(p, seconds, into):
+    """Records for SECONDS with Record, named for a recording INTO the note
+    or not."""
+    suffix = " into the note" if into else ""
+    p.press("Start recording" + suffix)
+    p.browser.wait_for(f"{RECORDING} === 'true'")
+    time.sleep(seconds)
+    p.press("Stop recording" + suffix)
+    p.browser.wait_for(f"{RECORDING} === 'false'")
+
+
+def test_the_receipt_says_what_was_sent_and_where(phone, tmp_path):
+    """A recording sent on its own for arc reads "Recording sent" over its
+    length and "for arc"; a note of text and two photos for garden reads
+    "Note sent" over "2 photos, for garden". Rejects a receipt that says
+    only that something was queued."""
+    p = phone(destinations=["arc", "garden"])
+    p.open()
+    p.press("arc")
+    record(p, 1.2, into=False)
+    p.browser.wait_for(
+        f"{DOCK_TEXTS}.some((t) => /^Recording sent\\. 0:0[12], for arc$/.test(t))",
+        what="the recording's receipt",
+    )
+    p.press("arc")
+    p.press("garden")
+    type_note(p, "bean poles")
+    p.choose("#photo-input", photos(p, tmp_path, 2))
+    p.browser.wait_for(f"{removes(p, 'photo')} === 2", what="the photos")
+    p.press("Send")
+    p.browser.wait_for(
+        f"{DOCK_TEXTS}.includes('Note sent. 2 photos, for garden')",
+        what="the note's receipt",
+    )
+
+
+def test_under_reduced_motion_the_receipt_leaves_when_undo_does(phone):
+    """With reduced motion, the receipt stands still and leaves when the
+    Undo window ends. Rejects a receipt that waits for its line."""
+    p = phone(undo_seconds=2)
+    p.browser.call(
+        "Emulation.setEmulatedMedia",
+        {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]},
+    )
+    p.open()
+    type_note(p, "still")
+    p.press("Send")
+    p.browser.wait_for(f"!!{control('Undo')}", what="the receipt")
+    p.browser.wait_for(f"!{control('Undo')}", timeout=5, what="the receipt to leave")
+    p.wait_items(1)
+    queue_empty(p)
+    time.sleep(0.3)
+    assert p.browser.evaluate(DOCK_TEXTS) == []
+
+
+# The module under node.
+
+TALLY, ON_TALLY, STEEL, INK_FILL, PAPER = (
+    0xC3301FFF,
+    0xFFFFFFFF,
+    0x1D6A51FF,
+    0x15241DFF,
+    0xE7ECE8FF,
+)
+RECORDS, HOLDING, REDUCED, UNDO = 4, 4096, 2, 2048
+LINKED, INTO = 1, 4
+LABEL = "Test copy: notes here are not kept"
+SEND_HINT = "Tap to send, hold to discard"
+ADD_HINT = "Tap to add, hold to discard"
+
+
+def record_node(frame):
+    [found] = [
+        n
+        for n in frame["tree"]
+        if n["role"] == 2 and n["name"].startswith(("Start rec", "Stop rec", "Saving"))
+    ]
+    return found
+
+
+def at_foot(frame, n):
+    """Node N's box as x, distance of its top from the dock's foot, w, h."""
+    return n["x"], frame["dock"]["height"] - n["y"], n["w"], n["h"]
+
+
+def fills(frame, box, color=None):
+    return [
+        c
+        for c in frame["dock"]["commands"]
+        if c["kind"] == 1 and inside(c, box) and (color is None or c["color"] == color)
+    ]
+
+
+def states(*views, clock=4000):
+    """A layout of each of VIEWS at CLOCK, a recording started at 1000."""
+    steps = [{"clock": clock}]
+    for view in views:
+        steps += [{"state": state(started=1000.0, **view)}, {"layout": WIDTH}]
+    return steps
+
+
+def test_record_keeps_its_place_and_size_in_every_state(node):
+    """Record is the same 72 px pill, in the same place over the dock's
+    foot, at rest, with Link on, on a test copy, recording, held to
+    discard, and saving; steel at rest, tally while recording. Rejects a
+    bar that grows, shrinks or moves as its state changes."""
+    frames = run(
+        node,
+        states(
+            {},
+            {"modes": LINKED},
+            {"label": LABEL},
+            {"flags": RECORDS},
+            {"flags": RECORDS | HOLDING, "holdAt": 2000, "holdFor": 1100},
+            {"flags": 8},
+        ),
+    )
+    places = {at_foot(f, record_node(f)) for f in frames}
+    assert len(places) == 1, places
+    x, _, w, h = places.pop()
+    assert h == 72 and x == 8 and w == WIDTH - 16
+    for frame, fill in zip(frames, [STEEL] * 3 + [TALLY] * 2, strict=False):
+        bar = record_node(frame)
+        [pill] = [c for c in fills(frame, bar, fill) if c["h"] == 72]
+        assert pill["radius"] == 36 and pill["w"] == bar["w"]
+
+
+def test_record_says_where_a_recording_goes(node):
+    """At rest Record says "Record"; with Link on, "Record" over "into the
+    note"; on a test copy, over "into the test copy", the second line in
+    META; each named for where it records. Rejects a second line in BODY,
+    and a label or a name that does not follow Link or the copy."""
+    rest, linked, copy = run(node, states({}, {"modes": LINKED}, {"label": LABEL}))
+    expected = [
+        (rest, "Start recording", ["Record"]),
+        (linked, "Start recording into the note", ["Record", "into the note"]),
+        (copy, "Start recording into the test copy", ["Record", "into the test copy"]),
+    ]
+    for frame, name, texts in expected:
+        bar = node_named(frame, name)
+        drawn_texts = [
+            c for c in frame["dock"]["commands"] if c["kind"] == 3 and inside(c, bar)
+        ]
+        assert [c["text"] for c in drawn_texts] == texts
+        assert [c["size"] for c in drawn_texts] == [28, 14][: len(texts)]
+
+
+@pytest.mark.parametrize("flags", [0, REDUCED], ids=["motion", "reduced-motion"])
+def test_recording_shows_stop_the_timer_the_hint_and_the_level(node, flags):
+    """Recording, the bar's dot is squared off into Stop, 22 square with
+    corners of 5; the timer in LABEL and under it what a tap and a hold do,
+    "Tap to send, hold to discard", or "Tap to add" while it joins the
+    note; and the level 112 wide and at most 40 tall at the bar's right
+    end, under Discard recording's node, at least 48 square, for keys and
+    screen readers alone. Rejects the record dot left round, a timer
+    without its hint, and a level that is not the drawn size or place."""
+    alone, joining = run(
+        node,
+        states({"flags": RECORDS | flags}, {"flags": RECORDS | flags, "modes": INTO}),
+    )
+    for frame, name, hint in (
+        (alone, "Stop recording", SEND_HINT),
+        (joining, "Stop recording into the note", ADD_HINT),
+    ):
+        bar = node_named(frame, name)
+        [stop] = [c for c in fills(frame, bar, ON_TALLY) if c["w"] == c["h"] == 22]
+        assert stop["radius"] == 5
+        texts = [
+            c for c in frame["dock"]["commands"] if c["kind"] == 3 and inside(c, bar)
+        ]
+        assert [(c["text"], c["size"]) for c in texts] == [("0:03", 28), (hint, 14)]
+        assert texts[0]["x"] == texts[1]["x"] > stop["x"] + 22
+        discard = node_named(frame, "Discard recording")
+        assert discard["flags"] & 32 and inside(discard, bar)
+        assert discard["w"] >= 48 and discard["h"] >= 48
+        assert discard["w"] == 112 and bar["x"] + bar["w"] - discard["x"] - 112 == 28
+        level = [c for c in fills(frame, discard) if c["color"] & 0xFF]
+        assert level and all(c["h"] <= 40 for c in level)
+
+
+@pytest.mark.parametrize("flags", [0, REDUCED], ids=["motion", "reduced-motion"])
+def test_holding_says_what_holding_and_letting_go_do_over_its_line(node, flags):
+    """Held to discard, the bar shows the timer, "Keep holding to discard"
+    over "Let go to keep recording", and along its foot, 8 px up and inset
+    as its text, a 4 px line whose run grows with the hold: half of it
+    halfway through; under reduced motion the track alone. Rejects the
+    hold's words without the line, a line of another height, and one that
+    moves under reduced motion."""
+    [frame] = run(
+        node,
+        states(
+            {"flags": RECORDS | HOLDING | flags, "holdAt": 2000, "holdFor": 2000},
+            clock=4000,
+        ),
+    )
+    bar = node_named(frame, "Stop recording")
+    texts = [
+        c["text"]
+        for c in frame["dock"]["commands"]
+        if c["kind"] == 3 and inside(c, bar)
+    ]
+    assert texts == ["0:03", "Keep holding to discard", "Let go to keep recording"]
+    lines = [c for c in fills(frame, bar) if c["h"] == 4]
+    track = max(lines, key=lambda c: c["w"])
+    assert track["x"] == bar["x"] + 28 and track["w"] == bar["w"] - 56
+    assert bar["y"] + bar["h"] - (track["y"] + 4) == 8
+    runs = [c for c in lines if c is not track]
+    if flags:
+        assert runs == []
+    else:
+        [done] = runs
+        assert done["color"] == ON_TALLY and done["w"] == pytest.approx(track["w"] / 2)
+
+
+def receipt_view(**changes):
+    return {
+        "flags": UNDO,
+        "receipt": "Recording sent",
+        "receiptMeta": "0:07, for arc",
+        "undoAt": 1000.0,
+        "undoFor": 8000,
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("flags", [0, REDUCED], ids=["motion", "reduced-motion"])
+def test_the_receipt_names_what_was_sent_and_its_line_shortens(node, flags):
+    """The receipt rests 9 px above the dock, inset 8 px, 64 px tall and
+    filled with ink, with no canary: its title in bold BODY over its meta
+    line in META, Undo, and a 3 px line in paper along its foot, as long as
+    Undo has left, whole at first and half at half time; under reduced
+    motion whole throughout, and the module asks for no redrawing for it.
+    It grows the dock upward and moves nothing in it. Rejects a line that
+    does not shorten, one that moves under reduced motion, and a receipt
+    that pushes Record."""
+    view = receipt_view(flags=UNDO | flags)
+    calm, first, half = run(
+        node,
+        [{"state": state()}, {"clock": 1000}, {"layout": WIDTH}]
+        + [{"state": state(**view)}, {"layout": WIDTH}]
+        + [{"clock": 5000}, {"layout": WIDTH}],
+    )
+    for frame in (first, half):
+        receipt = node_named(frame, "Recording sent. 0:07, for arc")
+        assert (receipt["x"], receipt["w"], receipt["h"]) == (8, WIDTH - 16, 64)
+        assert record_node(frame)["y"] - (receipt["y"] + 64) > 9
+        assert frame["dock"]["height"] == calm["dock"]["height"] + 73
+        assert at_foot(frame, record_node(frame)) == at_foot(calm, record_node(calm))
+        [fill] = [c for c in fills(frame, receipt, INK_FILL) if c["h"] == 64]
+        assert fill["w"] == WIDTH - 16
+        assert not fills(frame, receipt, 0xE9C62EFF)
+        texts = {
+            c["text"]: c
+            for c in frame["dock"]["commands"]
+            if c["kind"] == 3 and inside(c, receipt)
+        }
+        assert texts["Recording sent"]["weight"] == 700
+        assert texts["Recording sent"]["size"] == 17
+        assert texts["0:07, for arc"]["size"] == 14
+        assert node_named(frame, "Undo")["h"] >= 48
+    lines = [
+        [
+            c
+            for c in fills(f, node_named(f, "Recording sent. 0:07, for arc"), PAPER)
+            if c["h"] == 3
+        ]
+        for f in (first, half)
+    ]
+    [whole], [later] = lines
+    assert whole["w"] == WIDTH - 16 and whole["x"] == 8
+    assert later["w"] == pytest.approx((WIDTH - 16) * (1 if flags else 0.5))
+    assert half["wake"] == (-1 if flags else 0)
+    assert calm["wake"] == -1
+
+
+def test_one_notice_at_a_time_the_receipt_first(node):
+    """The notice slot holds one notice: the receipt over the failed
+    captures' notice, which is over the offline notice. Rejects a receipt
+    hidden by failed captures, and offline shown over a failure."""
+    failed = {"what": "x", "when": "4:12 PM", "state": "conflict", "error": "no"}
+    all_three, two, one = run(
+        node,
+        [
+            {"state": state(**receipt_view(flags=UNDO | 64), queue=[failed])},
+            {"layout": WIDTH},
+            {"state": state(flags=64, queue=[failed])},
+            {"layout": WIDTH},
+            {"state": state(flags=64)},
+            {"layout": WIDTH},
+        ],
+    )
+    notices = ("Recording sent", "1 note not sent", "Offline.")
+    texts = [
+        [
+            n["name"]
+            for n in f["tree"]
+            if n["role"] == 7 and n["name"].startswith(notices)
+        ]
+        for f in (all_three, two, one)
+    ]
+    assert texts == [
+        ["Recording sent. 0:07, for arc"],
+        ["1 note not sent. Tap Retry to send it"],
+        ["Offline. Notes wait on this phone."],
+    ]
+
+
+def test_a_recording_frame_redraws_only_the_record_bar(node):
+    """Between two frames of a recording, the timer and the level moved
+    on, every command of the dock that differs lies inside the record bar,
+    so the dock's strips outside it are not handed over again. Rejects a
+    recording that changes anything else in the dock."""
+    levels = [(1000 + 40 * i, (i % 7) / 7) for i in range(60)]
+    steps = recording_steps(levels) + [{"clock": 3400}, {"layout": WIDTH}]
+    steps += [{"clock": 4100}, {"level": 0.9}, {"dock": True}]
+    first, second = run(node, steps)
+    bar = node_named(first, "Stop recording")
+    before = {c["hash"] for c in first["dock"]["commands"]}
+    after = {c["hash"] for c in second["dock"]["commands"]}
+    differ = [
+        c
+        for frame, other in ((first, after), (second, before))
+        for c in frame["dock"]["commands"]
+        if c["hash"] not in other
+    ]
+    assert differ
+    assert all(inside(c, bar) for c in differ), [
+        c for c in differ if not inside(c, bar)
+    ]

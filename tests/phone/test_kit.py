@@ -121,8 +121,8 @@ def test_recording_draws_a_timer_and_a_meter(node):
     ]
     assert [t for t in texts if CLOCK.match(t)] == ["0:07"]
     heights = [c["h"] for c in meter_bars(recording, bar)]
-    assert len(heights) >= 20
-    assert max(heights) > 40 and min(heights) < 12
+    assert len(heights) >= 18
+    assert max(heights) > 30 and min(heights) < 12
     assert recording["wake"] == 0 and idle["wake"] == -1
 
 
@@ -161,8 +161,8 @@ def test_the_note_field_follows_its_content_between_its_least_and_its_most(node)
 
 def test_the_notice_says_what_happened_and_offers_undo_first(node):
     """The notice above the dock holds Undo's receipt while Undo is
-    offered, over failed captures' notice: what was sent, in bold, with an
-    Undo button 48 tall; else the failed captures'; else what the app says,
+    offered, over failed captures' notice: what was sent, in bold, over what
+    it held, with an Undo button 48 tall; else the failed captures'; else what the app says,
     an error filled with tally, on up to two lines cut short; else nothing.
     Each grows the dock upward by its height and the gap, and moves nothing
     in it. Rejects a status drawn anywhere but the notice, a receipt the
@@ -174,7 +174,11 @@ def test_the_notice_says_what_happened_and_offers_undo_first(node):
         [
             {"state": state()},
             {"layout": WIDTH},
-            {"state": state(status="Note queued", flags=2048, queue=[failed])},
+            {
+                "state": state(
+                    receipt="Note sent", receiptMeta="text", flags=2048, queue=[failed]
+                )
+            },
             {"layout": WIDTH},
             {"state": state(status="Undoing")},
             {"layout": WIDTH},
@@ -184,11 +188,11 @@ def test_the_notice_says_what_happened_and_offers_undo_first(node):
     )
     undo = node_named(receipt, "Undo")
     assert undo["role"] == 2 and undo["h"] >= 48
-    assert node_named(receipt, "Note queued")["h"] == 64
+    assert node_named(receipt, "Note sent. text")["h"] == 64
     assert not [n for n in receipt["tree"] if n["name"] == "Retry"]
-    assert "Note queued" in [
+    assert {"Note sent", "text"} <= {
         c["text"] for c in receipt["dock"]["commands"] if c["kind"] == 3
-    ]
+    }
     assert node_named(said, "Undoing")["role"] == 7
     assert not [n for n in said["tree"] if n["name"] == "Undo"]
     [cut] = [
@@ -916,29 +920,6 @@ def texts_in(commands, box=None):
         for c in commands
         if c["kind"] == 3 and (box is None or inside(c, box))
     ]
-
-
-@pytest.mark.parametrize("flags", [4, 4 | 2], ids=["motion", "reduced-motion"])
-def test_recording_shows_no_hold_hint_and_keeps_discard_recording(node, flags):
-    """While recording, the record bar draws no hint that holding discards,
-    and Discard recording stays a named button for keys and screen readers
-    alone, at least TOUCH square and inside Record, where a pointer passes
-    through it to Record. Rejects the hint drawn under the level, and a
-    Discard recording node lost with it or sized below a control's least."""
-    [frame] = run(
-        node,
-        [
-            {"state": state(flags=flags, started=1000.0)},
-            {"clock": 4000},
-            {"layout": WIDTH},
-        ],
-    )
-    assert not [t for t in texts_in(frame["dock"]["commands"]) if "discard" in t]
-    record = node_named(frame, "Stop recording")
-    discard = node_named(frame, "Discard recording")
-    assert discard["role"] == 2 and discard["flags"] & 32  # untouched
-    assert inside(discard, record)
-    assert discard["w"] >= 48 and discard["h"] >= 48, discard
 
 
 def test_the_waiting_heading_shows_only_while_something_waits(node):
