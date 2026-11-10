@@ -12,9 +12,10 @@ own. Each action runs REPEAT times:
 
 - Settings opened and closed, the Dark theme picked in it and System again,
   the phone turning dark and light again, a destination picked and
-  unpicked, a note closed and opened, a queue entry added, retried and
-  discarded, a note sent, a live update (an item written to the store), and
-  a recording started and stopped;
+  unpicked, a note closed and opened, Handled pressed and released, a
+  queue entry added, the failed ones retried and one discarded, a note
+  sent, a live update (an item written to the store), and a recording
+  started and stopped;
 - the composer's: Link turned on and off, a phone camera's photo (4032 by
   3024) joining from the picker and one removed, the viewfinder opened,
   its shutter and its closing, and a note of text and two photos sent;
@@ -222,7 +223,7 @@ def actions(phone, run, photo):
         )
 
     def refused():
-        """A queue entry the service refused, with its Retry and Discard."""
+        """A queue entry the service refused, with Retry and its Discard."""
         browser.evaluate(
             f"""(async () => {{
                  const id = '20261108T1400{run:02d}Z-perf';
@@ -232,8 +233,16 @@ def actions(phone, run, photo):
                  await window.__queue.update(id, {{state: 'refused', error: 'too large'}});
                }})()"""
         )
-        browser.wait_for(f"!!{button('Retry ' + entry)}", what="the refused entry")
+        browser.wait_for(f"!!{button('Discard ' + entry)}", what="the refused entry")
         time.sleep(0.3)
+
+    def retry():
+        """Retry for the failed entries, or, where each has its own, the
+        refused entry's."""
+        browser.evaluate(
+            f"{{ const control = {button('Retry ' + entry)} ?? {button('Retry')};"
+            f" {later('control.click()')}; }}"
+        )
 
     def typed():
         browser.evaluate(
@@ -346,8 +355,10 @@ def actions(phone, run, photo):
         ("unpick it", nothing, press("arc")),
         ("close the note", nothing, press(note)),
         ("open the note", nothing, press(note)),
+        ("show handled notes", nothing, press("Show handled notes")),
+        ("hide handled notes", nothing, press("Show handled notes")),
         ("add a queue entry", nothing, queue_entry),
-        ("retry a queue entry", refused, press("Retry " + entry)),
+        ("retry a queue entry", refused, retry),
         ("discard a queue entry", refused, press("Discard " + entry)),
         ("send a note", typed, press("Send")),
         ("a live update", nothing, live),
