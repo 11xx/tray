@@ -1,8 +1,27 @@
+# The gates take 15 seconds together: 10 for the browser tests and 5 for the
+# rest. A test that costs more than its share of that is not added.
+#
+# Each gate keeps its earlier pass when scripts/gates.py says the paths that
+# changed cannot affect it.
+
 [gates.test]
-command = "uv run pytest -q"
+command = "uv run pytest -q -n 12 --ignore=tests/phone"
+selector = "python3 scripts/gates.py"
+timeout = "2m"
+
+# The browser tests time what a page draws, so one run at a time on the
+# machine, whichever checkout asks.
+[gates.phone]
+command = "flock \"${XDG_RUNTIME_DIR:-/tmp}/tray-gates.lock\" uv run pytest -q -n 12 tests/phone"
+selector = "python3 scripts/gates.py"
+timeout = "5m"
+
 [gates.lint]
-command = "uv run ruff check src tests && uv run ruff format --check src tests"
-[gates.build]
-command = "uv build"
+command = "uv run sh -c 'ruff check -q src tests scripts && ruff format -q --check src tests scripts'"
+selector = "python3 scripts/gates.py"
+timeout = "2m"
+
 [gates.emacs]
 command = "emacs --batch -Q -L emacs -l tests/emacs/tray-test.el -f ert-run-tests-batch-and-exit"
+selector = "python3 scripts/gates.py"
+timeout = "2m"

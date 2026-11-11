@@ -96,3 +96,19 @@ subset by `scripts/phone_font.py` from `Cantarell-VF.otf`.
 The app's icons and favicons are drawn by `scripts/phone_icons.py`, byte for byte the same on
 every run; `scripts/phone_icons.py --previews DIR` draws the mark at the sizes worth judging by
 eye, the dark tile among them.
+
+## Tests
+
+`.arc/gates.toml` declares four gates, which take 15 seconds together on 16 cores:
+
+| Gate | Runs | Budget |
+| --- | --- | --- |
+| `phone` | `uv run pytest -n 12 tests/phone`, the app in a headless browser | 10 s |
+| `test` | `uv run pytest -n 12 --ignore=tests/phone` | 2 s |
+| `emacs` | the ERT tests of `emacs/tray.el` | 2 s |
+| `lint` | ruff over `src`, `tests` and `scripts` | 1 s |
+
+A test earns its place inside that budget: one that starts a browser costs about a second,
+so a file keeps two of them at most, and a test of anything else stays under 0.3 s.
+`scripts/gates.py` tells arc which gates a change's paths can affect, and the others keep
+the pass they have.
