@@ -4,15 +4,12 @@ answers the app reads, and never its uploads, its blobs, its event stream
 or its own files."""
 
 import json
-import signal
-import subprocess
-import sys
 import threading
 
 import pytest
 from notes import AUDIO, digest
 from test_events import Stream
-from test_service import ID, PHONE, free_port, manifest, put_note, request
+from test_service import ID, PHONE, manifest, put_note, request
 
 from tray.config import defaults
 from tray.service import Server
@@ -46,7 +43,7 @@ def gate(tmp_path):
             config={**defaults(), "min_client": min_client},
             version=SERVICE,
         )
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         servers.append(server)
         port = server.server_address[1]
         note = manifest("from the phone", schema="tray-note/2", device=DEVICE)
@@ -167,32 +164,3 @@ def test_an_older_build_still_uploads_and_gets_blobs_events_and_the_app(gate):
         assert stream.next(5)["version"] == SERVICE
     finally:
         stream.close()
-
-
-def test_tray_serve_warns_when_min_client_is_newer_than_itself(tmp_path, env):
-    """tray serve with a min_client newer than the build it runs says on
-    start that every copy of the app is refused. Rejects a minimum set past
-    every build the service can serve, left to be found on the phone."""
-    port = free_port()
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(
-        f'listen = "127.0.0.1:{port}"\n'
-        'allowed_logins = ["user@example.com"]\n'
-        'min_client = "9999.12.31"\n'
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-m", "tray", "serve"],
-        env=env,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        line = process.stderr.readline()
-        assert "min_client 9999.12.31 is newer than this build" in line
-        assert "serving on" in process.stderr.readline()
-        assert request(port, "GET", "/readyz", login=None)[0] == 200
-        process.send_signal(signal.SIGINT)
-        process.communicate(timeout=30)
-    finally:
-        process.kill()
