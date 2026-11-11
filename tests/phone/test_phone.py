@@ -1,6 +1,7 @@
 """The phone app, driven in a headless browser against the real service."""
 
 import hashlib
+import time
 from pathlib import Path
 
 from conftest import control, mirrored_text
@@ -156,3 +157,123 @@ def test_a_tap_on_the_dock_reaches_its_control_at_any_scroll(phone):
                })"""
         )
         assert hits == [True, True, True], scroll
+
+
+ONLINE = "window.dispatchEvent(new Event('online'))"
+
+EBML = [0x1A, 0x45, 0xDF, 0xA3]
+
+
+def entries_where(condition):
+    """An expression for the IDs of the queue's entries, as {ids}, once
+    CONDITION(entries) holds, and null before."""
+    return (
+        "import('/queue.js').then((q) => q.list()).then((entries) =>"
+        f" ({condition})(entries) ? {{ids: entries.map((e) => e.id)}} : null)"
+    )
+
+
+def queued_ids(phone, condition, what=None):
+    return phone.browser.wait_for(entries_where(condition), what=what)["ids"]
+
+
+def test_a_voice_capture_becomes_one_item_with_the_recorded_bytes(phone):
+    """A capture of about a second becomes one phone note whose one audio part's
+    blob is byte-identical to the queued Blob, with the picked destination
+    as its hint and its duration set. Rejects a dropped or mangled hint and
+    a body re-encoded on the way."""
+    p = phone(hints=["arc", "été"])
+    p.proxy.fail_puts = True
+    p.quicken()
+    p.open()
+    p.press("été")
+    p.record(0.8)
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a failed upload")
+    blob = p.browser.evaluate(
+        """import('/queue.js').then(async (q) => {
+             const [entry] = await q.list();
+             const [part] = entry.parts;
+             const head = new Uint8Array(await part.blob.slice(0, 4).arrayBuffer());
+             return {sha: await q.sha256(part.blob), size: part.blob.size,
+                     head: [...head], recorded: part.sha256};
+           })"""
+    )
+    assert blob["head"] == EBML and blob["size"] > 1000
+    assert blob["sha"] == blob["recorded"]
+
+    p.proxy.fail_puts = False
+    p.browser.evaluate(ONLINE)
+    [item] = p.wait_items(1)
+    queued_ids(p, "(es) => es.length === 0")
+    stored = p.store.blob_path(blob["sha"]).read_bytes()
+    assert hashlib.sha256(stored).hexdigest() == blob["sha"]
+    [part] = item.parts
+    assert part.blob == "sha256:" + blob["sha"]
+    assert (item.id, item.source, item.hint) == (id, "phone", "été")
+    assert part.duration in (1, 2)
+    [put] = p.proxy.puts_to(id)
+    assert put["status"] == 201
+
+
+def test_a_capture_made_offline_survives_a_reload_and_uploads_once(phone):
+    """With the service unreachable a capture stays queued in IndexedDB
+    through a reload, the page coming from the service worker's cache; when
+    the service is back and the page hears `online` it uploads exactly once,
+    and later loads send nothing more. Rejects an in-memory queue and a
+    double upload."""
+    p = phone()
+    p.open()
+    p.browser.wait_for("navigator.serviceWorker.controller !== null")
+    p.proxy.stop()
+    p.record(0.6)
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a queued capture")
+    p.browser.reload()
+    assert [(e["id"], e["state"]) for e in p.queue()] == [(id, "ready")]
+    assert p.items() == []
+
+    p.proxy.start()
+    p.browser.evaluate(ONLINE)
+    [item] = p.wait_items(1)
+    assert item.id == id
+    queued_ids(p, "(es) => es.length === 0")
+    p.browser.reload()
+    p.browser.evaluate(ONLINE)
+    time.sleep(0.3)
+    assert [put["status"] for put in p.proxy.puts_to(id)] == [201]
+    assert len(p.items()) == 1
+
+
+def test_drains_at_the_same_time_send_an_entry_once(phone):
+    """Drains started together, as the page's and the service worker's can
+    be, take turns, so a queued entry is sent once. Rejects drains that each
+    send what they listed before the other removed it."""
+    p = phone()
+    p.open()
+    p.proxy.fail_puts = True
+    p.browser.evaluate("document.getElementById('text').value = 'once'")
+    p.press("Send")
+    [id] = queued_ids(p, "(es) => es.length === 1 && es[0].error", "a queued entry")
+    p.proxy.fail_puts = False
+    p.browser.evaluate(
+        "import('/upload.js').then((u) => Promise.all([u.drain(), u.drain(), u.drain()]))"
+    )
+    queued_ids(p, "(es) => es.length === 0")
+    assert [put["status"] for put in p.proxy.puts_to(id)] == [201]
+
+
+def test_a_recording_cut_off_by_a_reload_is_kept(phone):
+    """Chunks reach IndexedDB as they are recorded, so a page reloaded
+    mid-recording leaves audio that the next load finishes and uploads.
+    Rejects chunks held in memory until stop."""
+    p = phone()
+    p.quicken()
+    p.open()
+    p.press("Start recording")
+    p.browser.wait_for("document.body.dataset.recording === 'true'")
+    time.sleep(0.6)
+    p.browser.reload()
+    [item] = p.wait_items(1)
+    [part] = item.parts
+    audio = p.store.blob_path(part.hex).read_bytes()
+    assert item.source == "phone" and list(audio[:4]) == EBML
+    assert part.duration in (0, 1)

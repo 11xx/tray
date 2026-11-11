@@ -3,6 +3,8 @@ after a capture or a discard, Discard and Restore on an opened row, and
 Record held to discard a recording, in a headless browser against the real
 service."""
 
+import json
+
 from conftest import control
 from test_composer import (
     LINK,
@@ -76,7 +78,7 @@ def test_a_note_that_cannot_be_queued_stays_in_the_composer(phone, tmp_path):
     p.press("Send")
     p.browser.wait_for(f"{STATUS}.startsWith('Could not queue')", what="the failure")
     assert p.browser.evaluate(TEXT) == "kept when queueing fails"
-    assert p.browser.evaluate(f"{removes(p, 'photo')}") == 1
+    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo back")
     assert p.browser.evaluate(f"{control(LINK)}.getAttribute('aria-pressed')") == "true"
     assert not p.browser.evaluate(f"!!{control('Undo')}")
     assert p.queue() == []
@@ -85,3 +87,13 @@ def test_a_note_that_cannot_be_queued_stays_in_the_composer(phone, tmp_path):
     p.press("Send")
     [item] = received(p)
     assert item.body == "kept when queueing fails" and len(item.parts) == 1
+
+
+def open_row(p, first_line):
+    p.press(first_line)
+    p.browser.wait_for(
+        "[...document.querySelectorAll('#tree button')].some((b) =>"
+        f" b.textContent === {json.dumps(first_line)}"
+        " && b.getAttribute('aria-expanded') === 'true')",
+        what=f"the row {first_line!r} open",
+    )

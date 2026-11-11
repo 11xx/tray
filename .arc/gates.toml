@@ -10,9 +10,10 @@ selector = "python3 scripts/gates.py"
 timeout = "2m"
 
 # The browser tests time what a page draws, so one run at a time on the
-# machine, whichever checkout asks.
+# machine, whichever checkout asks, and on 8 workers: more of them slow
+# each other into timeouts.
 [gates.phone]
-command = "flock \"${XDG_RUNTIME_DIR:-/tmp}/tray-gates.lock\" uv run pytest -q -n 12 tests/phone"
+command = "flock \"${XDG_RUNTIME_DIR:-/tmp}/tray-gates.lock\" uv run pytest -q -n 8 tests/phone"
 selector = "python3 scripts/gates.py"
 timeout = "5m"
 

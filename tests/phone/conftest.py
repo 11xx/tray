@@ -10,6 +10,7 @@ playing a generated tone.
 
 import hashlib
 import http.client
+import itertools
 import json
 import math
 import os
@@ -48,6 +49,18 @@ HOP_HEADERS = {"connection", "keep-alive", "transfer-encoding", "host"}
 # profile starts with it disabled, as a person turning it off leaves it.
 BLOCKER = "blockjmkbacgjkknlgpkjjiijinjdanf"
 DISABLED_BY_USER = 1
+
+
+def pytest_collection_modifyitems(items):
+    """The tests marked long start first, each on a worker of its own:
+    parallel workers take the first tests a few at a time, so seven others
+    follow each long one."""
+    long = [item for item in items if item.get_closest_marker("long")]
+    rest = iter([item for item in items if not item.get_closest_marker("long")])
+    items[:] = [
+        *(item for first in long for item in (first, *itertools.islice(rest, 7))),
+        *rest,
+    ]
 
 
 def find_browser():
@@ -264,6 +277,9 @@ class Proxy:
         self.server.server_close()
         self.server = None
 
+    def puts_to(self, id):
+        return [put for put in self.puts if put["path"] == f"/items/{id}"]
+
     def blob_puts(self):
         """The PUTs of blobs, in order, as (hex, status)."""
         return [
@@ -385,6 +401,18 @@ class Browser:
         shutil.rmtree(self.scratch, ignore_errors=True)
 
 
+SPEED = 10
+QUICK = """(() => {
+  const sooner = (wait) => (wait >= 1000 && wait < 10000 ? wait / SPEED : wait);
+  const set = window.setTimeout;
+  window.setTimeout = (run, wait = 0, ...rest) => set(run, sooner(wait), ...rest);
+  const start = MediaRecorder.prototype.start;
+  MediaRecorder.prototype.start = function (slice) {
+    return slice === undefined ? start.call(this) : start.call(this, sooner(slice));
+  };
+})()""".replace("SPEED", str(SPEED))
+
+
 def control(name):
     """An expression for the accessibility mirror's control named NAME, or
     undefined while there is none."""
@@ -445,6 +473,14 @@ class Phone:
         """Runs SOURCE in every document the tab loads, before the page's own
         scripts."""
         self.browser.call("Page.addScriptToEvaluateOnNewDocument", {"source": source})
+
+    def quicken(self):
+        """Makes each document the tab loads wait a tenth as long (SPEED)
+        wherever the page waits from one second up to ten, and has its
+        recorder hand over a chunk as much sooner. What a test of those
+        waits checks is their order, which a shorter wait keeps. A wait of
+        ten seconds or more, which the page uses to give up, stays whole."""
+        self.inject(QUICK)
 
     def open(self, path="/"):
         self.browser.open(self.origin + path)

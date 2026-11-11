@@ -103,12 +103,21 @@ eye, the dark tile among them.
 
 | Gate | Runs | Budget |
 | --- | --- | --- |
-| `phone` | `uv run pytest -n 12 tests/phone`, the app in a headless browser | 10 s |
+| `phone` | `uv run pytest -n 8 tests/phone`, the app in a headless browser | 10 s |
 | `test` | `uv run pytest -n 12 --ignore=tests/phone` | 2 s |
 | `emacs` | the ERT tests of `emacs/tray.el` | 2 s |
 | `lint` | ruff over `src`, `tests` and `scripts` | 1 s |
 
-A test earns its place inside that budget: one that starts a browser costs about a second,
-so a file keeps two of them at most, and a test of anything else stays under 0.3 s.
+A test earns its place inside that budget by what it guards, not by being cheap. The browser
+tests come first for what must never break: a capture reaching the store once and whole, a
+recording or a draft surviving a reload, and an update or a refused page taking the new
+build without cutting anything off. What is left of the ten seconds goes to one test for
+each part of the screen. A test of anything else stays under 0.3 s.
+
+A browser test costs a second before it does anything, and three of them take about five:
+those are marked `long`, and start first, each on a worker of its own. A page that waits
+out a timer is opened with `Phone.quicken()`, which makes its waits of one to ten seconds a
+tenth as long.
+
 `scripts/gates.py` tells arc which gates a change's paths can affect, and the others keep
 the pass they have.

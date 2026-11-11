@@ -35,3 +35,6 @@ packages = ["src/tray"]
 
 [tool.uv]
 reinstall-package = ["tray"]
+
+[tool.pytest.ini_options]
+markers = ["long: one of the few browser tests of several seconds; run first"]

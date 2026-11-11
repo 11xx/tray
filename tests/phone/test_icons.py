@@ -173,3 +173,10 @@ def test_the_favicon_links_resolve(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def shell():
+    """The files the service worker caches."""
+    source = (PHONE / "sw.js").read_text()
+    listed = source.split("const SHELL = [", 1)[1].split("];", 1)[0]
+    return {name.strip().strip('"/') for name in listed.split(",") if name.strip()}

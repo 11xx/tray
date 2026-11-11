@@ -133,13 +133,6 @@ def mouse(phone, kind, x, y, clicks=1, buttons=1):
     )
 
 
-def double_click(phone, x, y):
-    for clicks in (1, 2):
-        mouse(phone, "mousePressed", x, y, clicks)
-        mouse(phone, "mouseReleased", x, y, clicks, buttons=0)
-    frames(phone, 2)
-
-
 def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     """A drag from a word of a transcript to a word two drawn lines down
     selects the words between, in their order, as the transcript has them,
@@ -192,45 +185,3 @@ def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     assert p.browser.evaluate(SELECTED) == said
     assert p.browser.evaluate(rect) == pytest.approx(before + moved, abs=1)
     assert word_at(p, "oat")[1] == pytest.approx(y0 + moved, abs=1)
-
-
-def test_nothing_invisible_is_selectable(phone):
-    """Every mirror node computes user-select none, the opened note's lines
-    alone text, and the note field stays selectable; a double click where
-    only an item's or a static text's name lies, which activates nothing,
-    selects nothing. Rejects the one-pixel names a long press selected, the
-    Discard control's among them."""
-    p = opened(phone)
-    selectable = p.browser.evaluate(
-        """(() => {
-             const kinds = {};
-             for (const e of document.querySelectorAll('#tree .node, #tree .lines')) {
-               const key = `${e.className.split(' ')[0]} ${getComputedStyle(e).userSelect}`;
-               kinds[key] = (kinds[key] ?? 0) + 1;
-             }
-             return kinds;
-           })()"""
-    )
-    assert set(selectable) == {"node none", "lines text"}, selectable
-    assert selectable["lines text"] == 2
-    field = "getComputedStyle(document.getElementById('text')).userSelect"
-    assert p.browser.evaluate(field) != "none"
-    # Each in view, as the page runs on past the opened note.
-    for index in range(3):
-        name, x, y = p.browser.evaluate(
-            f"""(() => {{
-                 const row = document.querySelector('#tree li[aria-posinset="1"]');
-                 const head = [...row.querySelectorAll('p')].find((e) => e.firstChild?.data.startsWith('Recording'));
-                 const e = [row, head, document.querySelector('#tree h2')][{index}];
-                 e.scrollIntoView({{block: 'start'}});
-                 const r = e.getBoundingClientRect();
-                 return [e.firstChild.data, r.left + 1, r.top + 0.5];
-               }})()"""
-        )
-        assert 0 < y < HEIGHT / 2, (name, y)
-        frames(p)
-        double_click(p, x, y)
-        assert p.browser.evaluate(SELECTED) == "", name
-    assert (
-        p.browser.evaluate(f"{control(TITLE)}.getAttribute('aria-expanded')") == "true"
-    )

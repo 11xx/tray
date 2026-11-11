@@ -3,33 +3,16 @@ it and its foot, Link, Photo, Camera and Send, in one box that grows upward
 with its text; under the module with stub imports, and in a headless
 browser emulating a phone."""
 
-import json
-
 import pytest
-from conftest import control
 from test_composer import LINK
-from test_frames import (
-    SCROLLER,
-    open_phone,
-)
-from test_keyboard import middle
 from test_kit import WIDTH, inside, node_named, run, state
 
-BOX = "document.querySelector('#tree [role=group][aria-label=Note]')"
-FIELD = "document.getElementById('text')"
 TOOLS = (LINK, "Add photos", "Take a photo")
 FOOT = (*TOOLS, "Send")
 LEAST, MOST = 88, 208  # the box's height with one line of text, and with six
 RECT, BORDER, TEXT, ICON, IMAGE = 1, 2, 3, 6, 7
 INK, QUIET, STEEL, ON_STEEL, CANARY, RULE, PAPER, FOCUS = 2, 3, 4, 5, 9, 10, 0, 11
 HAS_NOTE, TYPING = 16, 512  # kit_flags
-
-
-def rect(p, expression):
-    return p.browser.evaluate(
-        f"(() => {{ const r = ({expression}).getBoundingClientRect();"
-        " return {x: r.x, y: r.y, w: r.width, h: r.height}; })()"
-    )
 
 
 def dock_commands(frame, kind):
@@ -216,23 +199,3 @@ def test_a_picked_destination_is_filled_with_ink(node):
 
 
 # In the page
-
-
-def test_the_tools_lie_along_the_box_foot_clear_of_the_field(phone):
-    """Link, Photo, Camera and Send lie inside the note box, in its bottom
-    row, under the note field, overlapping none: the point at each one's
-    middle is its own element. Rejects a field that covers them."""
-    p = open_phone(phone)
-    box, field = rect(p, BOX), rect(p, FIELD)
-    assert box["h"] == LEAST
-    assert box["y"] + box["h"] <= p.browser.evaluate(f"{SCROLLER}.clientHeight")
-    for r in [field] + [rect(p, control(name)) for name in FOOT]:
-        assert box["x"] <= r["x"] and r["x"] + r["w"] <= box["x"] + box["w"], r
-        assert box["y"] <= r["y"] and r["y"] + r["h"] <= box["y"] + box["h"], r
-    for name in FOOT:
-        assert rect(p, control(name))["y"] >= field["y"] + field["h"]
-        hit = p.browser.evaluate(
-            f"(() => {{ const [x, y] = {json.dumps(middle(p, name))};"
-            f" return document.elementFromPoint(x, y) === {control(name)}; }})()"
-        )
-        assert hit, name

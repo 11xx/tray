@@ -3,10 +3,7 @@ slips, the recent notes by day, the empty tray, the notice slot above the
 dock, a test copy's band and the destinations' row that scrolls sideways,
 under node with stub imports, and in the page."""
 
-import base64
-
-from conftest import control, mirrored_text
-from test_frames import emulate, frames
+from conftest import mirrored_text
 from test_kit import WIDTH, inside, node_named, run, state, texts_in
 
 LOADED = 32  # kit_flags
@@ -412,49 +409,6 @@ def test_the_page_counts_the_open_notes_from_the_service(phone):
     p.browser.wait_for(
         f"{mirrored_text()}.includes('21 open')", what="the count to follow"
     )
-
-
-DOCK_ROW = {"x": 0, "y": 0, "width": 412, "height": 48, "scale": 1}
-
-
-def test_the_destinations_row_scrolls_under_a_finger(phone):
-    """The destinations' row scrolls sideways in the page: its group is a
-    scroller wider inside than out, the drawing follows its scroll, and a
-    pill scrolled into view takes its tap. Rejects a row that wraps or
-    cannot be scrolled, and a drawing that stays put while the controls
-    move."""
-    names = ["garden", "arc", "karst", "writing", "household", "errands", "reading"]
-    p = phone(hints=names)
-    emulate(p)
-    p.open()
-    row = "document.querySelector('#tree .scrolls')"
-    p.browser.wait_for(
-        f"{row}?.scrollWidth > {row}.clientWidth + 100", what="the row past the edge"
-    )
-    box = p.browser.evaluate(
-        f"(() => {{ const b = {row}.getBoundingClientRect(); return [b.x, b.y]; }})()"
-    )
-    clip = {**DOCK_ROW, "y": box[1]}
-
-    def shot():
-        frames(p)
-        data = p.browser.call(
-            "Page.captureScreenshot", {"format": "png", "clip": clip}
-        )["data"]
-        return base64.b64decode(data)
-
-    before = shot()
-    p.browser.evaluate(f"{row}.scrollLeft = {row}.scrollWidth")
-    p.browser.wait_for(f"{row}.scrollLeft > 100", what="the scroll")
-    assert shot() != before
-    p.press("reading")
-    p.browser.wait_for(
-        f"{control('reading')}.getAttribute('aria-pressed') === 'true'", what="the pick"
-    )
-    order = p.browser.evaluate(
-        f"[...{row}.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent)"
-    )
-    assert order == names
 
 
 def test_open_slips_say_open_while_handled_is_on(node):

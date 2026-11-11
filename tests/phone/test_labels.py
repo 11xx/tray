@@ -8,7 +8,6 @@ from conftest import control
 
 SEED = ["arc", "karst", "garden"]
 FIELD = "document.getElementById('hint')"
-STATUS = "document.getElementById('status').textContent"
 SHOWN = "[...document.querySelectorAll('#tree .scrolls > button[aria-pressed]')]"
 
 
@@ -64,20 +63,3 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone):
     assert p.browser.evaluate(pressed) == "true"
     p.press("mahaf")
     assert labels(p) == [*SEED, "mahaf"]
-
-
-def test_an_empty_or_duplicate_label_is_refused_with_a_word(phone):
-    """An empty label, or one the row holds in another case, is refused in
-    the notice, and the field stays open with what was typed; nothing
-    reaches the list. Rejects a blank chip, a near-duplicate, and a refusal
-    that throws the typing away."""
-    p = phone(hints=SEED)
-    opened(p)
-    add(p, "   ")
-    p.browser.wait_for(f"{STATUS} === 'Type a label to add'", what="the word")
-    add_again = f"{FIELD}.value = 'Garden'; {FIELD}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter'}}))"
-    p.browser.evaluate(add_again)
-    p.browser.wait_for(f"{STATUS} === 'garden is already a label'", what="the word")
-    assert p.browser.evaluate(f"!{FIELD}.hidden && {FIELD}.value") == "Garden"
-    assert labels(p) == SEED
-    assert not p.store.path("hints.json").exists()

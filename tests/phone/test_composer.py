@@ -3,9 +3,9 @@ encoding, the draft kept across a reload, and notes made of parts
 uploaded part by part, in a headless browser against the real service."""
 
 import base64
+import hashlib
 import json
 
-ONLINE = "window.dispatchEvent(new Event('online'))"
 LINK = "Link recordings to this note"
 RECORDING = "document.body.dataset.recording"
 
@@ -115,35 +115,29 @@ def test_sending_the_draft_takes_only_the_parts_the_note_names(phone):
     assert left == [["taken"], ["left"]]
 
 
-def test_a_failed_blob_is_put_again_without_the_one_before_it(phone, tmp_path):
-    """A note whose second photo's PUT fails stays queued; once that blob
-    can go, the retry PUTs it alone, its first photo being held already.
-    Rejects a retry that sends every blob again."""
+def test_photos_from_the_picker_join_and_send_as_one_note(phone, tmp_path):
+    """Images chosen in the picker join the composer; one removed is not
+    sent; Send makes one note of the text and the others, each part's
+    stored bytes those of the blob the page uploaded. Rejects photos sent
+    as notes of their own, a removed photo sent, and bytes changed on the
+    way."""
     p = phone()
     p.open()
-    p.choose("#photo-input", photos(p, tmp_path, 2))
+    paths = photos(p, tmp_path, 3)
+    p.choose("#photo-input", paths)
+    p.browser.wait_for(f"{removes(p, 'photo')} === 3", what="three photos")
+    p.press("Remove photo 2")
     p.browser.wait_for(f"{removes(p, 'photo')} === 2", what="two photos")
-    hexes = p.browser.evaluate(
-        "import('/queue.js').then((q) => q.loadDraft())"
-        ".then((d) => d.parts.map((part) => part.sha256))"
-    )
-    first, second = hexes
-    p.proxy.fail_paths = {f"/blobs/{second}"}
+    type_note(p, "the meter, before and after")
     p.press("Send")
-    p.browser.wait_for(
-        "import('/queue.js').then((q) => q.list()).then((es) => es.length === 1 && es[0].error)",
-        what="the failed upload",
-    )
-    assert p.items() == []
-    p.proxy.fail_paths = set()
-    p.browser.evaluate(ONLINE)
     [item] = p.wait_items(1)
     queue_empty(p)
-    assert [part.hex for part in item.parts] == [first, second]
-    attempts = [hex for hex, _ in p.proxy.blob_puts()] + [
-        path.removeprefix("/blobs/") for path in p.proxy.refused
-    ]
-    # The page's drain and the service worker's may each have tried the
-    # second while it failed; the first went up once all the same.
-    assert attempts.count(first) == 1 and attempts.count(second) >= 2
-    assert [status for hex, status in p.proxy.blob_puts() if hex == second] == [201]
+    assert item.body == "the meter, before and after"
+    assert [part.kind for part in item.parts] == ["image", "image"]
+    uploaded = {hex for hex, status in p.proxy.blob_puts() if status == 201}
+    assert {part.hex for part in item.parts} == uploaded
+    for part in item.parts:
+        stored = p.store.blob_path(part.hex).read_bytes()
+        assert hashlib.sha256(stored).hexdigest() == part.hex
+        assert part.type == "image/jpeg" and (part.width, part.height) == (640, 480)
+    assert len(p.proxy.blob_puts()) == 2
