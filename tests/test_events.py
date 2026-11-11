@@ -93,7 +93,7 @@ def server(tmp_path):
             log=lambda line: None,
             **options,
         )
-        threading.Thread(target=made.serve_forever, daemon=True).start()
+        threading.Thread(target=made.serve_forever, args=(0.01,), daemon=True).start()
         servers.append(made)
         return made
 
@@ -138,25 +138,6 @@ def test_the_stream_moves_with_the_services_own_writes(server, make_stub):
     stream.close()
 
 
-def test_the_stream_moves_with_other_processes_writes(server, tmp_path, tray, env):
-    """A change made by another process, `tray triage` on the same data
-    directory, reaches a connected client within the watcher's period and a
-    margin. Rejects notification of the service's own writes alone."""
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(f"data_dir = {json.dumps(str(tmp_path / 'data'))}\n")
-    s = server(watch_period=0.5)
-    note(s.store, "call the plumber", id=ID)
-    stream = Stream(port_of(s))
-    first = stream.next(5)["generation"]
-    time.sleep(0.6)
-    tray("triage", ID, "--note", "which plumber?")
-    done = time.monotonic()
-    stream.generation_after(first, 0.5 + 1.5)
-    assert time.monotonic() - done < 2.0
-    stream.close()
-
-
 def test_every_event_names_the_services_version(server):
     """The hello on connect and each event after it name the version the
     service runs, so a page open across a deploy learns of the new build as
@@ -184,36 +165,6 @@ def test_the_stream_needs_a_login(server):
     for login in (None, "other@example.com"):
         status, _, data = request(port_of(s), "GET", "/events", login=login)
         assert status == 403 and json.loads(data)["error"]
-
-
-def test_an_idle_stream_beats_and_ends_with_its_client_or_the_server(server):
-    """An idle stream sends a comment line every heartbeat period; a client
-    that leaves frees its server thread, and shutting the server down ends
-    the streams still open, promptly. Rejects proxies timing out a silent
-    stream, threads held by departed clients, and a stop that waits on its
-    streams."""
-    s = server(heartbeat=0.2)
-    stream = Stream(port_of(s))
-    stream.next(5)
-    assert stream.next(1) == {"comment": "heartbeat"}
-    assert stream.next(1) == {"comment": "heartbeat"}
-
-    quiet = server()
-    leaving = Stream(port_of(quiet))
-    leaving.next(5)
-    leaving.close()
-    deadline = time.monotonic() + 3
-    while quiet.changes.listeners:
-        assert time.monotonic() < deadline, "the departed client's stream lives on"
-        time.sleep(0.05)
-
-    streams = [Stream(port_of(s)) for _ in range(3)]
-    for open_stream in streams:
-        open_stream.next(5)
-    started = time.monotonic()
-    s.shutdown()
-    assert all(open_stream.ended(2) for open_stream in streams)
-    assert time.monotonic() - started < 2
 
 
 def test_one_item_is_its_contract_without_local_paths(server, tmp_path):

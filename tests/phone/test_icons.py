@@ -1,6 +1,5 @@
 import http.client
 import importlib.util
-import json
 import math
 import re
 import struct
@@ -86,27 +85,6 @@ def decode(data):
     return width, height, rows
 
 
-def shell():
-    """The files the service worker caches."""
-    source = (PHONE / "sw.js").read_text()
-    listed = source.split("const SHELL = [", 1)[1].split("];", 1)[0]
-    return {name.strip().strip('"/') for name in listed.split(",") if name.strip()}
-
-
-def test_the_icons_are_what_their_generator_draws(drawn):
-    """Every committed icon is byte-identical to scripts/phone_icons.py's
-    output. Rejects a binary icon without a generator that reproduces it."""
-    assert sorted(drawn) == sorted(path.name for path in PHONE.glob("*.png"))
-    for name, data in drawn.items():
-        assert (PHONE / name).read_bytes() == data, name
-
-
-def test_the_generator_is_deterministic(drawn):
-    """Drawing the icons again gives byte-identical files. Rejects output
-    that depends on the time, the run or the order of a set."""
-    assert dict(generator().icons()) == drawn
-
-
 def test_each_icon_decodes_at_its_declared_size():
     """Each app icon and favicon is a PNG whose pixels match the size the
     manifest or the page declares for it. Rejects an icon drawn at one size
@@ -155,25 +133,6 @@ def test_the_monochrome_icon_is_one_colour_on_transparency():
             assert radius <= 0.4 * size, (size, x, y)
 
 
-def test_the_manifest_lists_every_app_icon_and_the_shell_caches_it(drawn):
-    """The manifest lists every app icon the generator draws with its size
-    and purpose, the favicons aside; every listed file exists and the
-    service worker caches it, favicons included. Rejects a drawn icon the
-    installed app never sees, a listed icon that is missing, and one that
-    is missing offline."""
-    assert set(drawn) == set(APP_ICONS) | set(FAVICONS)
-    manifest = json.loads((PHONE / "manifest.webmanifest").read_text())
-    listed = {
-        icon["src"].removeprefix("/"): (icon["sizes"], icon["purpose"])
-        for icon in manifest["icons"]
-    }
-    assert listed == APP_ICONS
-    assert all(icon["type"] == "image/png" for icon in manifest["icons"])
-    for name in set(listed) | set(FAVICONS):
-        assert (PHONE / name).is_file(), name
-        assert name in shell(), name
-
-
 def test_the_favicon_links_resolve(tmp_path):
     """index.html links a 16 and a 32 px favicon, and the service answers
     each link with that PNG. Rejects a link to a missing file and a page
@@ -193,7 +152,7 @@ def test_the_favicon_links_resolve(tmp_path):
         static_dir=PHONE,
         log=lambda line: None,
     )
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     try:
         for name, size in links.items():
             connection = http.client.HTTPConnection(

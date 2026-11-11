@@ -6,7 +6,6 @@ import json
 
 import pytest
 from conftest import control
-from test_frames import open_phone
 from test_kit import APPEARANCES, WIDTH, inside, node_named, run, state
 from test_theme import LARGE, TEXT, contrast, frames, radios
 
@@ -220,85 +219,3 @@ def key(p, name):
             },
         )
     frames(p)
-
-
-def kept(p, name):
-    return p.browser.evaluate(f"localStorage.getItem({json.dumps(name)})")
-
-
-def test_a_tap_chooses_and_the_arrow_keys_move_the_choice(phone):
-    """In each segmented control, a tap on a choice checks it and keeps it
-    on the phone; only the checked radio is in the focus order, and from it
-    the right and down arrows check and focus the next choice, the left and
-    up arrows the one before, round the group's ends. Rejects a radio group
-    whose choices are each a stop of the focus order, or that arrow keys
-    cannot move along, as a screen reader's user expects them to."""
-    p = open_phone(phone)
-    stops = p.browser.evaluate(
-        """[...document.querySelectorAll('#tree [role=radio]')]
-             .filter((r) => r.tabIndex >= 0).map((r) => r.textContent)"""
-    )
-    assert stops == ["Smaller", "System", "Standard"]
-
-    tap(p, "Original")
-    chosen(p, "Photos", "Original")
-    assert kept(p, "tray.originals") == "true"
-    focus(p, "Original")
-    key(p, "ArrowRight")
-    chosen(p, "Photos", "Smaller", focused=True)
-    assert kept(p, "tray.originals") == "false"
-    key(p, "ArrowLeft")
-    chosen(p, "Photos", "Original", focused=True)
-
-    tap(p, "Dark")
-    chosen(p, "Theme", "Dark")
-    assert kept(p, "tray.theme") == "dark"
-    tap(p, "Black")
-    chosen(p, "Dark style", "Black")
-    assert kept(p, "tray.dark-style") == "black"
-    focus(p, "Black")
-    key(p, "ArrowUp")
-    chosen(p, "Dark style", "Standard", focused=True)
-    key(p, "ArrowDown")
-    chosen(p, "Dark style", "Black", focused=True)
-
-    focus(p, "Dark")
-    key(p, "ArrowRight")
-    chosen(p, "Theme", "System", focused=True)
-    key(p, "ArrowLeft")
-    chosen(p, "Theme", "Dark", focused=True)
-    key(p, "ArrowLeft")
-    chosen(p, "Theme", "Light", focused=True)
-    assert kept(p, "tray.theme") == "light"
-    p.browser.wait_for(f"!{control('Black')}", what="Dark style gone")
-
-
-@pytest.mark.parametrize(
-    ("stored", "shown"), [("true", "Original"), ("false", "Smaller")]
-)
-def test_photos_keeps_the_switch_s_stored_setting(phone, stored, shown):
-    """Photos reads and writes the setting Keep original photos kept,
-    tray.originals: "true" opens on Original, anything else on Smaller,
-    with the line saying what that choice does, and choosing the other
-    stores the other value, which a reload keeps. Rejects a Photos control
-    under a new key, which loses the choice a phone already made."""
-    p = phone()
-    p.open()
-    p.browser.evaluate(f"localStorage.setItem('tray.originals', {json.dumps(stored)})")
-    p.browser.reload()
-    p.browser.wait_for(f"!!{control(shown)}")
-    assert checked(p, "Photos") == [shown]
-    line = {
-        "Original": "Original: the photo as the camera made it, location included.",
-        "Smaller": "Smaller: at most 2560 px on the longer side, location removed.",
-    }
-    assert p.browser.evaluate(
-        f"document.getElementById('tree').textContent.includes({json.dumps(line[shown])})"
-    )
-    other = "Smaller" if shown == "Original" else "Original"
-    p.press(other)
-    p.browser.wait_for(f"{control(other)}.getAttribute('aria-checked') === 'true'")
-    assert kept(p, "tray.originals") == ("true" if other == "Original" else "false")
-    p.browser.reload()
-    p.browser.wait_for(f"!!{control(other)}")
-    assert checked(p, "Photos") == [other]

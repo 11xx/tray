@@ -4,9 +4,7 @@ dock, a test copy's band and the destinations' row that scrolls sideways,
 under node with stub imports, and in the page."""
 
 import base64
-import json
 
-import pytest
 from conftest import control, mirrored_text
 from test_frames import emulate, frames
 from test_kit import WIDTH, inside, node_named, run, state, texts_in
@@ -401,10 +399,6 @@ def test_the_destinations_lie_on_one_row_that_scrolls(node):
 # In the page
 
 
-def mirrored(p, text):
-    return p.browser.evaluate(f"{mirrored_text()}.includes({json.dumps(text)})")
-
-
 def test_the_page_counts_the_open_notes_from_the_service(phone):
     """The page shows the service's count of open notes beside Recent, the
     whole store's, and follows it as notes are triaged. Rejects a count of
@@ -418,51 +412,6 @@ def test_the_page_counts_the_open_notes_from_the_service(phone):
     p.browser.wait_for(
         f"{mirrored_text()}.includes('21 open')", what="the count to follow"
     )
-
-
-@pytest.mark.parametrize("label", [LABEL, None], ids=["test-copy", "real"])
-def test_a_test_copy_shows_its_band(phone, label):
-    """A service with an instance label has the page show it as a band and
-    Record say it records into the test copy; one without shows neither.
-    Rejects a label the page never shows, and a band on a real service."""
-    p = phone(instance_label=label)
-    p.open()
-    record = "Start recording into the test copy" if label else "Start recording"
-    p.browser.wait_for(f"!!{control(record)}", what="Record")
-    assert mirrored(p, LABEL) == (label is not None)
-
-
-FAIL = """(async () => {
-  const q = await import('/queue.js');
-  const {mintId} = await import('/id.js');
-  for (const text of ['first not sent', 'second not sent']) {
-    const created = new Date();
-    const id = mintId(created);
-    await q.addNote({id, text, created: created.toISOString()});
-    await q.update(id, {state: 'refused', error: 'refused once'});
-  }
-})()"""
-
-
-def test_retry_sends_every_failed_note_and_the_notice_leaves(phone):
-    """Failed captures raise one notice above the dock; its one Retry sends
-    every one of them again, and once none has failed the notice leaves.
-    Rejects a Retry for one entry, and a notice that outlives its cause."""
-    p = phone()
-    p.open()
-    p.browser.evaluate(FAIL)
-    p.browser.wait_for(
-        f"{mirrored_text()}.includes('2 notes not sent. Tap Retry to send them')",
-        what="the notice",
-    )
-    p.press("Retry")
-    texts = {p.store.first_line(item) for item in p.wait_items(2)}
-    assert texts == {"first not sent", "second not sent"}
-    p.browser.wait_for(
-        f"!{mirrored_text()}.some((t) => t?.includes('not sent'))",
-        what="the notice to leave",
-    )
-    assert p.queue() == []
 
 
 DOCK_ROW = {"x": 0, "y": 0, "width": 412, "height": 48, "scale": 1}

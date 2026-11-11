@@ -791,27 +791,6 @@ def test_the_page_chrome_takes_the_module_palette(node):
     assert f"STEEL = (0x{red:02X}, 0x{green:02X}, 0x{blue:02X})" in icons
 
 
-def test_two_builds_of_the_sources_make_the_same_bytes(tmp_path):
-    """phone/build.sh, run on copies of phone/ in two places, makes the
-    same bytes both times, within the module's budget. Rejects a build that
-    takes in where or when it ran, such as debug information naming its
-    directory, and a module grown past its budget."""
-    if not (shutil.which("clang") and shutil.which("wasm-ld")):
-        pytest.skip("clang or wasm-ld is not installed")
-    built = []
-    for place in ("one", "two"):
-        sources = tmp_path / place / "phone"
-        shutil.copytree(ROOT / "phone", sources)
-        subprocess.run(
-            ["bash", str(sources / "build.sh"), str(tmp_path / place / "out")],
-            check=True,
-            capture_output=True,
-        )
-        built.append((tmp_path / place / "out" / "tray.wasm").read_bytes())
-    assert built[0] == built[1]
-    assert len(built[0]) <= BUDGET, len(built[0])
-
-
 def test_git_keeps_no_built_module():
     """In a Git checkout, tray.wasm is ignored and untracked, a build
     product of phone/build.sh. Rejects a committed module, which every

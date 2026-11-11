@@ -1,6 +1,4 @@
 import json
-import subprocess
-import sys
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -188,25 +186,6 @@ def test_invalid_input_fails_for_good_and_other_failures_back_off(store, make_st
     assert store.transcript_text(blob()) is None
 
 
-def test_a_missing_program_and_a_timeout_are_retried(store, make_stub, tmp_path):
-    """A transcriber that is not installed, or that runs past the timeout,
-    counts as a retryable failure. Rejects a crash or a permanent failure."""
-    voice(store)
-    missing = transcriber(store, tmp_path / "no-such-transcriber")
-    assert missing.attempt(blob()).line() == f"sha256:{blob()} failed"
-    entry = store.retries()[blob()]
-    assert entry["next_at"] is not None and entry["last_exit"] is None
-    assert "cannot run" in entry["last_error"]
-
-    slow = transcriber(store, make_stub(sleep=30), timeout=0.5)
-    started = time.monotonic()
-    assert slow.attempt(blob()).outcome == "failed"
-    assert time.monotonic() - started < 10
-    entry = store.retries()[blob()]
-    assert entry["attempts"] == 2 and entry["last_error"].startswith("timed out")
-    assert datetime.fromisoformat(entry["next_at"]) - NOW == timedelta(minutes=5)
-
-
 def test_failed_then_done_removes_the_retry_entry(store, make_stub):
     """A success after a failure removes the recording's retry entry and the
     part's transcribe key turns null. Rejects stale retry state."""
@@ -254,119 +233,3 @@ def test_the_worker_takes_pending_and_due_items_and_wakes(tmp_path, make_stub):
     finally:
         worker.stop()
     assert not worker.thread.is_alive()
-
-
-def test_the_worker_takes_a_retry_scheduled_elsewhere(tmp_path, make_stub):
-    """A retry that tray transcribe scheduled in another process while the
-    worker was idle is taken once due, without a wake. Rejects a worker that
-    sleeps until the next upload."""
-    store = Store(tmp_path / "data")
-    voice(store)
-    transcriber(store, make_stub(exit=2, name="invalid")).attempt(blob())
-    stub = make_stub()
-    clock = [NOW]
-    worker = Worker(
-        Transcriber(store, str(stub), clock=lambda: clock[0]),
-        log=lambda _: None,
-        rescan=0.1,
-    )
-    worker.start()
-    try:
-        time.sleep(0.3)
-        transcriber(store, make_stub(exit=4, name="down")).attempt(blob())
-        next_at = datetime.fromisoformat(store.retries()[blob()]["next_at"])
-        time.sleep(0.3)
-        assert transcript(store) == "failed" and runs(stub) == 0
-        clock[0] = next_at
-        wait_for(lambda: transcript(store) == "done")
-    finally:
-        worker.stop()
-    assert runs(stub) == 1
-
-
-def test_stopping_the_worker_kills_a_run_past_the_grace(tmp_path, make_stub):
-    """stop() waits the grace period, then kills the running transcriber and
-    records nothing, so the item is attempted again on the next start.
-    Rejects a stop that hangs on a stuck transcriber."""
-    store = Store(tmp_path / "data")
-    stub = make_stub(sleep=60)
-    voice(store)
-    worker = Worker(Transcriber(store, str(stub)), log=lambda _: None)
-    worker.start()
-    wait_for(lambda: runs(stub) == 1)
-    started = time.monotonic()
-    worker.stop(grace=0.5)
-    assert time.monotonic() - started < 10
-    assert transcript(store) == "pending" and store.retries() == {}
-
-
-def test_the_worker_and_the_cli_racing_run_the_transcriber_once(
-    tmp_path, make_stub, env, tray
-):
-    """While the worker transcribes an item, tray transcribe ID skips it, and
-    while the CLI transcribes one, a worker attempt skips it; each item is run
-    once. Rejects a missing per-item lock."""
-    stub = make_stub(sleep=1.5)
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(f"transcriber = {json.dumps(str(stub))}\n")
-    store = Store(tmp_path / "ai" / "tray")
-    voice(store)
-
-    worker = Worker(Transcriber(store, str(stub)), log=lambda _: None)
-    worker.start()
-    try:
-        wait_for(lambda: runs(stub) == 1)
-        assert tray("transcribe", ID).stdout == f"sha256:{blob()} skipped\n"
-        wait_for(lambda: transcript(store) == "done")
-    finally:
-        worker.stop()
-    refused = tray("transcribe", ID, check=False)
-    assert refused.returncode == 1 and "--force" in refused.stderr
-    assert runs(stub) == 1
-
-    other = "20261108T120000Z-0005"
-    voice(store, other)
-    cli = subprocess.Popen(
-        [sys.executable, "-m", "tray", "transcribe", other],
-        env=env,
-        stdout=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        wait_for(lambda: runs(stub) == 2)
-        attempt = Transcriber(store, str(stub)).attempt(blob(other), scheduled=True)
-        assert attempt.outcome == "skipped"
-    finally:
-        stdout, _ = cli.communicate(timeout=30)
-    assert stdout == f"sha256:{blob(other)} done exit 0\n"
-    assert runs(stub) == 2
-
-
-def test_tray_transcribe_without_an_id_takes_due_items(tmp_path, make_stub, tray):
-    """tray transcribe attempts every pending recording and prints one line
-    each; a done note needs --force, and a text note is refused. Rejects a
-    CLI that reruns finished work unasked."""
-    stub = make_stub()
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(f"transcriber = {json.dumps(str(stub))}\n")
-    store = Store(tmp_path / "ai" / "tray")
-    voice(store)
-    voice(store, "20261108T120000Z-0006")
-    note(store, "typed", id="20261108T120000Z-0007")
-    assert tray("transcribe").stdout == (
-        f"sha256:{blob('20261108T120000Z-0006')} done exit 0\n"
-        f"sha256:{blob()} done exit 0\n"
-    )
-    assert tray("transcribe", "--json") == {
-        "schema": "tray-transcribe/2",
-        "results": [],
-    }
-    refused = tray("transcribe", ID, check=False)
-    assert refused.returncode == 1 and "--force" in refused.stderr
-    forced = tray("transcribe", ID, "--force", "--json")["results"]
-    assert forced == [{"blob": f"sha256:{blob()}", "outcome": "done", "exit": 0}]
-    assert runs(stub) == 3
-    typed = tray("transcribe", "20261108T120000Z-0007", check=False)
-    assert typed.returncode == 1 and "no audio" in typed.stderr

@@ -78,16 +78,14 @@ function call(method, params = {}, sessionId = session) {
 }
 
 async function stop() {
+  // The profile is a test's own and is deleted after it, so nothing waits
+  // for the browser to put it in order.
   try {
-    process.kill(-browser.pid, "SIGTERM");
+    process.kill(-browser.pid, "SIGKILL");
   } catch {
     // The group is gone already.
   }
-  const timer = setTimeout(() => {
-    try { process.kill(-browser.pid, "SIGKILL"); } catch { /* gone */ }
-  }, 3000);
   await exited;
-  clearTimeout(timer);
   process.exit(0);
 }
 

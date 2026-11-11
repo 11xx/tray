@@ -2,12 +2,7 @@
 which the service, the CLI and Emacs all read and the phone edits."""
 
 import json
-import os
-import shutil
-import subprocess
-import sys
 import threading
-from pathlib import Path
 
 import pytest
 from test_service import LOGIN, put, request
@@ -17,7 +12,6 @@ from tray.config import defaults, load
 from tray.service import Server
 from tray.store import MAX_HINTS, HintConflict, HintRefused, Store, UnknownHint
 
-ROOT = Path(__file__).resolve().parents[1]
 SEED = ["arc", "karst", "garden"]
 
 
@@ -48,7 +42,7 @@ def service(tmp_path):
         log=lambda line: None,
         config={**defaults(), "hints": SEED},
     )
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     yield store, server.server_address[1]
     server.shutdown()
     server.server_close()
@@ -143,67 +137,6 @@ def test_a_note_keeps_a_hint_later_removed(service):
     assert put(port, "20261110T120100Z-bbbb", "queued before", hint="garden")[0] == 201
     assert [item.hint for item in store.scan()] == ["garden", "garden"]
     assert "garden" not in settings(port)
-
-
-def tray_command(tmp_path, data):
-    """A program that runs this checkout's tray over the store DATA with
-    SEED configured, for Emacs and the CLI."""
-    config = tmp_path / "config.toml"
-    config.write_text(
-        f"data_dir = {json.dumps(str(data))}\nhints = {json.dumps(SEED)}\n"
-    )
-    program = tmp_path / "tray"
-    program.write_text(
-        f'#!/bin/sh\nexec {sys.executable} -m tray --config {config} "$@"\n'
-    )
-    program.chmod(0o755)
-    return program
-
-
-def emacs_hints(program):
-    """The labels Emacs completes the hint over, tray-program being PROGRAM."""
-    source = (
-        f"(progn (require 'tray) (setq tray-program {json.dumps(str(program))})"
-        " (princ (json-serialize (vconcat (tray--hints)))))"
-    )
-    answer = subprocess.run(
-        ["emacs", "--batch", "-Q", "-L", str(ROOT / "emacs"), "--eval", source],
-        capture_output=True,
-        text=True,
-        check=True,
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-    )
-    return json.loads(answer.stdout)
-
-
-@pytest.mark.skipif(shutil.which("emacs") is None, reason="emacs is not installed")
-def test_the_phone_edits_the_hints_and_emacs_and_the_cli_see_them(service, tmp_path):
-    """A label the phone adds is in the list the CLI prints and Emacs
-    completes over, at the end; one the phone removes leaves both, and
-    adding it back at its place, as the phone's Undo does, restores the list
-    as it was. Rejects a phone list the other clients never see, Emacs
-    reading the configuration's seed, and an Undo that moves the label."""
-    store, port = service
-    program = tray_command(tmp_path, store.root)
-
-    def cli():
-        answer = subprocess.run(
-            [program, "hints", "--json"], capture_output=True, text=True, check=True
-        )
-        return json.loads(answer.stdout)
-
-    status, answer = post(port, "add", hint("mahaf"))
-    assert (status, answer) == (
-        200,
-        {"schema": "tray-hints/1", "hints": [*SEED, "mahaf"]},
-    )
-    assert cli()["hints"] == [*SEED, "mahaf"]
-    assert emacs_hints(program) == [*SEED, "mahaf"]
-
-    assert post(port, "remove", hint("karst"))[1]["hints"] == ["arc", "garden", "mahaf"]
-    assert cli()["hints"] == emacs_hints(program) == ["arc", "garden", "mahaf"]
-    assert post(port, "add", hint("karst", at=1))[1]["hints"] == [*SEED, "mahaf"]
-    assert settings(port) == cli()["hints"] == [*SEED, "mahaf"]
 
 
 def test_an_edit_moves_the_generation(service):

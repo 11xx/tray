@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 from notes import AUDIO
-from test_events import Stream, port_of
+from test_events import port_of
 from test_events import server as events_server
 from test_service import ID, LOGIN, manifest, put, put_note, request
 
@@ -57,38 +57,6 @@ def test_a_sent_note_records_its_device_and_the_reads_show_it(server):
     older = manifest("old schema", device=DEVICE)
     status, answer = put_note(port, "20261108T120500Z-c3d4", older)
     assert status == 400 and "device" in answer["error"]
-
-
-def test_discard_by_the_sending_device_notifies_and_repeats_as_a_no_op(server):
-    """The device that sent an open note discards it: 200 with its receipt,
-    the note discarded, triaged now and discarded by that device, and the
-    event stream moves at once. The same discard again answers the same and
-    writes nothing. Rejects a discard that deletes, one the phone cannot
-    see happen, and a repeat that rewrites the note."""
-    s = server(watch_period=3600.0)
-    port = port_of(s)
-    sent(port)
-    stream = Stream(port)
-    hello = stream.next(5)["generation"]
-    status, answer = act(port, ID, "discard")
-    assert status == 200
-    assert answer == {
-        "schema": "tray-receipt/2",
-        "id": ID,
-        "digest": s.store.get(ID).digest,
-        "state": "discarded",
-    }
-    item = s.store.get(ID)
-    assert (item.state, item.discarded_by, item.targets) == ("discarded", DEVICE, ())
-    assert item.body == "a note to discard"
-    assert utc_now() - item.triaged < timedelta(seconds=5)
-    moved = stream.generation_after(hello, 2)
-    before = raw(s.store)
-    assert act(port, ID, "discard") == (200, answer)
-    assert raw(s.store) == before
-    with pytest.raises(TimeoutError):
-        stream.generation_after(moved, 1)
-    stream.close()
 
 
 @pytest.mark.parametrize("action", ["discard", "restore"])

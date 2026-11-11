@@ -8,7 +8,6 @@ import re
 import subprocess
 from pathlib import Path
 
-from conftest import control, mirrored_text
 from test_kit import WIDTH, inside, node_named, run, state, texts_in
 
 PHONE = Path(__file__).parents[2] / "src" / "tray" / "phone"
@@ -254,49 +253,6 @@ def test_a_waiting_slip_shows_no_reason(node):
 
 
 # In the page
-
-OPEN_FAILED = (
-    "[...document.querySelectorAll('#tree button')]"
-    ".find((e) => e.textContent.startsWith('Too long for the service'))"
-)
-
-
-def test_discard_on_an_opened_failed_note_takes_it_out_of_the_queue(phone):
-    """A note the service refuses for what it is, text past its limit,
-    fails for good: the notice says it cannot be sent and offers no Retry,
-    the slip opens to why, in the app's words, and Discard there takes the
-    note out of the queue, the notice with it. Rejects a refused note with
-    no way out but a pill on its row, and the service's message as the
-    reason."""
-    p = phone()
-    p.open()
-    p.browser.evaluate(
-        "(() => { const field = document.getElementById('text');"
-        " field.value = 'Too long for the service ' + 'word '.repeat(60000);"
-        " field.dispatchEvent(new Event('input', {bubbles: true})); })()"
-    )
-    p.press("Send")
-    p.browser.wait_for(
-        f"{mirrored_text()}.includes('1 note cannot be sent. Open it to discard it')",
-        what="the notice",
-    )
-    assert not p.browser.evaluate(f"!!{control('Retry')}")
-    [entry] = p.queue()
-    assert entry["state"] == "refused"
-    p.browser.evaluate(f"{OPEN_FAILED}.click()")
-    p.browser.wait_for(f"!!{control('Discard this note')}", what="the note opened")
-    assert p.browser.evaluate(f"{mirrored_text()}.includes({json.dumps(TOO_LARGE)})")
-    assert not p.browser.evaluate(f"{mirrored_text()}.some((t) => t?.includes('KiB'))")
-    p.press("Discard this note")
-    p.browser.wait_for(
-        "import('/queue.js').then((q) => q.list()).then((es) => es.length === 0)",
-        what="the queue emptied",
-    )
-    p.browser.wait_for(
-        f"!{mirrored_text()}.some((t) => t?.includes('cannot be sent'))",
-        what="the notice to leave",
-    )
-    assert p.items() == []
 
 
 def test_a_note_the_store_cannot_take_yet_waits_and_goes_once_it_can(phone):

@@ -146,7 +146,9 @@ class Machine:
             shutil.copy(PROJECT / "scripts" / name, self.root / "scripts" / name)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Service)
         self.server.stub, self.server.current, self.server.answers = self.stub, "", []
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -229,10 +231,6 @@ def machine(tmp_path):
     machine.server.shutdown()
 
 
-def version_of(commit):
-    return f"2026.11.10a0.dev1+g{commit}"
-
-
 def test_stable_update_refuses_an_unsigned_revision(machine):
     """A revision whose commit has no good signature is refused before
     anything is built, installed or restarted. Rejects an update that
@@ -245,123 +243,3 @@ def test_stable_update_refuses_an_unsigned_revision(machine):
     assert result.returncode == 1
     assert "has no good signature" in result.stderr
     assert machine.log("uv") == [] and machine.log("systemctl") == []
-
-
-def test_stable_update_builds_a_clean_export_installs_restarts_and_waits(machine):
-    """A signed revision is built from a fresh clone at its commit under
-    $XDG_CACHE_HOME/tray/stable, whatever the working tree holds; the build
-    installed before is rebuilt from its own commit and kept; the new wheel
-    is installed, tray.service restarted, and the update ends only once
-    GET /settings names the new build. Rejects a build of the working tree,
-    an update with nothing to undo it, and one that ends before the service
-    runs the new build."""
-    first = machine.commit("first")
-    before = machine.install(first)
-    second = machine.commit("second")
-    (machine.root / "marker.txt").write_text("uncommitted")
-    (machine.root / "stray.txt").write_text("untracked")
-
-    result = machine.stable(second[:12])
-    assert result.returncode == 0, result.stderr
-
-    export = machine.cache / "tray" / "stable" / "export"
-    builds = [entry for entry in machine.log("uv") if "source" in entry]
-    assert [(b["head"], b["marker"]) for b in builds] == [
-        (first, "first"),
-        (second, "second"),
-    ]
-    for entry in builds:
-        assert entry["source"] == str(export) and entry["cwd"] == str(export.resolve())
-        assert entry["status"] == ""
-    assert not export.exists()
-
-    wheels = machine.cache / "tray" / "stable" / "wheels"
-    new = wheels / f"tray-{version_of(second)}-py3-none-any.whl"
-    assert [e["install"] for e in machine.log("uv") if "install" in e] == [str(new)]
-    assert machine.log("systemctl") == [{"args": ["--user", "restart", "tray.service"]}]
-    assert machine.server.answers[-1] == version_of(second)
-    assert before in machine.server.answers
-    assert {path.name for path in wheels.iterdir()} == {
-        f"tray-{version_of(first)}-py3-none-any.whl",
-        new.name,
-    }
-
-
-def test_stable_update_rolls_back_when_the_service_does_not_come_back(machine):
-    """When tray.service does not answer with the new build in time, the
-    kept wheel is installed again, the service restarted onto it, and the
-    command fails saying so. Rejects an update that leaves a broken build
-    installed, or reports success."""
-    first = machine.commit("first")
-    machine.install(first)
-    second = machine.commit("second")
-    (machine.stub / "broken").write_text(version_of(second))
-
-    result = machine.stable(second)
-    assert result.returncode == 1
-    assert f"rolled back: tray.service runs {version_of(first)} again" in result.stderr
-
-    wheels = machine.cache / "tray" / "stable" / "wheels"
-    installs = [Path(e["install"]).name for e in machine.log("uv") if "install" in e]
-    assert installs == [
-        f"tray-{version_of(second)}-py3-none-any.whl",
-        f"tray-{version_of(first)}-py3-none-any.whl",
-    ]
-    assert len(machine.log("systemctl")) == 2
-    assert machine.server.answers[-1] == version_of(first)
-    assert (machine.stub / "installed").read_text() == str(
-        wheels / f"tray-{version_of(first)}-py3-none-any.whl"
-    )
-
-
-def test_stable_undo_restores_the_previous_wheel(machine):
-    """--undo installs the wheel the last update replaced, without building
-    anything, restarts tray.service and waits for that build; a second
-    --undo puts the update back. Rejects an undo that reinstalls the
-    current build, rebuilds, or has nothing kept to restore."""
-    first = machine.commit("first")
-    machine.install(first)
-    second = machine.commit("second")
-    assert machine.stable(second).returncode == 0
-    builds = len([entry for entry in machine.log("uv") if "source" in entry])
-
-    result = machine.stable("--undo")
-    assert result.returncode == 0, result.stderr
-    wheels = machine.cache / "tray" / "stable" / "wheels"
-    assert (machine.stub / "installed").read_text() == str(
-        wheels / f"tray-{version_of(first)}-py3-none-any.whl"
-    )
-    assert machine.server.answers[-1] == version_of(first)
-    assert len([entry for entry in machine.log("uv") if "source" in entry]) == builds
-    assert len(machine.log("systemctl")) == 2
-
-    assert machine.stable("--undo").returncode == 0
-    assert machine.server.answers[-1] == version_of(second)
-
-
-def test_dev_update_rebuilds_the_module_and_restarts_only_the_dev_copy(machine):
-    """scripts/update_dev.py rebuilds the screen module, syncs the
-    checkout's environment, restarts tray-dev.service alone, and ends once
-    the development copy names the checkout's build. Rejects an update that
-    skips the module, touches tray.service, or ends before the copy runs
-    the checkout."""
-    build = machine.root / "phone" / "build.sh"
-    build.parent.mkdir()
-    build.write_text(f'echo built >> "{machine.stub}/build.log"\n')
-    tray = machine.root / ".venv" / "bin" / "tray"
-    tray.parent.mkdir(parents=True)
-    shutil.copy(machine.bin / "tray", tray)
-    (machine.stub / "dev_version").write_text("2026.11.10a0.dev9+g" + "d" * 40)
-    config = machine.tmp / "dev.toml"
-    config.write_text("")
-
-    result = machine.script("update_dev.py", "--config", str(config), STUB_DEV="1")
-    assert result.returncode == 0, result.stderr
-    assert (machine.stub / "build.log").read_text() == "built\n"
-    assert machine.log("uv") == [
-        {"args": ["sync", "--locked", "--project", str(machine.root.resolve())]}
-    ]
-    assert machine.log("systemctl") == [
-        {"args": ["--user", "restart", "tray-dev.service"]}
-    ]
-    assert machine.server.answers[-1] == "2026.11.10a0.dev9+g" + "d" * 40

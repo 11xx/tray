@@ -242,15 +242,14 @@ class Proxy:
         self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
 
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
         self.server = None
-
-    def puts_to(self, id):
-        return [put for put in self.puts if put["path"] == f"/items/{id}"]
 
     def blob_puts(self):
         """The PUTs of blobs, in order, as (hex, status)."""
@@ -412,7 +411,9 @@ class Phone:
             log=lambda line: None,
             config=config,
         )
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
         self.proxy = Proxy(self.server.server_address[1])
         self.proxy.start()
         self.origin = f"http://localhost:{self.proxy.port}"

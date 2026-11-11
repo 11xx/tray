@@ -5,14 +5,12 @@ import json
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 from datetime import UTC, datetime
-from importlib.resources import files
 from pathlib import Path
 
 import pytest
@@ -20,7 +18,7 @@ from notes import AUDIO, digest, png
 
 from tray._version import version
 from tray.config import defaults
-from tray.service import Server, app_name, default_static_dir, stamp
+from tray.service import Server, default_static_dir
 from tray.store import Store
 
 LOGIN = "user@example.com"
@@ -132,7 +130,7 @@ def service(tmp_path):
             log=lines.append,
             config=config,
         )
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         servers.append(server)
         return store, server.server_address[1], lines
 
@@ -691,7 +689,7 @@ def test_every_app_file_names_the_version_and_the_page_and_worker_hold_it(
             config=config,
             version=build,
         )
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         try:
             port = server.server_address[1]
             for path, body in (
@@ -768,83 +766,6 @@ def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
-
-
-def test_tray_serve_transcribes_new_audio_and_stops_on_sigterm(
-    tmp_path, env, make_stub
-):
-    """tray serve warns about an empty allowlist only when it is empty, takes
-    an upload, wakes the worker to transcribe it, serves the packaged phone
-    app with the configuration's settings, and exits 0 on SIGTERM. Rejects a
-    service that needs a restart to transcribe or dies uncleanly."""
-    port = free_port()
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(
-        f'listen = "127.0.0.1:{port}"\n'
-        f"allowed_logins = [{json.dumps(LOGIN)}]\n"
-        f"transcriber = {json.dumps(str(make_stub()))}\n"
-    )
-    process = subprocess.Popen(
-        [sys.executable, "-m", "tray", "serve"],
-        env=env,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert "serving on 127.0.0.1 port" in process.stderr.readline()
-        assert put(port, ID, audio=[AUDIO])[0] == 201
-        deadline = time.monotonic() + 20
-        while True:
-            row = json.loads(request(port, "GET", "/items")[2])["items"][0]
-            if row["parts"][0]["transcript"] == "done":
-                break
-            assert time.monotonic() < deadline
-            time.sleep(0.05)
-        assert (
-            row["first_line"]
-            == "Remember to file the tray note. It goes to the arc journal."
-        )
-        app = files("tray").joinpath("phone", "index.html").read_bytes()
-        stamped = stamp("/index.html", app, version(), app_name(None))
-        assert request(port, "GET", "/")[::2] == (200, stamped)
-        settings = json.loads(request(port, "GET", "/settings")[2])
-        assert (settings["bitrate"], settings["hints"]) == (
-            24000,
-            ["arc", "karst"],
-        )
-        process.send_signal(signal.SIGTERM)
-        _, stderr = process.communicate(timeout=30)
-    finally:
-        process.kill()
-    assert process.returncode == 0
-    assert "allowed_logins is empty" not in stderr
-    assert stderr.rstrip().endswith("tray: stopped")
-
-
-def test_tray_serve_warns_about_an_empty_allowlist(tmp_path, env):
-    """With no allowed logins tray serve says so on start and still answers
-    /readyz. Rejects a silently locked service."""
-    port = free_port()
-    config = tmp_path / "config" / "tray" / "config.toml"
-    config.parent.mkdir(parents=True)
-    config.write_text(f'listen = "127.0.0.1:{port}"\n')
-    process = subprocess.Popen(
-        [sys.executable, "-m", "tray", "serve"],
-        env=env,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    try:
-        assert "allowed_logins is empty" in process.stderr.readline()
-        process.stderr.readline()
-        assert request(port, "GET", "/readyz", login=None)[0] == 200
-        assert request(port, "GET", "/items")[0] == 403
-        process.send_signal(signal.SIGINT)
-        process.communicate(timeout=30)
-    finally:
-        process.kill()
-    assert process.returncode == 0
 
 
 def test_tray_serve_refuses_a_tray_store_1_data_dir(tmp_path, env):

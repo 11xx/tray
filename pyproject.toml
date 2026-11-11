@@ -13,7 +13,12 @@ requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.11", "packaging>=24"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.11",
+    "packaging>=24",
+    "pytest-xdist>=3.8.0",
+]
 
 [tool.hatch.version]
 source = "code"

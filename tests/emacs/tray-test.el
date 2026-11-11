@@ -471,7 +471,7 @@ which `sit-for' leaves unread in batch Emacs."
         value)
     (while (and (not (setq value (funcall predicate)))
                 (< (float-time) deadline))
-      (read-event nil nil 0.05))
+      (read-event nil nil 0.01))
     value))
 
 (ert-deftest tray-test-list-follows-the-items-directory ()
@@ -484,7 +484,7 @@ that refreshes only on demand."
          (items (expand-file-name "items" data-dir))
          (listing (make-temp-file "tray-list" nil ".json"))
          (fixture (expand-file-name "fixtures/list.json" tray-test--dir))
-         (tray-refresh-delay 0.1))
+         (tray-refresh-delay 0.02))
     (make-directory items)
     (copy-file fixture listing t)
     (unwind-protect
@@ -868,7 +868,7 @@ shows a stale note until `g'."
   (skip-unless file-notify--library)
   (let* ((data-dir (make-temp-file "tray-data" t))
          (items (expand-file-name "items" data-dir))
-         (tray-refresh-delay 0.1))
+         (tray-refresh-delay 0.02))
     (make-directory items)
     (unwind-protect
         (tray-test--with-stub (list (concat "TRAY_STUB_DATA_DIR=" data-dir))

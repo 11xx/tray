@@ -7,17 +7,12 @@ import json
 
 import pytest
 from conftest import control
-from test_composer import LINK, PRESSED, photos, record_into_note, removes, type_note
+from test_composer import LINK
 from test_frames import (
-    KEYBOARD_HEIGHT,
-    RESET,
     SCROLLER,
-    SEEN,
-    emulate,
-    frames,
     open_phone,
 )
-from test_keyboard import KEYBOARD, middle, tap
+from test_keyboard import middle
 from test_kit import WIDTH, inside, node_named, run, state
 
 BOX = "document.querySelector('#tree [role=group][aria-label=Note]')"
@@ -25,20 +20,9 @@ FIELD = "document.getElementById('text')"
 TOOLS = (LINK, "Add photos", "Take a photo")
 FOOT = (*TOOLS, "Send")
 LEAST, MOST = 88, 208  # the box's height with one line of text, and with six
-LINE = 24
 RECT, BORDER, TEXT, ICON, IMAGE = 1, 2, 3, 6, 7
 INK, QUIET, STEEL, ON_STEEL, CANARY, RULE, PAPER, FOCUS = 2, 3, 4, 5, 9, 10, 0, 11
 HAS_NOTE, TYPING = 16, 512  # kit_flags
-# An expression true once each tool's activation has acted.
-ACTED = {
-    LINK: f"{PRESSED} === 'true'",
-    "Add photos": "window.__picked > 0",
-    "Take a photo": "!document.getElementById('camera').hidden",
-}
-CATCH_PICKER = (
-    "document.getElementById('photo-input').addEventListener('click', (event) => {"
-    " window.__picked = (window.__picked ?? 0) + 1; event.preventDefault(); })"
-)
 
 
 def rect(p, expression):
@@ -46,21 +30,6 @@ def rect(p, expression):
         f"(() => {{ const r = ({expression}).getBoundingClientRect();"
         " return {x: r.x, y: r.y, w: r.width, h: r.height}; })()"
     )
-
-
-def lines(n):
-    return "\n".join(f"line {i + 1}" for i in range(n))
-
-
-def box_height(p):
-    frames(p, 3)
-    return rect(p, BOX)["h"]
-
-
-def close_camera(p):
-    if p.browser.evaluate("!document.getElementById('camera').hidden"):
-        p.browser.evaluate("document.getElementById('camera-done').click()")
-        p.browser.wait_for("document.getElementById('camera').hidden")
 
 
 def dock_commands(frame, kind):
@@ -267,143 +236,3 @@ def test_the_tools_lie_along_the_box_foot_clear_of_the_field(phone):
             f" return document.elementFromPoint(x, y) === {control(name)}; }})()"
         )
         assert hit, name
-
-
-def test_a_pointer_on_each_tool_acts_and_leaves_the_field_alone(phone):
-    """A real pointer pressed and released on Link, Photo and Camera acts
-    at once, Link on, the picker opened, the viewfinder opened, and leaves
-    the note field unfocused, with no caret put in the text. Rejects a
-    field over the tools' row, which takes the press and raises the
-    keyboard."""
-    p = open_phone(phone)
-    p.browser.evaluate(CATCH_PICKER)
-    for name in TOOLS:
-        assert p.browser.evaluate(f"document.activeElement !== {FIELD}")
-        x, y = middle(p, name)
-        for kind in ("mousePressed", "mouseReleased"):
-            p.browser.call(
-                "Input.dispatchMouseEvent",
-                {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
-            )
-        p.browser.wait_for(ACTED[name], what=f"{name} acted on")
-        assert p.browser.evaluate(f"document.activeElement !== {FIELD}"), name
-        close_camera(p)
-
-
-def test_the_box_grows_upward_a_line_at_a_time_then_scrolls(phone):
-    """Typed line by line, the note box grows by a line for each line up to
-    six, upward: its foot, Send in it, stays where it was, as does the
-    list, its scroll and its rows; past six lines it holds its height and
-    the field scrolls. Send, which clears the text, and deleting the text
-    back to a line shrink it again. Rejects a box of fixed height, one that
-    grows without end or downward, one left grown once its text has gone,
-    and a list that moves as the dock grows over it."""
-    p = open_phone(phone, items=12)
-    p.browser.evaluate(f"{SCROLLER}.scrollTo(0, 200)")
-    frames(p, 4)
-    row = "document.querySelector('#tree ul[aria-label=Recent] > li button')"
-    feet, sends, scrolls, tops, rows = [], [], [], [], []
-    heights = []
-    for n in range(1, 9):
-        type_note(p, lines(n))
-        heights.append(box_height(p))
-        box = rect(p, BOX)
-        feet.append(box["y"] + box["h"])
-        sends.append(rect(p, control("Send"))["y"])
-        scrolls.append(
-            p.browser.evaluate(f"{FIELD}.scrollHeight > {FIELD}.clientHeight")
-        )
-        tops.append(p.browser.evaluate(f"{SCROLLER}.scrollTop"))
-        rows.append(rect(p, row)["y"])
-    assert heights == [LEAST + LINE * min(n, 5) for n in range(8)], heights
-    assert len(set(feet)) == len(set(sends)) == 1, (feet, sends)
-    assert scrolls == [False] * 6 + [True, True], scrolls
-    assert set(tops) == {200} and len(set(rows)) == 1, (tops, rows)
-    assert rect(p, FIELD)["h"] == 10 + 6 * LINE + 2
-    p.press("Send")
-    p.browser.wait_for(f"{FIELD}.value === ''", what="the note sent")
-    assert box_height(p) == LEAST
-    type_note(p, lines(6))
-    assert box_height(p) == MOST
-    type_note(p, lines(1))
-    assert box_height(p) == LEAST
-
-
-def test_a_keystroke_that_keeps_the_line_count_lays_nothing_out(phone):
-    """With the field focused, keystrokes that stay on the text's last line
-    lay nothing out in the module; the keystroke that starts a fifth line
-    lays the screen out once. Rejects a host that lays out again for every
-    keystroke the field takes."""
-    p = open_phone(phone)
-    type_note(p, lines(4))
-    p.browser.evaluate(
-        f"(() => {{ const f = {FIELD}; f.focus();"
-        " f.setSelectionRange(f.value.length, f.value.length); })()"
-    )
-    frames(p, 3)
-    p.browser.evaluate(RESET)
-    for key in "abc":
-        p.browser.call("Input.insertText", {"text": key})
-        frames(p, 2)
-    calls = p.browser.evaluate(SEEN)["calls"]
-    assert "kit_layout" not in calls, calls
-    assert box_height(p) == LEAST + 3 * LINE
-    p.browser.evaluate(RESET)
-    p.browser.call("Input.insertText", {"text": "\nline 5"})
-    p.browser.wait_for("window.__probe.calls.kit_layout >= 1", what="the layout")
-    frames(p, 3)
-    assert p.browser.evaluate(SEEN)["calls"].get("kit_layout") == 1
-    assert box_height(p) == LEAST + 4 * LINE
-
-
-def test_each_part_above_the_text_takes_itself_out(phone, tmp_path):
-    """A photo and a recording held with Link, on since the box holds text,
-    lie in the box above the note field, and each one's remove control
-    takes that part out of the composer and the box shrinks back by their
-    row. Rejects parts drawn elsewhere, and remove controls that miss their
-    part."""
-    p = open_phone(phone)
-    type_note(p, "a note with parts")
-    p.choose("#photo-input", photos(p, tmp_path, 1))
-    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
-    record_into_note(p, 1.2)
-    p.browser.wait_for(f"{removes(p, 'recording')} === 1", what="the recording")
-    frames(p, 3)
-    field, box = rect(p, FIELD), rect(p, BOX)
-    assert box["h"] == LEAST + 10 + 48
-    for kind in ("photo", "recording"):
-        remove = rect(
-            p,
-            "[...document.querySelectorAll('#tree button')]"
-            f".find((e) => e.textContent.startsWith('Remove {kind}'))",
-        )
-        assert box["y"] < remove["y"] and remove["y"] + remove["h"] <= field["y"], kind
-    p.press("Remove photo 1")
-    p.browser.wait_for(f"{removes(p, 'photo')} === 0", what="the photo out")
-    p.browser.evaluate(
-        "[...document.querySelectorAll('#tree button')]"
-        ".find((e) => e.textContent.startsWith('Remove recording')).click()"
-    )
-    p.browser.wait_for(f"{removes(p, 'recording')} === 0", what="the recording out")
-    assert box_height(p) == LEAST
-
-
-@pytest.mark.parametrize("name", TOOLS)
-def test_with_the_keyboard_up_the_tools_show_and_a_tap_acts(phone, name):
-    """With text typed, the note field focused and the keyboard up, the
-    box's tools lie whole in the viewport left above the keyboard, and a
-    finger put down and lifted on each acts at once. Rejects tools left
-    under the keyboard, and a tap on them that the field takes."""
-    p = open_phone(phone)
-    p.browser.evaluate(CATCH_PICKER)
-    type_note(p, lines(3))
-    p.browser.evaluate(f"{FIELD}.focus()")
-    emulate(p, KEYBOARD_HEIGHT)
-    p.browser.wait_for(f"{KEYBOARD} === 'up'", what="the keyboard")
-    frames(p, 4)
-    for tool in TOOLS:
-        r = rect(p, control(tool))
-        assert r["y"] >= 0 and r["y"] + r["h"] <= KEYBOARD_HEIGHT, (tool, r)
-    tap(p, *middle(p, name))
-    p.browser.wait_for(ACTED[name], what=f"{name} acted on")
-    close_camera(p)

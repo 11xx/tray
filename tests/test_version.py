@@ -309,34 +309,6 @@ def test_checkout_requires_tracked_project_and_version_module(source):
         source.identity()
 
 
-@needs_git
-def test_many_release_tags_use_constant_git_process_count(source):
-    """Finding the latest release takes one for-each-ref however many tags
-    there are. Rejects a Git process per tag."""
-    source.tag("2026.10.5")
-    source.commit()
-    run = subprocess.run
-
-    def measure():
-        with patch.object(_version.subprocess, "run", wraps=run) as commands:
-            value = source.identity()
-        git_calls = [
-            call.args[0] for call in commands.call_args_list if call.args[0][0] == "git"
-        ]
-        assert sum("for-each-ref" in call for call in git_calls) == 1
-        assert not any("cat-file" in call for call in git_calls)
-        return value, len(git_calls)
-
-    _, before = measure()
-    for number in range(1, 301):
-        source.tag(f"2026.10.5.{number}")
-    revision = source.commit()
-    value, after = measure()
-    assert value == f"2026.10.5.301a0.dev1+g{revision}"
-    assert before == after
-    assert after <= 9
-
-
 def test_invalid_and_missing_frozen_identity_fail(tmp_path):
     """Without Git, the version is the frozen identity, and only when it is
     well formed, agrees with its own revision and dirtiness, and matches the

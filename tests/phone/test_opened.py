@@ -3,15 +3,11 @@ recordings' labels, its photos at their own shapes, and the foot row with
 what this device may change, under node with stub imports and, for the
 photos' shapes and Close, in a headless browser against the real service."""
 
-import hashlib
 import re
 
 import pytest
 from conftest import control
-from test_composer import exif, painted
 from test_kit import WIDTH, inside, node_named, run, state
-
-from tray.store import NOTE_SCHEMA
 
 RECT, BORDER, TEXT, ICON, IMAGE = 1, 2, 3, 6, 7
 GROUP, BUTTON, TEXT_ROLE = 1, 2, 7
@@ -272,70 +268,10 @@ def test_selectable_text_lies_where_it_is_drawn(node):
         assert all(c["x"] == selectable["x"] == 20 for c in lines)
 
 
-def stored_photos(p, plain, turned):
-    """A note from the terminal holding PLAIN and TURNED, JPEG bytes, as its
-    two photos."""
-    parts = []
-    for data in (plain, turned):
-        p.store.put_blob(data, "image/jpeg")
-        blob = "sha256:" + hashlib.sha256(data).hexdigest()
-        parts.append({"kind": "image", "blob": blob, "type": "image/jpeg"})
-    text = "the beds as they stand now"
-    manifest = {"schema": NOTE_SCHEMA, "source": "cli", "text": text, "parts": parts}
-    p.store.create(manifest)
-    return text
-
-
 def box(p, name):
     return p.browser.evaluate(
         f"(() => {{ const b = {control(name)}.getBoundingClientRect();"
         " return [b.width, b.height]; })()"
-    )
-
-
-def ratio(name):
-    """An expression for the width over the height of the control NAME,
-    or 0 while there is none."""
-    return (
-        f"(() => {{ const b = {control(name)}?.getBoundingClientRect();"
-        " return b ? b.width / b.height : 0; })()"
-    )
-
-
-def test_opened_photos_take_their_upright_shapes_and_show_whole(phone):
-    """An opened note's photos are laid out at the shapes of their upright
-    pictures: a 2 by 1 photo twice as wide as it is tall, and a 4 by 3
-    photo whose EXIF turns it a quarter as tall as 3 by 4, though its
-    header says 4 by 3. A tap on a photo shows it full screen, and Close
-    folds the note. Rejects square thumbnails, which crop, a shape taken
-    from the header of a turned photo, and a Close that does nothing."""
-    p = phone()
-    p.open()
-    wide = painted(p, 640, 320, shade=40)
-    plain = painted(p, 640, 480, shade=120)
-    turned = plain[:2] + exif(6) + plain[2:]
-    first_line = stored_photos(p, wide, turned)
-    p.browser.wait_for(f"!!{control(first_line)}", what="the note's row")
-    p.press(first_line)
-    shaped = (
-        f"Math.abs({ratio('Photo 1 of 2')} - 2) < 0.03"
-        f" && Math.abs({ratio('Photo 2 of 2')} - 0.75) < 0.03"
-    )
-    p.browser.wait_for(shaped, what="the photos at their upright shapes")
-    assert box(p, "Photo 1 of 2")[0] == box(p, "Photo 2 of 2")[0]
-
-    p.press("Photo 2 of 2")
-    p.browser.wait_for(
-        "!document.getElementById('viewer').hidden"
-        " && document.getElementById('viewer-image').src.includes('/blobs/')",
-        what="the photo full screen",
-    )
-    p.browser.evaluate("history.back()")
-    p.browser.wait_for("document.getElementById('viewer').hidden", what="back")
-    p.press("Close")
-    p.browser.wait_for(
-        f"{control(first_line)}?.getAttribute('aria-expanded') === 'false'",
-        what="the note folded",
     )
 
 

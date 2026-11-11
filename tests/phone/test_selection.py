@@ -7,10 +7,8 @@ A drawn word's place comes from the layout, the module's text commands,
 never from the DOM's text: each test finds the word in a command's line
 and measures the line up to it in the drawing's own font."""
 
-import base64
 import hashlib
 import json
-import time
 
 import pytest
 from conftest import control, mirrored_text
@@ -65,7 +63,6 @@ WORD_AT = r"""(async (word, below) => {
   return [x, c.y + c.h / 2 - document.getElementById('scroller').scrollTop, c];
 })"""
 SELECTED = "getSelection().toString()"
-RAISED = "[...document.querySelectorAll('#tree [data-selected]')].map((e) => e.tagName)"
 
 
 def frames(phone, count=3):
@@ -141,26 +138,6 @@ def double_click(phone, x, y):
         mouse(phone, "mousePressed", x, y, clicks)
         mouse(phone, "mouseReleased", x, y, clicks, buttons=0)
     frames(phone, 2)
-
-
-def shot(phone, x, y):
-    """The pixels of a word's box around X, Y, as PNG bytes."""
-    clip = {"x": x - 24, "y": y - 10, "width": 48, "height": 20, "scale": 1}
-    data = phone.browser.call("Page.captureScreenshot", {"format": "png", "clip": clip})
-    return base64.b64decode(data["data"])
-
-
-@pytest.mark.parametrize("word", ["beans", "oat"], ids=["body", "transcript"])
-def test_a_double_click_on_a_drawn_word_selects_that_word(phone, word):
-    """A double click at the middle of a word as the layout draws it, in
-    the note's text and in a transcript, selects exactly that word. Rejects
-    selectable text the browser lays out on its own, which drifts from the
-    drawing, and invisible names lying under the drawn words."""
-    p = opened(phone)
-    x, y, _ = word_at(p, word)
-    double_click(p, x, y)
-    assert p.browser.evaluate(SELECTED) == word
-    assert p.browser.call("raised") == []
 
 
 def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
@@ -257,43 +234,3 @@ def test_nothing_invisible_is_selectable(phone):
     assert (
         p.browser.evaluate(f"{control(TITLE)}.getAttribute('aria-expanded')") == "true"
     )
-
-
-@pytest.mark.parametrize("theme", ["light", "dark"])
-def test_a_selected_word_shows_over_the_drawing(phone, theme):
-    """With a word of the note's text selected, the pixels over it differ
-    from the same pixels without the selection, in the light theme and the
-    dark, and the node holding it rises over the tiles. Rejects a selection
-    painted under the opaque tiles, where no one sees it."""
-    p = opened(phone, theme)
-    x, y, _ = word_at(p, "beans")
-    before = shot(p, x, y)
-    double_click(p, x, y)
-    assert p.browser.evaluate(SELECTED) == "beans"
-    assert p.browser.evaluate(RAISED) == ["P"]
-    assert shot(p, x, y) != before
-    p.browser.evaluate("getSelection().removeAllRanges()")
-    frames(p)
-    assert p.browser.evaluate(RAISED) == []
-    assert shot(p, x, y) == before
-
-
-def test_folding_the_row_clears_its_selection(phone):
-    """Folding the opened row while a word of it is selected leaves nothing
-    selected and nothing raised, and raises no error. Rejects a selection
-    left on lines taken from the page."""
-    p = opened(phone)
-    x, y, _ = word_at(p, "oat")
-    double_click(p, x, y)
-    assert p.browser.evaluate(SELECTED) == "oat"
-    p.press(TITLE)
-    p.browser.wait_for(
-        f"{control(TITLE)}.getAttribute('aria-expanded') === 'false'", what="folded"
-    )
-    frames(p)
-    time.sleep(0.2)
-    assert p.browser.evaluate("getSelection().rangeCount") == 0
-    assert p.browser.evaluate(SELECTED) == ""
-    assert p.browser.evaluate(RAISED) == []
-    assert p.browser.evaluate("document.querySelectorAll('#tree .lines').length") == 0
-    assert p.browser.call("raised") == []

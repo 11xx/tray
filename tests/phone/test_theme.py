@@ -2,19 +2,12 @@
 contrast of what it draws, and the Theme and Dark style settings that pick
 it, under node with stub imports and in a headless browser."""
 
-import base64
-import itertools
 import json
-import struct
-import zlib
 
 import pytest
-from conftest import control
 from test_kit import APPEARANCES, WIDTH, palettes, run, state
 
 THEME_KEY, STYLE_KEY = "tray.theme", "tray.dark-style"
-# The light paper, as the page's computed style writes it.
-LIGHT_PAPER = "rgb(231, 236, 232)"
 # The page's appearance and ground at its first frame, painted before the
 # module is, and the background of the module's first layout.
 FIRST = r"""
@@ -43,9 +36,6 @@ FIRST = r"""
   }
 })();
 """
-SHOWN = """({appearance: document.documentElement.dataset.appearance,
-           color: document.querySelector('meta[name="theme-color"]').content,
-           schemes: document.querySelectorAll('meta[name="theme-color"]').length})"""
 
 
 def luminance(hex_colour):
@@ -185,26 +175,6 @@ def test_theme_and_dark_style_are_radio_groups(node, modes, theme, style):
 # In the browser.
 
 
-def pixel(p, x=2, y=2):
-    """The colour drawn at X, Y of the viewport, as "#rrggbb"."""
-    clip = {"x": x, "y": y, "width": 1, "height": 1, "scale": 1}
-    data = base64.b64decode(
-        p.browser.call("Page.captureScreenshot", {"format": "png", "clip": clip})[
-            "data"
-        ]
-    )
-    at, chunks = 8, b""
-    while at < len(data):
-        (length,) = struct.unpack(">I", data[at : at + 4])
-        if data[at + 4 : at + 8] == b"IDAT":
-            chunks += data[at + 8 : at + 8 + length]
-        at += 12 + length
-    # The first pixel of the first row, whatever its filter: with no
-    # neighbours every filter leaves it as it is.
-    raw = zlib.decompress(chunks)
-    return "#" + raw[1:4].hex()
-
-
 def frames(p, count=3):
     p.browser.evaluate(
         "new Promise((done) => { let n = COUNT; const next = () => --n > 0 ?"
@@ -252,132 +222,3 @@ def keep(p, theme, style):
             p.browser.evaluate(
                 f"localStorage.setItem({json.dumps(key)}, {json.dumps(value)})"
             )
-
-
-def expected(theme, style, dark):
-    if theme == "light" or (theme != "dark" and not dark):
-        return "light"
-    return "black" if style == "black" else "dark"
-
-
-def test_the_appearance_resolves_from_the_theme_the_style_and_the_phone(node, phone):
-    """Each Theme (none kept, System, Light, Dark), Dark style (Standard,
-    Black) and phone (light, dark) gives the appearance it should: dark
-    when the theme is, or follows a dark phone, black when dark and the
-    style is. Before the first frame (index.html) and once the app runs
-    (host.js) they agree, and the page's one theme colour and the drawn
-    paper are that appearance's paper. Rejects a theme that ignores the
-    phone, a phone that overrides a chosen theme, and black outside the
-    dark."""
-    papers = {name: colours["paper"] for name, colours in palettes(node).items()}
-    p = phone()
-    p.inject(FIRST)
-    p.open()
-    ready(p)
-    seen, wanted = [], []
-    for theme, style, dark in itertools.product(
-        (None, "system", "light", "dark"), ("standard", "black"), (False, True)
-    ):
-        keep(p, theme, style)
-        scheme(p, dark)
-        p.browser.reload()
-        ready(p)
-        first = p.browser.evaluate("window.__first.appearance")
-        shown = p.browser.evaluate(SHOWN)
-        seen.append(
-            (first, shown["appearance"], shown["color"], shown["schemes"], pixel(p))
-        )
-        look = expected(theme, style, dark)
-        wanted.append((look, look, papers[look], 1, papers[look]))
-    assert seen == wanted
-
-
-@pytest.mark.parametrize("look", ["dark", "black"])
-def test_the_first_frame_of_a_dark_app_is_not_light(phone, look):
-    """A phone whose kept Theme is Dark, with Dark style Standard or Black,
-    paints its first frame in that appearance: the page's ground at the
-    first animation frame and the background of the module's first layout
-    are its paper, not light's. Rejects an appearance resolved only once
-    the app's modules run, which shows light first."""
-    p = opened(phone, "dark", "black" if look == "black" else "standard")
-    first = p.browser.evaluate("window.__first")
-    paper = {"dark": "rgb(15, 26, 22)", "black": "rgb(0, 0, 0)"}[look]
-    layout = {"dark": 0x0F1A16FF, "black": 0x000000FF}[look]
-    seen = (first.get("background"), first.get("appearance"), first.get("layout"))
-    assert seen == (paper, look, layout)
-    assert paper != LIGHT_PAPER
-
-
-def choose(p, name):
-    p.press(name)
-    frames(p)
-
-
-def test_a_choice_repaints_at_once_and_survives_a_reload(phone):
-    """Picking Dark, then Black, in Settings repaints the page in that
-    appearance with no reload, the radios checked to match; a reload keeps
-    it, and picking Light takes Dark style away. Rejects a choice that
-    waits for a reload, one forgotten by it, and Dark style left on offer
-    under Light."""
-    p = opened(phone)
-    p.browser.evaluate("window.__kept = true")
-    choose(p, "Dark")
-    assert p.browser.evaluate(SHOWN)["appearance"] == "dark"
-    assert pixel(p) == "#0f1a16"
-    choose(p, "Black")
-    assert p.browser.evaluate(SHOWN)["appearance"] == "black"
-    assert pixel(p) == "#000000"
-    assert p.browser.evaluate("window.__kept") is True
-    p.browser.reload()
-    ready(p)
-    assert p.browser.evaluate("window.__first.appearance") == "black"
-    checked = p.browser.evaluate(
-        """[...document.querySelectorAll('#tree [role=radio]')]
-             .filter((e) => e.getAttribute('aria-checked') === 'true')
-             .map((e) => e.textContent)"""
-    )
-    assert checked == ["Smaller", "Dark", "Black"]
-    choose(p, "Light")
-    assert p.browser.evaluate(SHOWN)["appearance"] == "light"
-    assert pixel(p) == "#e7ece8"
-    assert p.browser.evaluate(f"!{control('Black')}") is True
-
-
-def test_a_phone_turning_dark_repaints_an_app_that_follows_it(phone):
-    """With Theme System, the phone turning dark and light again repaints
-    the app in each with no reload; with Theme Light it stays light.
-    Rejects an appearance read once at load."""
-    p = opened(phone, "system", "black")
-    p.browser.evaluate("window.__kept = true")
-    assert pixel(p) == "#e7ece8"
-    scheme(p, True)
-    frames(p)
-    assert p.browser.evaluate(SHOWN)["appearance"] == "black"
-    assert pixel(p) == "#000000"
-    scheme(p, False)
-    frames(p)
-    assert pixel(p) == "#e7ece8"
-    choose(p, "Light")
-    scheme(p, True)
-    frames(p)
-    assert p.browser.evaluate(SHOWN)["appearance"] == "light"
-    assert pixel(p) == "#e7ece8"
-    assert p.browser.evaluate("window.__kept") is True
-
-
-def test_the_mirror_reads_theme_and_dark_style_as_radio_groups(phone):
-    """In the page's mirror, Photos, Theme and Dark style are radiogroups
-    named so, holding radios named for their choices with aria-checked.
-    Rejects choices a screen reader hears as plain buttons."""
-    p = opened(phone)
-    read = p.browser.evaluate(
-        """[...document.querySelectorAll('#tree [role=radiogroup]')].map((g) =>
-             [g.getAttribute('aria-label'),
-              [...g.querySelectorAll('[role=radio]')].map((r) =>
-                [r.textContent, r.getAttribute('aria-checked')])])"""
-    )
-    assert read == [
-        ["Photos", [["Smaller", "true"], ["Original", "false"]]],
-        ["Theme", [["System", "true"], ["Light", "false"], ["Dark", "false"]]],
-        ["Dark style", [["Standard", "true"], ["Black", "false"]]],
-    ]

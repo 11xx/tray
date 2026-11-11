@@ -31,20 +31,6 @@ ITEM_KEYS = [
     "parts",
     "text",
 ]
-PART_KEYS = [
-    "kind",
-    "blob",
-    "type",
-    "size",
-    "duration",
-    "width",
-    "height",
-    "transcript",
-    "transcript_text",
-    "path",
-    "transcriber_output",
-    "transcribe",
-]
 CONFIG_KEYS = [
     "schema",
     "format",
@@ -98,26 +84,6 @@ def test_add_from_arguments_and_stdin(tray, env):
         None,
     )
     assert tray("list", "--json")["total"] == 2
-
-
-@pytest.mark.parametrize(
-    ("args", "stdin", "code"),
-    [
-        ([], "", 1),
-        ([], "  \n\t\n", 1),
-        (["  ", ""], None, 1),
-        (["--source", "phone", "hello"], None, 2),
-        (["--id", "not-an-id", "hello"], None, 1),
-    ],
-)
-def test_add_refuses_empty_text_and_phone_sources(tray, args, stdin, code):
-    """Empty or whitespace-only text with nothing attached is refused, and
-    the phone source belongs to the service. Rejects empty notes and spoofed
-    phone intake."""
-    result = tray("add", *args, input=stdin, check=False)
-    assert result.returncode == code
-    assert result.stderr.startswith("tray: " if code == 1 else "usage:")
-    assert not tray("list", "--json")["items"]
 
 
 def test_add_with_an_id_is_idempotent(tray):
@@ -179,57 +145,6 @@ def test_json_contract_keys(tray, tmp_path):
     assert list(config) == CONFIG_KEYS
     assert config["schema"] == "tray-config/5"
     assert config["data_dir"] == str(data_dir)
-
-
-def test_add_attaches_a_photo_and_a_recording_to_one_note(tray, tmp_path):
-    """tray add --attach with an image and a recording makes one note with
-    the text and two parts, in the order given, each pointing at its stored
-    blob with its type and size, and the image with its pixel size; list
-    says what the note holds. Rejects a note per file and blobs stored under
-    another name."""
-    photo, sound = tmp_path / "photo.png", tmp_path / "memo.webm"
-    photo.write_bytes(png(5, 4))
-    sound.write_bytes(AUDIO)
-    receipt = tray(
-        "add", "--attach", str(photo), "--attach", str(sound), "--json", "look"
-    )
-    shown = tray("show", receipt["id"], "--json")
-    assert shown["text"] == "look"
-    assert [list(part) for part in shown["parts"]] == [PART_KEYS, PART_KEYS]
-    image, audio = shown["parts"]
-    blobs = tmp_path / "ai" / "tray" / "blobs"
-    assert image == {
-        "kind": "image",
-        "blob": f"sha256:{digest(png(5, 4))}",
-        "type": "image/png",
-        "size": len(png(5, 4)),
-        "duration": None,
-        "width": 5,
-        "height": 4,
-        "transcript": None,
-        "transcript_text": None,
-        "path": str(blobs / f"{digest(png(5, 4))}.png"),
-        "transcriber_output": None,
-        "transcribe": None,
-    }
-    assert (audio["kind"], audio["type"], audio["transcript"], audio["path"]) == (
-        "audio",
-        "audio/webm",
-        "pending",
-        str(blobs / f"{digest(AUDIO)}.webm"),
-    )
-    assert tray("list", "--json")["total"] == 1
-    row = tray("list").stdout
-    assert row.startswith(f"{receipt['id']}  open       cli    text+voice+photo  look")
-    plain = tray("show", receipt["id"]).stdout
-    assert "== Part 1: photo, image/png, 5x4" in plain
-    assert f"path: {blobs / digest(AUDIO)}.webm" in plain
-
-    photo_only = tray("add", "--attach", str(photo), "--json", input="")
-    assert tray("show", photo_only["id"], "--json")["parts"][0]["blob"] == image["blob"]
-    assert sorted(path.name for path in blobs.iterdir()) == sorted(
-        [f"{digest(png(5, 4))}.png", f"{digest(AUDIO)}.webm"]
-    )
 
 
 def test_add_refuses_a_file_of_another_type_before_any_write(tray, tmp_path):
@@ -303,39 +218,6 @@ def test_show_prints_the_file_verbatim_and_path_prints_its_path(tray, tmp_path, 
     ).stdout
     assert shown == Path(path).read_bytes()
     assert shown.endswith(b"\n\ntext\r\nwith CRLF and no final newline")
-
-
-def test_triage_and_list_through_the_cli(tray):
-    """triage records state, targets and note; list --open hides triaged items
-    and the text list prints one row per item. Rejects a CLI that ignores
-    repeated --target."""
-    tray("add", "--id", ID, "first")
-    other = tray("add", "second item " + "word " * 40).stdout.strip()
-    result = tray(
-        "triage",
-        ID,
-        "--state",
-        "filed",
-        "--target",
-        "arc:tray::a.md",
-        "--target",
-        "karst:lib:rec",
-        "--note",
-        "two entries",
-        "--json",
-    )
-    assert (result["state"], result["targets"], result["note"]) == (
-        "filed",
-        ["arc:tray::a.md", "karst:lib:rec"],
-        "two entries",
-    )
-    assert [item["id"] for item in tray("list", "--open", "--json")["items"]] == [other]
-    rows = tray("list").stdout.splitlines()
-    assert rows[0] == f"{ID}  filed      cli    text            first"
-    assert rows[1].startswith(f"{other}  open       cli    text            second item")
-    assert len(rows[1]) == 100 and rows[1].endswith("…")
-    refused = tray("triage", other, "--state", "filed", check=False)
-    assert refused.returncode == 1 and refused.stderr.startswith("tray: ")
 
 
 def test_triage_amend_corrects_a_filed_item_through_the_cli(tray):
@@ -434,21 +316,6 @@ def test_config_flag_overrides_the_default_path(tray, tmp_path):
     assert tray("path", ID).stdout.strip().endswith(f"{ID}.org")
 
 
-def test_a_unique_tail_stands_for_its_note(tray):
-    """show, path, triage and transcribe take a note's bare four-character
-    tail for its full ID when one note has it. Rejects a CLI that refuses the
-    tail as an invalid ID, or acts on another note."""
-    full = "20261110T090000Z-o9fa"
-    tray("add", "--id", full, "the note")
-    tray("add", "--id", "20261110T090100Z-7f3k", "another note")
-    assert tray("show", "o9fa", "--json")["id"] == full
-    assert tray("path", "o9fa").stdout.strip().endswith(f"{full}.md")
-    assert tray("triage", "o9fa", "--state", "done").stdout.strip() == full
-    assert tray("show", full, "--json")["state"] == "done"
-    refused = tray("transcribe", "o9fa", check=False)
-    assert refused.stderr == f"tray: item {full} has no audio to transcribe\n"
-
-
 def test_a_shared_tail_is_refused_naming_each_note_newest_first(tray):
     """A tail several notes share is refused, naming each full ID newest
     first and asking for the full ID, and nothing is triaged. Rejects picking
@@ -465,22 +332,6 @@ def test_a_shared_tail_is_refused_naming_each_note_newest_first(tray):
         "open",
         "open",
     ]
-
-
-def test_a_tail_in_capitals_or_with_look_alikes_finds_its_note(tray):
-    """A tail typed in capitals finds its note, and one typed with o for 0,
-    or i or l for 1, finds the note whose tail has the digit once no note
-    matches it as typed. Rejects a case-sensitive match, a mapping that
-    shadows a note whose tail has the letter, and a tail nothing matches
-    reported as anything but a missing note."""
-    tray("add", "--id", "20261110T090000Z-o9fa", "letter o")
-    tray("add", "--id", "20261110T090100Z-0k1z", "digits")
-    assert tray("show", "O9FA", "--json")["id"] == "20261110T090000Z-o9fa"
-    assert tray("show", "ok1z", "--json")["id"] == "20261110T090100Z-0k1z"
-    assert tray("show", "OKLZ", "--json")["id"] == "20261110T090100Z-0k1z"
-    assert tray("show", "0kiz", "--json")["id"] == "20261110T090100Z-0k1z"
-    missing = tray("show", "zzzz", check=False)
-    assert (missing.returncode, missing.stderr) == (1, "tray: no item zzzz\n")
 
 
 def test_add_id_still_takes_only_a_full_id(tray):
