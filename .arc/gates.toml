@@ -1,10 +1,51 @@
-[selection]
-inert = ["README.md", "CHANGELOG.md"]
-base_passes = true
+[budget]
+total = "15028ms"
+
+[gates.emacs]
+budget = "2051ms"
+command = "emacs --batch -Q -L emacs -l tests/emacs/tray-test.el -f ert-run-tests-batch-and-exit"
+paths = [
+    "emacs/",
+    "tests/emacs/",
+]
+timeout = "2m"
+
+[gates.lint]
+budget = "351ms"
+command = "uv run sh -c 'ruff check -q src tests scripts && ruff format -q --check src tests scripts'"
+paths = [
+    "src/tray/*.py",
+    "hatch_build.py",
+    "tests/test_*.py",
+    "tests/conftest.py",
+    "tests/notes.py",
+    "tests/screen_build.py",
+    "tests/phone/**/*.py",
+    "tests/fixtures/**/*.py",
+    "scripts/**/*.py",
+]
+timeout = "2m"
+
+[gates.phone]
+admission = "15s"
+budget = "9522ms"
+command = "uv run pytest -q -n 8 tests/phone"
+exclusive = "tray-phone"
+paths = [
+    "src/tray/phone/",
+    "src/tray/*.py",
+    "phone/",
+    "hatch_build.py",
+    "tests/phone/",
+    "tests/conftest.py",
+    "tests/screen_build.py",
+    "scripts/phone_icons.py",
+]
+timeout = "5m"
 
 [gates.test]
+budget = "3104ms"
 command = "uv run pytest -q -n 12 --ignore=tests/phone"
-timeout = "2m"
 paths = [
     "emacs/tray.el",
     "src/tray/phone/",
@@ -20,40 +61,11 @@ paths = [
     "tests/fixtures/",
     "scripts/**/*.py",
 ]
-
-# Eight workers keep the browser tests from slowing each other into timeouts.
-[gates.phone]
-command = "uv run pytest -q -n 8 tests/phone"
-timeout = "5m"
-paths = [
-    "src/tray/phone/",
-    "src/tray/*.py",
-    "phone/",
-    "hatch_build.py",
-    "tests/phone/",
-    "tests/conftest.py",
-    "tests/screen_build.py",
-    "scripts/phone_icons.py",
-]
-exclusive = "tray-phone"
-admission = "15s"
-
-[gates.lint]
-command = "uv run sh -c 'ruff check -q src tests scripts && ruff format -q --check src tests scripts'"
 timeout = "2m"
-paths = [
-    "src/tray/*.py",
-    "hatch_build.py",
-    "tests/test_*.py",
-    "tests/conftest.py",
-    "tests/notes.py",
-    "tests/screen_build.py",
-    "tests/phone/**/*.py",
-    "tests/fixtures/**/*.py",
-    "scripts/**/*.py",
-]
 
-[gates.emacs]
-command = "emacs --batch -Q -L emacs -l tests/emacs/tray-test.el -f ert-run-tests-batch-and-exit"
-timeout = "2m"
-paths = ["emacs/", "tests/emacs/"]
+[selection]
+base_passes = true
+inert = [
+    "README.md",
+    "CHANGELOG.md",
+]
