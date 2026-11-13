@@ -99,19 +99,25 @@ eye, the dark tile among them.
 
 ## Tests
 
-`.arc/gates.toml` declares four gates, which take 15 seconds together on 16 cores:
+`.arc/gates.toml` declares four gates, run serially:
 
-| Gate | Runs | Budget |
-| --- | --- | --- |
-| `phone` | `uv run pytest -n 8 tests/phone`, the app in a headless browser | 10 s |
-| `test` | `uv run pytest -n 12 --ignore=tests/phone` | 2 s |
-| `emacs` | the ERT tests of `emacs/tray.el` | 2 s |
-| `lint` | ruff over `src`, `tests` and `scripts` | 1 s |
+| Gate | Runs |
+| --- | --- |
+| `phone` | `uv run pytest -n 8 tests/phone`, the app in a headless browser |
+| `test` | `uv run pytest -n 12 --ignore=tests/phone` |
+| `emacs` | the ERT tests of `emacs/tray.el` |
+| `lint` | ruff over `src`, `tests` and `scripts` |
 
-A test earns its place inside that budget by what it guards, not by being cheap. The browser
-tests come first for what must never break: a capture reaching the store once and whole, a
+Each gate's budget is the worst command time of six serial rounds measured by
+`arc gates init`; the declared total is their sum. `arc gates` shows those budgets and
+recorded costs. The `phone` gate holds Arc's named `tray-phone` lock across checkouts and
+projects in the account. Admission waits up to 15 seconds; expiry starts no command.
+Eight browser workers keep the tests from slowing each other into timeouts.
+
+A test earns its place inside the declared budgets by what it guards. The browser tests
+come first for what must never break: a capture reaching the store once and whole, a
 recording or a draft surviving a reload, and an update or a refused page taking the new
-build without cutting anything off. What is left of the ten seconds goes to one test for
+build without cutting anything off. The remaining browser budget goes to one test for
 each part of the screen. A test of anything else stays under 0.3 s.
 
 A browser test costs a second before it does anything, and three of them take about five:
@@ -119,5 +125,13 @@ those are marked `long`, and start first, each on a worker of its own. A page th
 out a timer is opened with `Phone.quicken()`, which makes its waits of one to ten seconds a
 tenth as long.
 
-`scripts/gates.py` tells arc which gates a change's paths can affect, and the others keep
-the pass they have.
+Gate `paths` and `[selection] inert` in `.arc/gates.toml` tell Arc which paths affect each
+gate. README and changelog edits are inert; an unnamed path affects every gate. Arc also
+protects `.arc/` and files named in gate commands. The unit gate covers the phone module's
+build inputs as well as its served assets; the phone gate covers the icon generator and
+package build hook it uses.
+
+`[selection] base_passes = true` permits an unaffected gate to use a matching pass from an
+earlier integration once the destination has adopted these declarations and holds an
+eligible baseline. Without that baseline, the gate runs. Within a change, an unaffected
+gate keeps a matching earlier pass. `arc verify --all --rerun` forces executions.

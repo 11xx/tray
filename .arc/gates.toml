@@ -1,28 +1,59 @@
-# The gates take 15 seconds together: 10 for the browser tests and 5 for the
-# rest. A test that costs more than its share of that is not added.
-#
-# Each gate keeps its earlier pass when scripts/gates.py says the paths that
-# changed cannot affect it.
+[selection]
+inert = ["README.md", "CHANGELOG.md"]
+base_passes = true
 
 [gates.test]
 command = "uv run pytest -q -n 12 --ignore=tests/phone"
-selector = "python3 scripts/gates.py"
 timeout = "2m"
+paths = [
+    "emacs/tray.el",
+    "src/tray/phone/",
+    "src/tray/guide.md",
+    "src/tray/units/",
+    "src/tray/*.py",
+    "phone/",
+    "hatch_build.py",
+    "tests/test_*.py",
+    "tests/conftest.py",
+    "tests/notes.py",
+    "tests/screen_build.py",
+    "tests/fixtures/",
+    "scripts/**/*.py",
+]
 
-# The browser tests time what a page draws, so one run at a time on the
-# machine, whichever checkout asks, and on 8 workers: more of them slow
-# each other into timeouts.
+# Eight workers keep the browser tests from slowing each other into timeouts.
 [gates.phone]
-command = "flock \"${XDG_RUNTIME_DIR:-/tmp}/tray-gates.lock\" uv run pytest -q -n 8 tests/phone"
-selector = "python3 scripts/gates.py"
+command = "uv run pytest -q -n 8 tests/phone"
 timeout = "5m"
+paths = [
+    "src/tray/phone/",
+    "src/tray/*.py",
+    "phone/",
+    "hatch_build.py",
+    "tests/phone/",
+    "tests/conftest.py",
+    "tests/screen_build.py",
+    "scripts/phone_icons.py",
+]
+exclusive = "tray-phone"
+admission = "15s"
 
 [gates.lint]
 command = "uv run sh -c 'ruff check -q src tests scripts && ruff format -q --check src tests scripts'"
-selector = "python3 scripts/gates.py"
 timeout = "2m"
+paths = [
+    "src/tray/*.py",
+    "hatch_build.py",
+    "tests/test_*.py",
+    "tests/conftest.py",
+    "tests/notes.py",
+    "tests/screen_build.py",
+    "tests/phone/**/*.py",
+    "tests/fixtures/**/*.py",
+    "scripts/**/*.py",
+]
 
 [gates.emacs]
 command = "emacs --batch -Q -L emacs -l tests/emacs/tray-test.el -f ert-run-tests-batch-and-exit"
-selector = "python3 scripts/gates.py"
 timeout = "2m"
+paths = ["emacs/", "tests/emacs/"]
