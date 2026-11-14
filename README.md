@@ -108,7 +108,7 @@ eye, the dark tile among them.
 | `emacs` | the ERT tests of `emacs/tray.el` |
 | `lint` | ruff over `src`, `tests` and `scripts` |
 
-The gates total 15 seconds, each budget being that gate's worst of six quiet rounds
+The gates total 16 seconds, each budget being that gate's worst of six quiet rounds
 plus what room the total leaves. `arc gates` shows those budgets and
 recorded costs. The `phone` gate holds Arc's named `tray-phone` lock across checkouts and
 projects in the account. Admission waits up to 15 seconds; expiry starts no command.

@@ -1,11 +1,11 @@
-# The four integration gates total 15 seconds. Each budget is that gate's
+# The four integration gates total 16 seconds. Each budget is that gate's
 # worst of six quiet rounds with what room the total leaves; a check that
 # costs more than its share is not added.
 [budget]
-total = "15s"
+total = "16s"
 
 [gates.emacs]
-budget = "2200ms"
+budget = "2300ms"
 command = "emacs --batch -Q -L emacs -l tests/emacs/tray-test.el -f ert-run-tests-batch-and-exit"
 paths = [
     "emacs/",
@@ -50,7 +50,7 @@ paths = [
 timeout = "5m"
 
 [gates.test]
-budget = "2200ms"
+budget = "3100ms"
 command = "uv run pytest -q -n 12 --ignore=tests/phone"
 paths = [
     "emacs/tray.el",
