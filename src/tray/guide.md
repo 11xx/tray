@@ -193,8 +193,9 @@ included; its event stream and its media, which the browser fetches itself, carr
 names an older build (see Versions for the order), or a value that is not one tray
 version, is refused on these routes alone: `GET /items`, `GET /items/<ID>`, `GET
 /settings`, `POST /hints/add` and `/hints/remove`, and `POST /items/<ID>/discard`,
-`/restore`, `/archive` and `/unarchive`. The refusal is 426 Upgrade Required, which asks the client to update before
-it asks again and which nothing between the phone and the service gives, with
+`/restore`, `/archive` and `/unarchive`. The refusal is 426 Upgrade Required, which asks
+the client to update before it asks again and which nothing between the phone and the
+service gives, with
 `{"schema": "tray-client-refused/1", "error", "min_client", "version"}`: the minimum and the
 build the service runs. No other request is refused for its build: not the uploads, so a
 capture an older app queued is never lost, nor `GET /blobs/<hex>`, `/events`, `/readyz` or
@@ -427,11 +428,11 @@ The screen, top to bottom:
   the date). An open note is a white slip with a yellow edge; an archived, filed, done or
   discarded one lies flat on the page with an amber, green or grey edge and a rule along
   its foot, its state in bold at the end of its meta line, and where it went, or its triage
-  note, on a line of its own. A note shows its first line, or what stands in for it, such as "Transcribing",
-  "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
-  an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
-  "for" its hint, and with Handled on, "open" at the end of an open note's line. A
-  day's heading after a note lies a little further from it. Tapping
+  note, on a line of its own. A note shows its first line, or what stands in for it, such
+  as "Transcribing", "Recording, not transcribed" or "(2 photos)", over as much as two
+  lines, cut short with an ellipsis; then its time, its source or its recordings' lengths,
+  its photos' count, and "for" its hint, and with Handled on, "open" at the end of an open
+  note's line. A day's heading after a note lies a little further from it. Tapping
   a note opens it in place, a slip across the screen with
   its state's edge, headed by its date and time and a cross. Under the head come its whole text, then each recording, labelled with
   its length and, when there are several, its number, "Recording 2 of 3, 0:42", over its
@@ -462,10 +463,11 @@ The screen, top to bottom:
   when it cannot be reached; none is queued.
   **Show older items** follows the list while older notes remain, 20 at a time, as far back
   as they go. **Handled**, beside the heading, is a toggle that adds the archived, filed,
-  done and discarded notes to the list; the phone remembers it from one launch to the next. With it
-  off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
-  was open, and an empty list shows an empty tray, "Nothing waiting", what to do, and what
-  Handled shows; with it on and no notes at all, it says "No notes yet."
+  done and discarded notes to the list; the phone remembers it from one launch to the next.
+  With it off, a note triaged or archived anywhere leaves the list as soon as the store has
+  it, closing it if it was open, and an empty list shows an empty tray, "Nothing waiting",
+  what to do, and what Handled shows; with it on and no notes at all, it says "No notes
+  yet."
 - **Settings**, always shown at the end of the page: **Microphone**, **Photos** (Smaller or
   Original), **Theme** and **Dark style**, each a row of choices of which one is filled, then
   **Recording quality**, the bitrate in use, and **Version**, the version of the app the
@@ -719,9 +721,10 @@ over meanwhile. A copy of the app older than these updates offers no Update: the
 downloads as it opens, and runs once the app has been closed and opened again.
 
 A service whose `min_client` is newer than the app's build refuses the list, notes,
-settings, labels, Discard, Restore, Archive and Unarchive (see The client gate). The app then says an update
-is needed, looks for the new build at once and takes it as soon as it is ready, without
-waiting for a quiet moment, though never while recording: the recording ends first.
+settings, labels, Discard, Restore, Archive and Unarchive (see The client gate). The app
+then says an update is needed, looks for the new build at once and takes it as soon as it
+is ready, without waiting for a quiet moment, though never while recording: the recording
+ends first.
 **Update** applies the new build at once when it is ready, and else looks for it again and
 says it is updating. Meanwhile captures still upload, the draft and the queue stay through
 the reload, and a list that could not load says "Unavailable until updated".
@@ -740,8 +743,9 @@ file, `a` opens its arc target, `d` discards it, `A` archives an open note or un
 archived one, `g` refreshes and `/` filters. Archived notes are left out until `H` shows
 them, in their own face, and `H` again leaves them out; the mode line says `+archived`
 while they show. The rows sort by state, open first, then archived, filed, done and
-discarded, and within a state stay in the order `tray list` gives. `o` sorts by the next of Date, Source and State, `r` reverses the
-order, and a column's title sorts by it when clicked. A list opens sorted as the last one
+discarded, and within a state stay in the order `tray list` gives. `o` sorts by the next
+of Date, Source and State, `r` reverses the order, and a column's title sorts by it when
+clicked. A list opens sorted as the last one
 was left, in a later Emacs too.
 
 An open list and each open read view refresh themselves half a second
