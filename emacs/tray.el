@@ -20,10 +20,11 @@
 ;;
 ;; `tray-list' shows the notes in a tabulated list with what each holds:
 ;; `RET' opens a note's read view, `e' its file, `a' its arc target,
-;; `d' discards it, `g' refreshes and `/' filters.  The rows sort by
-;; state, open notes first; `o' sorts by the next column and `r' reverses
-;; the order, and the list opens sorted as it last was, in a later Emacs
-;; too.
+;; `d' discards it, `A' archives an open note or unarchives an archived
+;; one, `g' refreshes and `/' filters.  Archived notes are left out until
+;; `H' shows them.  The rows sort by state, open notes first; `o' sorts
+;; by the next column and `r' reverses the order, and the list opens
+;; sorted as it last was, in a later Emacs too.
 ;;
 ;; The list and each read view refresh themselves whenever the items
 ;; directory changes, where Emacs has file notification.
@@ -32,8 +33,9 @@
 ;; and each photo, inline where Emacs can display it, a JPEG turned as
 ;; its Exif orientation says.  `TAB' and `S-TAB' move between parts,
 ;; `RET' or `f' on a photo opens it in a buffer of its own and on a
-;; recording visits its raw file, `a' opens the note's arc target, `e'
-;; visits the note's file and `g' refreshes.
+;; recording visits its raw file, `a' opens the note's arc target, `A'
+;; archives or unarchives the note, `e' visits the note's file and `g'
+;; refreshes.
 ;;
 ;; A photo's buffer shows it standing as in the read view, fitting the
 ;; window: `+' and `-' zoom, `0' fits it again, `f' visits its raw file,
@@ -104,6 +106,9 @@ position.  Any other player is only started and stopped."
 
 (defface tray-state-open '((t :inherit bold))
   "Face for the state of a note waiting for triage.")
+
+(defface tray-state-archived '((t :inherit warning :weight normal))
+  "Face for the state of a note set aside, out of the open list.")
 
 (defface tray-state-triaged '((t :inherit success))
   "Face for the state of a triaged note.")
@@ -349,8 +354,11 @@ Any text is accepted; an empty HINT clears it."
 (defvar-local tray--refresh-function nil
   "Function that refreshes the buffer after the items directory changed.")
 
-(defconst tray-list--state-order '("open" "filed" "done" "discarded")
+(defconst tray-list--state-order '("open" "archived" "filed" "done" "discarded")
   "The note states in the order the list sorts them.")
+
+(defvar-local tray-list--archived nil
+  "Non-nil while the list shows the archived notes too.")
 
 (define-multisession-variable tray-list--sort '("State")
   "The list's sort, as `tabulated-list-sort-key' holds it."
@@ -381,6 +389,8 @@ Moving point is all that `n', `p', `j' and `k' do."
   "a" #'tray-list-arc
   "e" #'tray-list-edit
   "d" #'tray-list-discard
+  "A" #'tray-list-archive
+  "H" #'tray-list-toggle-archived
   "/" #'tray-list-filter
   "o" #'tray-list-sort-next
   "r" #'tray-list-sort-reverse)
@@ -448,6 +458,7 @@ hint, else what stands in for a first line."
   (propertize (or state "")
               'face (pcase state
                       ("open" 'tray-state-open)
+                      ("archived" 'tray-state-archived)
                       ("discarded" 'tray-state-discarded)
                       (_ 'tray-state-triaged))))
 
@@ -503,16 +514,21 @@ whichever command chose it."
   (mapcar #'tray-list--entry tray-list--items))
 
 (defun tray-list--refresh ()
-  "Fetch the items the list shows, those the filter keeps."
+  "Fetch the items the list shows: those the filter keeps, the archived
+ones only while `tray-list--archived' shows them."
   (let ((items (alist-get 'items (tray--call-json '("list" "--json"))))
-        (filter tray-list--filter))
+        (filter tray-list--filter)
+        (archived tray-list--archived))
     (setq tray-list--items
-          (if filter
-              (seq-filter (lambda (item) (tray-list--matches item filter))
-                          items)
-            items))
+          (seq-filter (lambda (item)
+                        (and (or archived
+                                 (not (equal (alist-get 'state item) "archived")))
+                             (or (not filter) (tray-list--matches item filter))))
+                      items))
     (setq mode-line-process
-          (and filter (list " filter: " (string-replace "%" "%%" filter))))))
+          (append (and archived (list " +archived"))
+                  (and filter
+                       (list " filter: " (string-replace "%" "%%" filter)))))))
 
 (defun tray-list--id-at (position)
   "Return the ID of the item on the row at POSITION, or nil."
@@ -1003,6 +1019,34 @@ With several arc targets, read which one."
       (revert-buffer)
       (message "Tray: discarded %s" id))))
 
+(defun tray--archive (item)
+  "Archive ITEM when it is open, or unarchive it when it is archived.
+Return what was done, \"archived\" or \"unarchived\"."
+  (let ((id (alist-get 'id item))
+        (state (alist-get 'state item)))
+    (pcase state
+      ("open" (tray--call (list "archive" id)) "archived")
+      ("archived" (tray--call (list "unarchive" id)) "unarchived")
+      (_ (user-error "Only an open note is archived, and this one is %s"
+                     state)))))
+
+(defun tray-list-archive ()
+  "Archive the item at point when it is open, or unarchive it when it is
+archived, then refresh."
+  (interactive)
+  (let* ((item (tray-list--item))
+         (done (tray--archive item)))
+    (tray-list--refresh-in-place)
+    (message "Tray: %s %s" done (alist-get 'id item))))
+
+(defun tray-list-toggle-archived ()
+  "Show the archived notes in the list, or leave them out again."
+  (interactive)
+  (setq tray-list--archived (not tray-list--archived))
+  (tray-list--refresh-in-place)
+  (message "Tray: %s archived notes"
+           (if tray-list--archived "showing" "leaving out")))
+
 (defun tray-list-filter (filter)
   "Show only rows whose text, hint, source or state contains FILTER.
 The match ignores case.  An empty FILTER shows every row."
@@ -1021,6 +1065,7 @@ The match ignores case.  An empty FILTER shows every row."
   "RET" #'tray-view-open-part
   "f" #'tray-view-open-part
   "a" #'tray-view-arc
+  "A" #'tray-view-archive
   "e" #'tray-view-edit
   "TAB" #'tray-view-next-part
   "<backtab>" #'tray-view-previous-part)
@@ -1164,6 +1209,14 @@ naming its file."
 (defun tray-view--revert (&rest _)
   "Fetch the item again and redraw the read view."
   (tray-view--draw (tray-view--fetch) (line-number-at-pos)))
+
+(defun tray-view-archive ()
+  "Archive the item in view when it is open, or unarchive it when it is
+archived, then redraw it."
+  (interactive)
+  (let ((done (tray--archive tray-view--item)))
+    (revert-buffer)
+    (message "Tray: %s %s" done (alist-get 'id tray-view--item))))
 
 (defun tray-view--refresh-if-changed ()
   "Redraw the read view when its item is no longer as drawn."

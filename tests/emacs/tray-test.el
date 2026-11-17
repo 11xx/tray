@@ -406,6 +406,74 @@ and a filter that cannot be cleared."
     (should (= (length (tray-test--rows)) 3))
     (should-not mode-line-process)))
 
+(ert-deftest tray-test-list-archives-and-shows-archived-notes ()
+  "The list leaves archived notes out until `H' shows them, in their own
+face after the open ones and with the mode line saying so.  `A' archives
+the open note at point and unarchives the archived one, through `tray
+archive' and `tray unarchive', and lists again.  Rejects archived notes
+in the open view, an archive filed as a triage, and an archived note
+`A' cannot bring back."
+  (let ((listing (make-temp-file "tray-list" nil ".json")))
+    (unwind-protect
+        (tray-test--with-stub (list (concat "TRAY_STUB_LIST=" listing))
+          (with-temp-file listing
+            (insert "{\"items\":["
+                    (mapconcat
+                     (lambda (row)
+                       (format "{\"id\":\"%s\",\"created\":\"2026-11-0%d\
+T09:00:00Z\",\"source\":\"cli\",\"state\":\"%s\",\"first_line\":\"x\",\"parts\":[]}"
+                               (car row) (cadr row) (caddr row)))
+                     '(("20261101T090000Z-0001" 1 "filed")
+                       ("20261102T090000Z-0002" 2 "archived")
+                       ("20261103T090000Z-0003" 3 "open"))
+                     ",")
+                    "]}"))
+          (cl-flet ((states () (mapcar (lambda (row) (aref row 2))
+                                       (tray-test--rows))))
+            (tray-list)
+            (should (equal (states) '("open" "filed")))
+            (tray-test--goto-item "20261103T090000Z-0003")
+            (should (equal (tray-test--with-messages (tray-test--key "A"))
+                           '("Tray: archived 20261103T090000Z-0003")))
+            (tray-test--key "H")
+            (should (equal (states) '("open" "archived" "filed")))
+            (should (eq (get-text-property 0 'face (aref (cadr (tray-test--rows)) 2))
+                        'tray-state-archived))
+            (should (string-match-p "+archived"
+                                    (tray-test--render mode-line-process)))
+            (tray-test--goto-item "20261102T090000Z-0002")
+            (tray-test--key "A")
+            (tray-test--goto-item "20261101T090000Z-0001")
+            (should-error (tray-test--key "A") :type 'user-error)
+            (should (equal (mapcar (lambda (call) (alist-get 'argv call))
+                                   (seq-filter
+                                    (lambda (call)
+                                      (member (car (alist-get 'argv call))
+                                              '("archive" "unarchive" "triage")))
+                                    (tray-test--log)))
+                           '(("archive" "20261103T090000Z-0003")
+                             ("unarchive" "20261102T090000Z-0002"))))
+            (tray-test--key "H")
+            (should (equal (states) '("open" "filed")))
+            (should-not mode-line-process)))
+      (delete-file listing))))
+
+(ert-deftest tray-test-read-view-archives-its-note ()
+  "`A' in the read view of an open note archives it and draws it again,
+and of a filed note refuses without asking tray.  Rejects a read view
+that cannot archive, and one that archives a triaged note."
+  (tray-test--with-stub '("TRAY_STUB_STATE=open")
+    (tray-view "c3d4")
+    (tray-test--key "A")
+    (should (equal (mapcar (lambda (call) (alist-get 'argv call))
+                           (tray-test--calls "archive"))
+                   '(("archive" "20261105T081500Z-c3d4"))))
+    (should (= (length (tray-test--calls "show")) 2)))
+  (tray-test--with-stub nil
+    (tray-view "c3d4")
+    (should-error (tray-test--key "A") :type 'user-error)
+    (should-not (tray-test--calls "archive"))))
+
 (ert-deftest tray-test-list-declined-discard ()
   "Declining the confirmation runs no triage.
 Rejects discarding without consent."

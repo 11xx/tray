@@ -9,6 +9,7 @@
 #   TRAY_STUB_DATA_DIR=DIR   report DIR as the configured data directory
 #   TRAY_STUB_LIST=FILE      answer `list` with FILE instead of the fixture
 #   TRAY_STUB_PHOTO=NAME     show the fixture photo NAME as the note's photo
+#   TRAY_STUB_STATE=STATE    show the note in STATE instead of the fixture's
 set -euo pipefail
 
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fixtures"
@@ -70,9 +71,13 @@ case "$command_name" in
     ;;
   show)
     sed -e "s|@FIXTURES@/photo.png|@FIXTURES@/${TRAY_STUB_PHOTO:-photo.png}|" \
+        -e "s|\"state\": \"filed\"|\"state\": \"${TRAY_STUB_STATE:-filed}\"|" \
         -e "s|@FIXTURES@|${fixtures//|/\\|}|g" "$fixtures/item.json"
     ;;
   triage)
+    ;;
+  archive | unarchive)
+    printf '%s\n' "$2"
     ;;
   *)
     printf 'tray: unknown command: %s\n' "$command_name" >&2

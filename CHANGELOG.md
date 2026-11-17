@@ -17,6 +17,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   device sent it, beside Discard on a note this phone sent. The note leaves the list and
   the open count, and the receipt says "Note archived" with Undo. Handled shows an archived
   note on an amber edge, and an archived note opened there offers Unarchive.
+- In Emacs, `A` in the list or a note's read view archives an open note and unarchives an
+  archived one. The list leaves archived notes out until `H` shows them, sorted after the
+  open ones.
 - A development copy run from a checkout with uncommitted changes names a build of its own
   for each state of the phone app's files, so `scripts/update_dev.py` after another edit
   reaches an open app as an update; Settings shows the build's digest by its first 7 hex

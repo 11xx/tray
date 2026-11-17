@@ -736,9 +736,11 @@ header line lists them and names what is attached. A note of attached files alon
 text.
 
 `tray-list` lists the notes with what each holds: `RET` opens a note's read view, `e` its
-file, `a` opens its arc target, `d` discards it, `g` refreshes and `/` filters. The rows
-sort by state, open first, then filed, done and discarded, and within a state stay in the
-order `tray list` gives. `o` sorts by the next of Date, Source and State, `r` reverses the
+file, `a` opens its arc target, `d` discards it, `A` archives an open note or unarchives an
+archived one, `g` refreshes and `/` filters. Archived notes are left out until `H` shows
+them, in their own face, and `H` again leaves them out; the mode line says `+archived`
+while they show. The rows sort by state, open first, then archived, filed, done and
+discarded, and within a state stay in the order `tray list` gives. `o` sorts by the next of Date, Source and State, `r` reverses the
 order, and a column's title sorts by it when clicked. A list opens sorted as the last one
 was left, in a later Emacs too.
 
@@ -754,8 +756,8 @@ The read view shows the note's text, each recording with its whole transcript, a
 photo, inline where Emacs can display it and as its file name elsewhere. An inline JPEG
 stands as its Exif orientation says, turned and mirrored, and fits 800 by 600 as shown; a
 photo without the tag, or whose Exif Emacs cannot read, shows as stored. `TAB` moves to the
-next part and `S-TAB` to the previous one, `a` opens the note's arc target, `e` visits the
-note's file and `g` refreshes. `RET` or `f` on a recording, or on a photo Emacs cannot
+next part and `S-TAB` to the previous one, `a` opens the note's arc target, `A` archives
+or unarchives the note, `e` visits the note's file and `g` refreshes. `RET` or `f` on a recording, or on a photo Emacs cannot
 display, visits its raw file.
 
 `RET` or `f` on a photo Emacs can display opens it in a buffer of its own, standing as the

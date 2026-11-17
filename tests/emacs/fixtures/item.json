@@ -1,5 +1,5 @@
 {
- "schema": "tray-item/3",
+ "schema": "tray-item/4",
  "id": "20261105T081500Z-c3d4",
  "path": "/srv/tray/items/20261105T081500Z-c3d4.md",
  "format": "md",
@@ -14,6 +14,8 @@
   "karst:lib:rec"
  ],
  "triaged": null,
+ "archived": null,
+ "unarchived": null,
  "discarded_by": null,
  "note": null,
  "purged": null,
