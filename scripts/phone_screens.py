@@ -61,6 +61,9 @@ held clock puts it. The screens:
 - a-failed-note-opened: a note of text and two photos the service refused
   as too large, opened, scrolled to its foot: why it failed, Discard and
   Close;
+- a-failed-note-discarded: that note discarded from its foot row, gone
+  from the queue and its notice, and the receipt with Undo, its line a
+  third run;
 - offline: two notes sent with the service unreachable, waiting at the top
   of the pile, under the Offline notice;
 - transcription-failed: an opened note whose first recording was not
@@ -1014,6 +1017,17 @@ def a_failed_note_opened(s):
     s.show_foot()
 
 
+def a_failed_note_discarded(s):
+    a_failed_note_opened(s)
+    # The page reads the Undo window from the service as it loads: the
+    # discard's receipt stays for the whole of it.
+    s.phone.server.phone_settings["undo_seconds"] = UNDO_SECONDS
+    s.reload()
+    s.press(REFUSED)
+    s.press_exactly("Discard this note")
+    s.receipt(1 / 3)
+
+
 def offline(s):
     s.open(PILE)
     s.phone.proxy.stop()
@@ -1470,6 +1484,7 @@ SCREENS = [
     ),
     Design("the-failed-notice-back", the_failed_notice_back, {"undo_seconds": 2}),
     Design("a-failed-note-opened", a_failed_note_opened, {"undo_seconds": 2}),
+    Design("a-failed-note-discarded", a_failed_note_discarded, {"undo_seconds": 2}),
     Design("offline", offline, {"undo_seconds": 2}),
     Design("transcription-failed", transcription_failed),
     Design(
