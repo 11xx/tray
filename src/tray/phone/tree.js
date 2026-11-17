@@ -23,8 +23,11 @@
 // in its lines instead: an element for each text command the content draws
 // in its box, at that command's place, in its size, weight and line height,
 // holding that line's text alone, so the browser breaks no line of its own
-// and each word lies over the glyphs drawn for it. They are made a few at
-// a time while the page is idle, well before a long press can select.
+// and each word lies over the glyphs drawn for it. The lines tile the
+// node's box, so a selection's end dragged beside a line or below the last
+// lands on that line: on the node's own name, which cannot be selected, the
+// browser keeps the end the drag's previous frame left. They are made a few
+// at a time while the page is idle, well before a long press can select.
 // Screen readers hear the node's name and not its lines. Between the lines
 // lies, unseen, the text that lies between them in the node's name, so a
 // selection copies or shares as the text was written, its spaces and line
@@ -76,7 +79,9 @@ const attribute = (e, key, value) => {
  *  TEXT(address, length), as [what lies before it, its style, whether it is
  *  cut, its text]. What lies before a line is what the node's name, SOURCE,
  *  holds between it and the line before, or without one a space within a
- *  paragraph and a line break between two. */
+ *  paragraph and a line break between two. A line's box reaches the box's
+ *  right, or ends where a cut line's drawing does, and down to the next
+ *  line's top, or the last line's to the box's foot. */
 function lineUp([x, y, w, h], words, floats, count, text, source) {
   const lines = [];
   let from = 0, below = null;
@@ -91,11 +96,13 @@ function lineUp([x, y, w, h], words, floats, count, text, source) {
     from = found < 0 ? from : found + said.length;
     below = cy + ch;
     const cut = words[at + 6] !== 0;
-    const style = `left:${cx - x}px;top:${cy - y}px;font-size:${floats[at + 7]}px;` +
-      `font-weight:${words[at + 8]};line-height:${ch}px${cut ? `;width:${cw}px` : ""}`;
-    lines.push([before, style, cut, said]);
+    const type = `font-size:${floats[at + 7]}px;font-weight:${words[at + 8]};line-height:${ch}px`;
+    lines.push([before, cx - x, cy - y, cut ? cw : w - (cx - x), ch, type, cut, said]);
   }
-  return lines;
+  return lines.map(([before, left, top, width, ch, type, cut, said], i) => {
+    const height = Math.max(ch, (i + 1 < lines.length ? lines[i + 1][2] : h) - top);
+    return [before, `left:${left}px;top:${top}px;width:${width}px;height:${height}px;${type}`, cut, said];
+  });
 }
 
 /** A mirror inside ROOT, whose controls call ACTIVATE(key, held) with

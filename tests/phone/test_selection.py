@@ -137,8 +137,11 @@ def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     """A drag from a word of a transcript to a word two drawn lines down
     selects the words between, in their order, as the transcript has them,
     one space where a line was broken; scrolling keeps it on those words.
-    Rejects lines out of order, lines run together, and a line break for
-    each line drawn."""
+    A drag whose end jumps in one move from a word to beside the last line,
+    as a fast drag's frame does, selects through the transcript's last
+    character. Rejects lines out of order, lines run together, a line break
+    for each line drawn, and a selection's end left where the previous
+    move put it once it leaves the drawn words."""
     p = opened(phone)
     x0, y0, first = word_at(p, "oat")
     lines = p.browser.evaluate(
@@ -185,3 +188,13 @@ def test_a_drag_across_lines_selects_the_words_between_in_order(phone):
     assert p.browser.evaluate(SELECTED) == said
     assert p.browser.evaluate(rect) == pytest.approx(before + moved, abs=1)
     assert word_at(p, "oat")[1] == pytest.approx(y0 + moved, abs=1)
+
+    p.browser.evaluate("getSelection().removeAllRanges()")
+    x0, y0, _ = word_at(p, "oat")
+    _, y1, final = word_at(p, "bread", last["y"] + 1)
+    mouse(p, "mousePressed", x0 - 0.45 * start, y0)
+    mouse(p, "mouseMoved", final["x"] + final["w"] + 40, y1)
+    mouse(p, "mouseReleased", final["x"] + final["w"] + 40, y1, buttons=0)
+    frames(p, 2)
+    through = TRANSCRIPT[TRANSCRIPT.index("oat") :].rstrip()
+    assert p.browser.evaluate(SELECTED) == through

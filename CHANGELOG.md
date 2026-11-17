@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- Selecting an opened note's text, a drag whose end runs past the words, beside a line or
+  below the last line, ends the selection on that line, however fast it moves. A quick
+  drag to the end of a transcript could stop a few words short.
 - While a note the phone could not send waits for Retry, an error such as "Recording failed"
   or "Could not queue" shows in the notice above the dock for eight seconds, and then the
   notice with Retry comes back.
