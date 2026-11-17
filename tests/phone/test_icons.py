@@ -1,13 +1,10 @@
 import http.client
-import importlib.util
 import math
 import re
 import struct
 import threading
 import zlib
 from pathlib import Path
-
-import pytest
 
 from tray.service import Server
 from tray.store import Store
@@ -25,20 +22,6 @@ APP_ICONS = {
     "icon-monochrome-512.png": ("512x512", "monochrome"),
 }
 FAVICONS = {"favicon-16.png": "16x16", "favicon-32.png": "32x32"}
-
-
-def generator():
-    spec = importlib.util.spec_from_file_location(
-        "phone_icons", ROOT / "scripts" / "phone_icons.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.fixture(scope="module")
-def drawn():
-    return dict(generator().icons())
 
 
 def decode(data):
