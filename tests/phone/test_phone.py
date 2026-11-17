@@ -1,10 +1,14 @@
 """The phone app, driven in a headless browser against the real service."""
 
 import hashlib
+import json
+import subprocess
+import threading
 import time
 from pathlib import Path
 
-from conftest import control, mirrored_text
+from conftest import SPEED, control, mirrored_text
+from test_composer import type_note
 
 from tray.store import NOTE_SCHEMA
 
@@ -241,6 +245,103 @@ def test_a_capture_made_offline_survives_a_reload_and_uploads_once(phone):
     time.sleep(0.3)
     assert [put["status"] for put in p.proxy.puts_to(id)] == [201]
     assert len(p.items()) == 1
+
+
+# Makes each AbortSignal.timeout a tenth as long, so the page gives up on
+# a silent service sooner, well inside the Undo window; holds Background
+# Sync off, so the page's own upload is the one that meets the silence;
+# and keeps each receipt and message the page says.
+SILENCE = """(() => {
+  const timeout = AbortSignal.timeout;
+  AbortSignal.timeout = (wait) => timeout.call(AbortSignal, wait / SPEED);
+  SyncManager.prototype.register = () => Promise.resolve();
+  window.__said = [];
+  addEventListener("DOMContentLoaded", () => new MutationObserver(() =>
+    window.__said.push(document.getElementById("status").textContent))
+    .observe(document.getElementById("status"), {childList: true, characterData: true, subtree: true}));
+})()""".replace("SPEED", str(SPEED))
+
+
+def test_a_capture_the_service_never_answers_is_kept_within_its_undo(phone):
+    """With the service's address taking requests but never answering, a
+    note's upload is given up, so its receipt turns to "Note kept" while it
+    shows; the note stays queued and goes once the service answers again.
+    Rejects an upload that waits on the silence, leaving the receipt saying
+    sent. How soon it gives up is the next test's."""
+    p = phone()
+    p.inject(SILENCE)
+    p.open()
+    answer = threading.Event()
+    p.proxy.before = lambda method, path: method == "PUT" and answer.wait(30)
+    type_note(p, "said into the silence")
+    p.press("Send")
+    [id] = queued_ids(
+        p, "(es) => es.length === 1 && es[0].error", "the upload given up"
+    )
+    assert "Note kept. text" in p.browser.evaluate("window.__said")
+    assert p.items() == []
+
+    p.proxy.before = None
+    answer.set()
+    p.browser.evaluate(ONLINE)
+    [item] = p.wait_items(1)
+    queued_ids(p, "(es) => es.length === 0")
+    assert (item.id, item.body) == (id, "said into the silence")
+
+
+# Drains one queued note of a photo of %d bytes under node, queue.js stubbed
+# and the service answering at once, and writes how long each request may
+# take, as [method, path, milliseconds].
+BOUNDS = """
+import {registerHooks} from "node:module";
+const queue = `export const list = async () => [{id: "20261110T120000Z-slow", state: "ready",
+  created: "2026-11-10T12:00:00Z", text: "", device: "d", parts: [{kind: "image", type: "image/jpeg",
+  sha256: "ab", blob: new Blob([new Uint8Array(%d)])}]}];
+export const sha256 = async () => "cd";
+export const remove = async () => {};
+export const update = async () => {};`;
+registerHooks({resolve: (specifier, context, next) => specifier === "./queue.js"
+  ? {url: `data:text/javascript,${encodeURIComponent(queue)}`, shortCircuit: true}
+  : next(specifier, context)});
+const bounds = [];
+const timeout = AbortSignal.timeout;
+AbortSignal.timeout = (wait) => Object.assign(timeout.call(AbortSignal, 1e9), {wait});
+globalThis.fetch = async (path, init) => {
+  bounds.push([init.method, path, init.signal?.wait ?? null]);
+  return new Response(init.method === "HEAD" ? null : JSON.stringify({digest: "sha256:cd"}),
+                      {status: init.method === "HEAD" ? 404 : 201});
+};
+const {drain} = await import(%s);
+await drain();
+process.stdout.write(JSON.stringify(bounds));
+"""
+
+
+def test_an_upload_may_take_as_long_as_its_body_needs_on_a_slow_link(node):
+    """Asking the service whether it holds a blob is given up before the
+    default Undo window of 8 s ends; putting a 4 MiB photo is not, before
+    it could reach the service on a link of 64 kbit/s. Rejects one bound
+    for every request, which cuts a large photo off on a slow link every
+    time it is tried, and no bound at all."""
+    size = 4 << 20
+    script = BOUNDS % (size, json.dumps((PHONE / "upload.js").as_uri()))
+    done = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    asked = json.loads(done.stdout)
+    assert [(method, path) for method, path, _ in asked] == [
+        ("HEAD", "/blobs/ab"),
+        ("PUT", "/blobs/ab"),
+        ("PUT", "/items/20261110T120000Z-slow"),
+    ]
+    head, photo, note = (bound for *_, bound in asked)
+    assert None not in (head, photo, note), "a request without a bound"
+    assert head < 8000 and note < 8000
+    assert photo > size / 8000 * 1000
 
 
 def test_drains_at_the_same_time_send_an_entry_once(phone):

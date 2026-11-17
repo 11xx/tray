@@ -15,6 +15,10 @@
 // Each request names, in Tray-Client, the build of the page or the worker
 // that makes it (nameBuild). The service never refuses an upload for its
 // build, so a capture queued by an older build still lands.
+//
+// A request the service has not answered in time is given up, and its
+// entry waits for the next attempt as when the service is unreachable
+// (bounded).
 
 import {list, remove, sha256, update} from "./queue.js";
 
@@ -139,11 +143,29 @@ export function reason(entry) {
 
 const ok = (response) => response.status === 200 || response.status === 201;
 
+// A request, its answer read included, may take PROMPT ms and a second
+// more for every PACE bytes it carries. PROMPT is under the default Undo
+// window of 8 s, so a capture whose upload meets a silent address has its
+// receipt say kept while it shows. fetch reports no upload progress, and a
+// service worker has no XMLHttpRequest, so the bound grows with the body:
+// PACE, 32 kbit/s, is slower than mobile data on a weak signal, so an
+// upload still moving is never cut off.
+const PROMPT = 5000, PACE = 4096;
+
+// fetch PATH with INIT, the build named, past the HTTP cache, given up
+// once it outlasts its bound for SIZE bytes sent.
+function bounded(path, init, size = 0) {
+  return fetch(path, {
+    ...init, headers: {...client, ...init.headers}, cache: "no-store",
+    signal: AbortSignal.timeout(PROMPT + Math.ceil(size / PACE) * 1000),
+  });
+}
+
 // PUTs PART's blob; the answer, or null when it went up.
 async function put(part) {
-  const response = await fetch(`/blobs/${part.sha256}`, {
-    method: "PUT", headers: {...client, "Content-Type": part.type}, body: part.blob, cache: "no-store",
-  });
+  const response = await bounded(`/blobs/${part.sha256}`, {
+    method: "PUT", headers: {"Content-Type": part.type}, body: part.blob,
+  }, part.blob.size);
   return ok(response) ? null : response;
 }
 
@@ -151,7 +173,7 @@ async function put(part) {
 // refused one, or null when all are held.
 async function upload(parts) {
   for (const part of parts) {
-    const held = await fetch(`/blobs/${part.sha256}`, {method: "HEAD", headers: client, cache: "no-store"});
+    const held = await bounded(`/blobs/${part.sha256}`, {method: "HEAD"});
     if (held.status === 200) continue;
     const failed = await put(part);
     if (failed) return failed;
@@ -166,9 +188,10 @@ async function send(entry) {
   let posted = false;
   const sendManifest = async () => {
     posted = true;
-    const response = await fetch(`/items/${encodeURIComponent(entry.id)}`, {
-      method: "PUT", headers: {...client, "Content-Type": "application/json"}, body, cache: "no-store",
-    });
+    // canonical text is ASCII, a byte to a character.
+    const response = await bounded(`/items/${encodeURIComponent(entry.id)}`, {
+      method: "PUT", headers: {"Content-Type": "application/json"}, body,
+    }, body.length);
     posted = false;
     return response;
   };

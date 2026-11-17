@@ -2,6 +2,14 @@
 
 Dated progress, newest first. Each day's bullets summarize changes for people using tray.
 
+## 2026.11.17
+
+- The phone app gives up an upload the service does not answer, after five seconds and a
+  second more for every 4 KiB it carries, and tries it again later. A note sent while the
+  service's address is silent, as with the tailnet down, says "kept" before its Undo goes,
+  and Undo waits on the upload at most as long. A large photo or recording on a slow link
+  still goes up.
+
 ## 2026.11.10
 
 - The service can refuse a phone app too old for it. `min_client`, unset by default, names

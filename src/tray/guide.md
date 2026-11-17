@@ -661,7 +661,11 @@ send a note the service refused for what the note is: malformed or with text too
 it does not take (415). Any other refusal, of the login, of the rate or from something
 between the phone and the service, concerns what may change, and Retry sends that note
 again. Anything else, an unreachable service or a fault of the service's own (5xx)
-included, is tried again later, each note on its own.
+included, is tried again later, each note on its own. A request the service has not
+answered within five seconds, and a second more for every 4 KiB it carries, is given up
+and tried again later as an unreachable service is: a note sent while the service's
+address takes no answer says "kept" before its Undo goes, and a large photo or recording
+on a slow link still goes up.
 
 **Updates.** The app opens from the phone's own copy, offline too, and that copy is one
 build whole. Its service worker belongs to one build and keeps that build's files in a
