@@ -321,8 +321,8 @@ drift and UTC dates."
 (ert-deftest tray-test-read-view-shows-transcripts-and-photos ()
   "RET on a row opens the note's read view: its transcript in full and
 its photo, inline where images display and as a line naming the file
-where they do not; TAB moves from part to part, `f' on the photo visits its raw file and
-`e' the note's file.  Rejects a view without the transcript, a photo shown only
+where they do not; TAB moves from part to part, `f' on the photo visits its raw file
+where images do not display, and `e' the note's file.  Rejects a view without the transcript, a photo shown only
 as a path where Emacs can display it, and a raw file out of reach."
   (tray-test--with-stub nil
     (tray-list)
@@ -595,6 +595,87 @@ by 600.  Rejects a rotation or flip added to a photo that needs none."
 Rejects the read view failing on the parser's `exif-error'."
   (should (equal (tray-test--photo-transform "photo-broken-exif.jpg")
                  '(nil nil 800 600))))
+
+;;;; Photo view
+
+(defmacro tray-test--with-photo-open (photo &rest body)
+  "Open the fixture PHOTO from the note's read view with RET, then run BODY.
+Images count as displayable, so the photo's buffer opens in batch Emacs
+too.  The files visited along the way are bound to `visited'."
+  (declare (indent 1))
+  `(tray-test--with-stub (list (concat "TRAY_STUB_PHOTO=" ,photo))
+     (cl-letf (((symbol-function 'display-images-p) (lambda (&rest _) t))
+               ((symbol-function 'image-type-available-p) (lambda (_) t)))
+       (let ((visited nil))
+         (cl-letf (((symbol-function 'find-file)
+                    (lambda (file &rest _) (push file visited))))
+           (tray-view "20261105T081500Z-c3d4")
+           (tray-test--key "TAB")
+           (tray-test--key "TAB")
+           (tray-test--key "RET")
+           ,@body)))))
+
+(defun tray-test--photo-view-transform ()
+  "Return the photo the current buffer shows: (ROTATION FLIP SCALE MAX-WIDTH
+MAX-HEIGHT)."
+  (let ((shown (get-text-property (point-min) 'display)))
+    (should (eq (car-safe shown) 'image))
+    (mapcar (lambda (property) (plist-get (cdr shown) property))
+            '(:rotation :flip :scale :max-width :max-height))))
+
+(ert-deftest tray-test-photo-opens-standing ()
+  "RET on a JPEG tagged big-endian to turn 90 degrees opens it in a buffer
+of its own, turned as in the read view and fitting the window, its sides
+swapped for the quarter turn.  Rejects the raw file visited in
+`image-mode', whose Exif reading loses the big-endian tag and shows the
+photo sideways, and a photo fitted to unswapped sides."
+  (tray-test--with-photo-open "photo-orientation-6.jpg"
+    (should-not visited)
+    (should (eq major-mode 'tray-photo-mode))
+    (should (equal (buffer-name) "*tray: 20261105T081500Z-c3d4 part 2*"))
+    (should (equal (tray-test--photo-view-transform)
+                   (list 90 nil 1 (window-body-height nil t)
+                         (window-body-width nil t))))))
+
+(ert-deftest tray-test-photo-zooms-fits-and-reaches-its-file ()
+  "In a photo's buffer `+' and `-' zoom by a quarter, keeping the turn and
+mirror, `0' fits the window again, a window that changes size refits the
+photo, `f' visits the raw file, `w' copies its name and `q' closes the
+buffer.  Rejects a zoom that drops the photo's orientation, a photo left
+at its old size, the raw file out of reach and a buffer `q' leaves."
+  (tray-test--with-photo-open "photo-orientation-5.jpg"
+    (let ((file (expand-file-name "fixtures/photo-orientation-5.jpg"
+                                  tray-test--dir))
+          (width (window-body-width nil t))
+          (height (window-body-height nil t)))
+      (should (equal (tray-test--photo-view-transform)
+                     (list 90 t 1 height width)))
+      (tray-test--key "+")
+      (should (equal (tray-test--photo-view-transform)
+                     (list 90 t 1.25 (round (* 1.25 height))
+                           (round (* 1.25 width)))))
+      (tray-test--key "-")
+      (tray-test--key "-")
+      (should (equal (tray-test--photo-view-transform)
+                     (list 90 t 0.8 (round (* 0.8 height))
+                           (round (* 0.8 width)))))
+      (tray-test--key "0")
+      (should (equal (tray-test--photo-view-transform)
+                     (list 90 t 1 height width)))
+      (let ((window (split-window-below)))
+        (should (< (window-body-height nil t) height))
+        (run-hook-with-args 'window-size-change-functions (selected-window))
+        (should (equal (tray-test--photo-view-transform)
+                       (list 90 t 1 (window-body-height nil t)
+                             (window-body-width nil t))))
+        (delete-window window))
+      (tray-test--key "f")
+      (should (equal visited (list file)))
+      (tray-test--key "w")
+      (should (equal (current-kill 0) file))
+      (let ((buffer (current-buffer)))
+        (tray-test--key "q")
+        (should-not (buffer-live-p buffer))))))
 
 ;;;; Keys and playback
 

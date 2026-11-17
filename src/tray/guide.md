@@ -726,8 +726,16 @@ The read view shows the note's text, each recording with its whole transcript, a
 photo, inline where Emacs can display it and as its file name elsewhere. An inline JPEG
 stands as its Exif orientation says, turned and mirrored, and fits 800 by 600 as shown; a
 photo without the tag, or whose Exif Emacs cannot read, shows as stored. `TAB` moves to the
-next part and `S-TAB` to the previous one, `RET` or `f` on a part visits its raw file, `a`
-opens the note's arc target, `e` visits the note's file and `g` refreshes.
+next part and `S-TAB` to the previous one, `a` opens the note's arc target, `e` visits the
+note's file and `g` refreshes. `RET` or `f` on a recording, or on a photo Emacs cannot
+display, visits its raw file.
+
+`RET` or `f` on a photo Emacs can display opens it in a buffer of its own, standing as the
+read view shows it and fitting the window, which it fits again when the window changes
+size. `+` and `-` zoom by a quarter, `0` fits the window again, `f` visits the raw file as
+stored, `w` copies the raw file's name and `q` closes the buffer. The raw file opens in
+`image-mode`, whose own Exif reading in Emacs 31.1 can show a photo sideways or mirrored
+the wrong way.
 
 In the list and the read view `n`, `p`, `j`, `k` and the arrows only move point. `q` kills
 the buffer and deletes its window, unless that is the frame's only window; `C-c C-k` kills

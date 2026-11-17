@@ -4,6 +4,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- In Emacs, `RET` or `f` on a photo in a note's read view opens it in a buffer of its own,
+  standing as the read view shows it, where `+` and `-` zoom, `0` fits it to the window,
+  `f` visits the raw file, `w` copies its name and `q` closes it. A photo opened from the
+  read view could show sideways, or mirrored the wrong way.
 - Selecting an opened note's text, a drag whose end runs past the words, beside a line or
   below the last line, ends the selection on that line, however fast it moves. A quick
   drag to the end of a transcript could stop a few words short.

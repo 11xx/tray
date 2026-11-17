@@ -31,8 +31,13 @@
 ;; The read view shows a note's text, each recording with its transcript
 ;; and each photo, inline where Emacs can display it, a JPEG turned as
 ;; its Exif orientation says.  `TAB' and `S-TAB' move between parts,
-;; `RET' or `f' on a part visits its raw file, `a' opens the note's arc
-;; target, `e' visits the note's file and `g' refreshes.
+;; `RET' or `f' on a photo opens it in a buffer of its own and on a
+;; recording visits its raw file, `a' opens the note's arc target, `e'
+;; visits the note's file and `g' refreshes.
+;;
+;; A photo's buffer shows it standing as in the read view, fitting the
+;; window: `+' and `-' zoom, `0' fits it again, `f' visits its raw file,
+;; `w' copies the raw file's name and `q' closes the buffer.
 ;;
 ;; In both, `n', `p', `j', `k' and the arrows only move point, `q' kills
 ;; the buffer with its window and `C-c C-k' kills the buffer alone.  In a
@@ -1062,24 +1067,31 @@ above #xffff is shifted down."
     (cdr (assq (if (> code #xffff) (ash code -16) code)
                tray--exif-orientations))))
 
-(defun tray--photo-image (file type width height)
+(defun tray--photo-image (file type width height &optional scale)
   "Return an image of the photo FILE of TYPE fitting WIDTH by HEIGHT as shown.
 A JPEG is turned and mirrored as its Exif orientation says, and the
-sides it fits are swapped with a quarter turn."
+sides it fits are swapped with a quarter turn.  SCALE, when given,
+sizes the photo before it is fitted."
   (pcase-let ((`(,degrees ,flip) (and (eq type 'jpeg)
                                       (tray--photo-orientation file))))
     (when (memql degrees '(90 270))
       (setq width (prog1 height (setq height width))))
     (apply #'create-image file type nil :max-width width :max-height height
-           (append (and degrees (list :rotation degrees))
+           (append (and scale (list :scale scale))
+                   (and degrees (list :rotation degrees))
                    (and flip (list :flip t))))))
+
+(defun tray--displayable-image-type (file)
+  "Return the image type of FILE when Emacs can display it, else nil."
+  (let ((type (and file (image-supported-file-p file))))
+    (and type (display-images-p) (image-type-available-p type) type)))
 
 (defun tray-view--image (part)
   "Insert the photo PART inline when Emacs can display it, else a line
 naming its file."
   (let* ((file (alist-get 'path part))
-         (type (and file (image-supported-file-p file))))
-    (if (and type (display-images-p) (image-type-available-p type))
+         (type (tray--displayable-image-type file)))
+    (if type
         (insert-image (tray--photo-image file type 800 600) "[photo]")
       (insert (format "[photo: %s]" (or file "purged"))))
     (insert "\n")))
@@ -1181,12 +1193,19 @@ into the note's buffer, named by its full ID."
       (user-error "No part at point")))
 
 (defun tray-view-open-part ()
-  "Visit the raw file of the part at point."
+  "Show the photo at point in a buffer of its own, else visit the part's raw file.
+The photo stands as the read view shows it.  A recording, and a photo
+Emacs cannot display, are visited as their raw file."
   (interactive)
-  (let ((file (alist-get 'path (tray-view--part-at-point))))
-    (if file
-        (find-file file)
-      (user-error "This part has been purged"))))
+  (let* ((part (tray-view--part-at-point))
+         (file (or (alist-get 'path part)
+                   (user-error "This part has been purged"))))
+    (if (tray--displayable-image-type file)
+        (tray-photo-show
+         file (format "*tray: %s part %d*" (alist-get 'id tray-view--item)
+                      (1+ (seq-position (alist-get 'parts tray-view--item)
+                                        part))))
+      (find-file file))))
 
 (defun tray-view-arc ()
   "Show the arc target of the item in view."
@@ -1219,6 +1238,97 @@ SEARCH is `text-property-search-forward' or its backward twin."
   "Move to the previous part, wrapping to the last."
   (interactive)
   (tray-view--move-part #'text-property-search-backward))
+
+;;;; Photo view
+
+(defconst tray-photo--zoom-step 1.25
+  "The factor one zoom in or out changes the photo's size by.")
+
+(defvar-local tray-photo--file nil
+  "The raw file of the photo the buffer shows.")
+
+(defvar-local tray-photo--zoom 1
+  "The photo's size as a multiple of its size fitting the window.")
+
+(defvar-keymap tray-photo-mode-map
+  :doc "Keymap for `tray-photo-mode'."
+  :parent special-mode-map
+  "+" #'tray-photo-zoom-in
+  "=" #'tray-photo-zoom-in
+  "-" #'tray-photo-zoom-out
+  "0" #'tray-photo-fit
+  "f" #'tray-photo-visit-file
+  "w" #'tray-photo-copy-file-name
+  "q" #'tray-quit
+  "C-c C-k" #'tray-kill-buffer)
+
+(define-derived-mode tray-photo-mode special-mode "Tray-Photo"
+  "Major mode showing one photo of a tray item, standing as it was taken.
+The photo fits the window, times the zoom, and fits again whenever
+the window changes size.
+
+\\{tray-photo-mode-map}"
+  (setq-local revert-buffer-function (lambda (&rest _) (tray-photo--draw)))
+  (add-hook 'window-size-change-functions #'tray-photo--refit nil t))
+
+(defun tray-photo--draw (&optional window)
+  "Draw the photo fitting WINDOW times the zoom.
+WINDOW defaults to the one showing the buffer, else the selected one."
+  (let* ((window (or window (get-buffer-window) (selected-window)))
+         (width (round (* tray-photo--zoom (window-body-width window t))))
+         (height (round (* tray-photo--zoom (window-body-height window t))))
+         (inhibit-read-only t))
+    (erase-buffer)
+    (insert-image (tray--photo-image
+                   tray-photo--file (image-supported-file-p tray-photo--file)
+                   width height tray-photo--zoom)
+                  "[photo]")
+    (goto-char (point-min))))
+
+(defun tray-photo--refit (window)
+  "Fit the photo again to WINDOW, which changed size."
+  (with-current-buffer (window-buffer window)
+    (tray-photo--draw window)))
+
+(defun tray-photo-show (file name)
+  "Show the photo FILE fitting a window, in a buffer called NAME.
+A JPEG stands as its Exif orientation says, as in the read view."
+  (let ((buffer (get-buffer-create name)))
+    (with-current-buffer buffer
+      (tray-photo-mode)
+      (setq tray-photo--file file
+            default-directory (file-name-directory file)))
+    (pop-to-buffer buffer)
+    (tray-photo--draw)))
+
+(defun tray-photo-zoom-in ()
+  "Show the photo larger by `tray-photo--zoom-step'."
+  (interactive)
+  (setq tray-photo--zoom (* tray-photo--zoom tray-photo--zoom-step))
+  (tray-photo--draw))
+
+(defun tray-photo-zoom-out ()
+  "Show the photo smaller by `tray-photo--zoom-step'."
+  (interactive)
+  (setq tray-photo--zoom (/ tray-photo--zoom tray-photo--zoom-step))
+  (tray-photo--draw))
+
+(defun tray-photo-fit ()
+  "Show the photo fitting the window."
+  (interactive)
+  (setq tray-photo--zoom 1)
+  (tray-photo--draw))
+
+(defun tray-photo-visit-file ()
+  "Visit the photo's raw file, as stored."
+  (interactive)
+  (find-file tray-photo--file))
+
+(defun tray-photo-copy-file-name ()
+  "Copy the name of the photo's raw file to the kill ring."
+  (interactive)
+  (kill-new tray-photo--file)
+  (message "%s" tray-photo--file))
 
 ;;;; Version
 
