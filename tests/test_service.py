@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -791,6 +792,46 @@ def test_tray_serve_refuses_a_tray_store_1_data_dir(tmp_path, env):
     assert "tray-store/1" in result.stderr and "migrate_store.py" in result.stderr
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def catches(pid, number):
+    """Whether process pid has a handler installed for signal number."""
+    for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+        if line.startswith("SigCgt:"):
+            return bool(int(line.split()[1], 16) >> (number - 1) & 1)
+    return False
+
+
+def test_tray_serve_stops_under_a_stream_of_sigterm(tmp_path, env):
+    """tray serve stops and logs "stopped" while SIGTERM arrives over and
+    over from the moment it is caught: before the service starts waiting, as
+    it enters the wait, during it and as it leaves. It exits 0, or by a
+    SIGTERM that lands once it has stopped. Rejects a handler that takes a
+    lock the main thread can hold as the signal lands: one such signal
+    deadlocks the service, and a stream of them nests handlers until it
+    dies without stopping."""
+    config = tmp_path / "config" / "tray" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'listen = "127.0.0.1:{free_port()}"\nallowed_logins = ["x@y"]\n')
+    process = subprocess.Popen(
+        [sys.executable, "-m", "tray", "serve"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        while process.poll() is None and not catches(process.pid, signal.SIGTERM):
+            pass
+        deadline = time.monotonic() + 5
+        while process.poll() is None and time.monotonic() < deadline:
+            os.kill(process.pid, signal.SIGTERM)
+        _, stderr = process.communicate(timeout=5)
+    finally:
+        process.kill()
+        process.wait()
+    assert "tray: stopped\n" in stderr and "Traceback" not in stderr, stderr
+    assert process.returncode in (0, -signal.SIGTERM)
 
 
 def test_static_files_go_gzipped_and_revalidate_for_a_round_trip(

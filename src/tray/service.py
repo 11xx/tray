@@ -51,6 +51,7 @@ import socket
 import threading
 import time
 import urllib.parse
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
@@ -85,6 +86,7 @@ MAX_MANIFEST = 1024 * 1024
 RECENT_DEFAULT = 20
 RECENT_MAX = 100
 STOP_GRACE = 10
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
@@ -757,6 +759,28 @@ def split_listen(listen):
     return host.removeprefix("[").removesuffix("]"), int(port)
 
 
+@contextmanager
+def stop_signals():
+    """Yield a socket that receives the number of each SIGTERM and SIGINT
+    from then on, as a byte; on exit, put their handling back.
+
+    Their handlers do nothing: the signal module writes the byte from C and
+    takes no lock. A handler that took one, such as a threading.Event's,
+    could interrupt the main thread while it held that lock and wait on it
+    forever."""
+    stops, signals = socket.socketpair()
+    with stops, signals:
+        signals.setblocking(False)
+        wakeup = signal.set_wakeup_fd(signals.fileno(), warn_on_full_buffer=False)
+        handlers = [signal.signal(n, lambda *_: None) for n in STOP_SIGNALS]
+        try:
+            yield stops
+        finally:
+            for number, handler in zip(STOP_SIGNALS, handlers, strict=True):
+                signal.signal(number, handler)
+            signal.set_wakeup_fd(wakeup)
+
+
 def serve(store, config, static_dir=None):
     """Run the service and its transcription worker until SIGTERM or SIGINT.
     On stop, a running transcription gets STOP_GRACE seconds to finish."""
@@ -779,19 +803,18 @@ def serve(store, config, static_dir=None):
             f"warning: min_client {least} is newer than this build, "
             f"{server.version}, so every copy of the app is refused"
         )
-    stop = threading.Event()
-    for number in (signal.SIGTERM, signal.SIGINT):
-        signal.signal(number, lambda *_: stop.set())
-    http = threading.Thread(target=server.serve_forever, name="tray-http")
-    http.start()
-    worker.start()
-    host, port = server.server_address[:2]
-    log(f"serving on {host} port {port}")
-    try:
-        stop.wait()
-    finally:
-        server.shutdown()
-        http.join()
-        server.server_close()
-        worker.stop(STOP_GRACE)
-        log("stopped")
+    with stop_signals() as stops:
+        http = threading.Thread(target=server.serve_forever, name="tray-http")
+        http.start()
+        worker.start()
+        host, port = server.server_address[:2]
+        log(f"serving on {host} port {port}")
+        try:
+            while stops.recv(1)[0] not in STOP_SIGNALS:
+                pass
+        finally:
+            server.shutdown()
+            http.join()
+            server.server_close()
+            worker.stop(STOP_GRACE)
+            log("stopped")

@@ -18,6 +18,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   service's address is silent, as with the tailnet down, says "kept" before its Undo goes,
   and Undo waits on the upload at most as long. A large photo or recording on a slow link
   still goes up.
+- `tray serve` stops on SIGTERM or SIGINT whenever it lands. One that arrived as the service
+  started, or just as it began or ended its wait, could leave it running until something
+  killed it, so `systemctl --user restart` stalled until systemd's stop timeout.
 
 ## 2026.11.10
 
