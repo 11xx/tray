@@ -192,7 +192,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
             del part[key]
     assert item == local
     assert (item["schema"], item["text"], item["note"]) == (
-        "tray-item/3",
+        "tray-item/4",
         text,
         "filed",
     )
@@ -206,7 +206,7 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
 
 def test_before_pages_back_through_older_items(server):
     """GET /items?recent=N&before=ID gives the N items created before that
-    one, newest first, in tray-recent/5, and an empty page past the oldest;
+    one, newest first, in tray-recent/6, and an empty page past the oldest;
     an ID with no item pages from the time it encodes. Rejects paging that
     repeats or skips items."""
     s = server()
@@ -219,7 +219,7 @@ def test_before_pages_back_through_older_items(server):
         assert status == 200
         answer = json.loads(data)
         assert list(answer) == ["schema", "states", "open", "items"]
-        assert answer["schema"] == "tray-recent/5"
+        assert answer["schema"] == "tray-recent/6"
         return [row["id"] for row in answer["items"]]
 
     newest = page("recent=3")
@@ -238,15 +238,17 @@ def filtered(port, query):
     status, _, data = request(port, "GET", f"/items?{query}")
     assert status == 200, data
     answer = json.loads(data)
-    assert answer["schema"] == "tray-recent/5"
+    assert answer["schema"] == "tray-recent/6"
     return answer["states"], [row["id"] for row in answer["items"]]
 
 
 def test_a_state_filter_returns_only_items_in_those_states(server):
     """GET /items?state=open answers only open items, newest first, and says
-    it applied ["open"]; repeated, state= takes each state named; with no
+    it applied ["open"], an archived note left out; state=archived answers
+    the archived ones; repeated, state= takes each state named; with no
     state= every state is applied and named. Rejects a filter that is
-    ignored, or an answer that does not say what it held back."""
+    ignored, one that lists archived notes as open, or an answer that does
+    not say what it held back."""
     s = server()
     ids = [f"20261108T1200{n:02d}Z-aaaa" for n in range(6)]
     for id in ids:
@@ -254,14 +256,16 @@ def test_a_state_filter_returns_only_items_in_those_states(server):
     s.store.triage(ids[1], state="filed", targets=["arc:tray::x.md"])
     s.store.triage(ids[3], state="done")
     s.store.triage(ids[4], state="discarded")
+    s.store.archive(ids[2])
     port = port_of(s)
-    assert filtered(port, "state=open") == (["open"], [ids[5], ids[2], ids[0]])
+    assert filtered(port, "state=open") == (["open"], [ids[5], ids[0]])
+    assert filtered(port, "state=archived") == (["archived"], [ids[2]])
     assert filtered(port, "state=done&state=filed") == (
         ["filed", "done"],
         [ids[3], ids[1]],
     )
     assert filtered(port, "recent=2") == (
-        ["open", "filed", "done", "discarded"],
+        ["open", "archived", "filed", "done", "discarded"],
         [ids[5], ids[4]],
     )
 
@@ -291,15 +295,16 @@ def test_paging_with_before_stays_inside_the_filter(server):
 
 
 def test_an_unknown_state_is_refused(server):
-    """GET /items with a state that is not open, filed, done or discarded,
-    or an empty one, is 400 with an error naming the states, even beside a
+    """GET /items with a state that is not open, archived, filed, done or
+    discarded, or an empty one, is 400 with an error naming the states, even beside a
     valid one. Rejects a typo silently answering every item, or none."""
     s = server()
     note(s.store, "one", id=ID)
     for bad in ("handled", "Open", "", "open&state=closed"):
         status, _, data = request(port_of(s), "GET", f"/items?state={bad}")
         assert status == 400, bad
-        assert "open, filed, done, discarded" in json.loads(data)["error"], bad
+        error = json.loads(data)["error"]
+        assert "open, archived, filed, done, discarded" in error, bad
 
 
 def test_a_close_as_the_watcher_starts_waits_for_it(tmp_path, monkeypatch):

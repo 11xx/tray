@@ -12,7 +12,10 @@ parts, each a recording or a photo; it has at least one of the two. It may carry
 a label of what you mean it for, usually a project (`mahaf`, `tray`) or a kind (`idea`),
 in any words. It starts `open`; triage then marks it
 `filed` (with targets naming where it went), `done` or `discarded`, and may add a one-line
-note.
+note. A note with no place yet, or none ever, can be `archived` instead: it leaves the open
+list untriaged, with no targets and no triage time, and stays findable until it is
+unarchived, back to `open` with everything it held. Triage takes an archived note as it
+takes an open one.
 
 A target is `<kind>:<address>`: the kind names the destination (`arc`, `karst`), and the
 address is one token in the destination's own grammar, copied as the destination printed
@@ -30,8 +33,8 @@ A note is one file under `<data_dir>/items/`, Markdown with front matter or Org 
 property drawer. The file's body is the person's text, and machines never write it: a
 recording's transcript lives beside the recording. Edit your own note's text freely until it
 is triaged. Its properties are `id`, `created`, `source` (`phone`, `emacs` or `cli`),
-`device`, `hint`, `parts`, `state`, `targets`, `triaged`, `discarded_by`, `note`, `purged` and
-`digest`. `parts` is one JSON array; each part has:
+`device`, `hint`, `parts`, `state`, `targets`, `triaged`, `archived`, `unarchived`,
+`discarded_by`, `note`, `purged` and `digest`. `parts` is one JSON array; each part has:
 
 - `kind`, `audio` or `image`;
 - `blob`, `sha256:<hex>` of its bytes;
@@ -47,6 +50,10 @@ repeated upload is recognised and a changed one conflicts.
 
 `device` names the phone app that sent the note, and `discarded_by` the phone app that
 discarded it (see This device); notes from Emacs or a terminal have neither.
+
+`archived` and `unarchived` are when the note was last archived and last unarchived. Both
+stay whatever becomes of the note, so a note brought back, or triaged from the archive,
+still says when it was set aside.
 
 A note's first line is its text's first non-blank line, else its first transcript's, else a
 placeholder that says what it holds, such as `(transcribing)` or `(2 photos)`.
@@ -87,10 +94,10 @@ Every file is written whole under the store's lock: a temporary file beside it, 
 renamed over it.
 
 `tray purge` deletes the blobs that only notes triaged more than `media_keep_days` ago
-hold, with their transcriber output, and records `purged` on those notes. A blob an open
-or more recently triaged note also holds is kept. It also deletes blobs no note holds once
-they are a day old: uploads whose note never arrived. Transcripts and item files are always
-kept.
+hold, with their transcriber output, and records `purged` on those notes. A blob an open,
+archived or more recently triaged note also holds is kept. It also deletes blobs no note
+holds once they are a day old: uploads whose note never arrived. Transcripts and item files
+are always kept.
 
 ### Commands
 
@@ -98,14 +105,21 @@ kept.
   from stdin, with the files attached as parts. A file's type is read from its bytes; a file
   of any type outside the list is refused before anything is written. With files attached
   and stdin a terminal, a note without TEXT has no text.
-- `tray list [--open] [--json]`: list notes, oldest first, with what each holds.
+- `tray list [--open] [--state STATE]... [--json]`: list notes, oldest first, with what
+  each holds; `--state` keeps those in the states named, and `--open` is `--state open`.
+  `tray list --state archived` lists the archived notes.
 - `tray show ID [--json]`: print a note's file, then each part with its type, size, path and
   transcript; or its JSON contract.
 - `tray path ID`: print a note's file path, for opening in an editor.
 - `tray triage ID [--state filed|done|discarded] [--target REF]... [--note TEXT]`: record
-  where an open note went. `--amend` corrects a triaged note instead: its state, targets
-  and note are replaced by those given, `triaged` becomes now, and a phone's
-  `discarded_by` is dropped, so that phone can no longer restore it.
+  where an open or archived note went; `--note` alone leaves its state as it is. `--amend`
+  corrects a triaged note instead: its state, targets and note are replaced by those
+  given, `triaged` becomes now, and a phone's `discarded_by` is dropped, so that phone can
+  no longer restore it.
+- `tray archive ID [--json]` and `tray unarchive ID [--json]`: archive an open note, or
+  bring an archived one back to open, recording when; each prints the note's ID, or its
+  JSON contract. A note already where it is asked to go is left as it is, and a triaged
+  note is refused.
 - `tray purge [--dry-run] [--json]`: delete old media (see The store), printing the purged
   note IDs and the orphan blobs.
 - `tray serve`: run the intake service in the foreground (see Service).
@@ -207,7 +221,7 @@ nothing is. The service takes every note schema it can read from any build.
   - Upload the blobs first: a manifest naming a blob the service lacks is 422 with
     `{"error", "missing": ["sha256:<hex>", ...]}`, and nothing is stored. Upload those
     and send the manifest again.
-  - The answer is a `tray-receipt/2` object with `id`, `digest`, `state`: 201 when the note
+  - The answer is a `tray-receipt/3` object with `id`, `digest`, `state`: 201 when the note
     is created, 200 with the same receipt for a repeat of the same ID and manifest, 409 for a
     different manifest under that ID.
   - `digest` is `sha256:` and the SHA-256 of the manifest's canonical text: the JSON with
@@ -215,20 +229,21 @@ nothing is. The service takes every note schema it can read from any build.
     `\uXXXX`. A client compares it with the digest of what it sent.
   - Any other manifest is 400. Each part uploads and retries on its own, and a note appears
     whole or not at all.
-- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/5`:
+- `GET /items?recent=N`: the N newest notes, 1 to 100 (default 20), as `tray-recent/6`:
   `{"schema", "states", "open", "items"}`. `open` counts the open notes in the whole store,
-  whatever the page and the states asked for. Each item has `id`, `created`, `source`, `device`, `hint`,
-  `state`, `targets`, `discarded_by`, `note`, `purged`, `first_line` and `parts`, each part
-  with `kind`, `blob`, `type`, `size`, `duration`, `width`, `height` and `transcript`. It
-  never has a note's text, a transcript's text or a file path.
+  archived ones left out, whatever the page and the states asked for. Each item has `id`,
+  `created`, `source`, `device`, `hint`, `state`, `targets`, `discarded_by`, `note`,
+  `purged`, `first_line` and `parts`, each part with `kind`, `blob`, `type`, `size`,
+  `duration`, `width`, `height` and `transcript`. It never has a note's text, a
+  transcript's text or a file path.
   - `&state=S`, repeated for several, keeps only the notes in those states: `&state=open`
     lists what `tray list --open` does. Without it every state is kept. `states` names the
-    states the answer kept, in the order `open`, `filed`, `done`, `discarded`; any other
-    state is 400.
+    states the answer kept, in the order `open`, `archived`, `filed`, `done`, `discarded`;
+    any other state is 400.
   - `&before=ID` gives the N newest of those created before that note, whatever its state,
     the next older page within the same states; an ID with no note stands for the time it
     encodes.
-- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/3`), text and
+- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/4`), text and
   each part's `transcript_text` included, without any local path: no `path`, and no part's
   `path`, `transcriber_output` or `transcribe`. 404 for an unknown ID.
 - `POST /items/<ID>/discard` and `POST /items/<ID>/restore`: discard an open note, or reopen
@@ -236,7 +251,7 @@ nothing is. The service takes every note schema it can read from any build.
   "device"}` as `application/json`. Discard makes the note `discarded`, triaged now and
   `discarded_by` that device. Restore makes it `open` again, without `triaged`, `targets`
   or `discarded_by`; a note it had while open stays. The answer is the note's
-  `tray-receipt/2`, 200, the same for a repeat, which changes nothing. A note that another
+  `tray-receipt/3`, 200, the same for a repeat, which changes nothing. A note that another
   device sent, or no device did, is 403; a state that does not allow the change is 409:
   Discard takes only an open note, and Restore only a note that device discarded, while
   every blob it holds is kept. An unknown ID is 404, and any other body 400. These two are
@@ -798,16 +813,19 @@ transcriber runs per recording at a time.
 Every JSON object tray prints or serves names its schema, which changes version whenever its
 shape does:
 
-- `tray-item/3`: `tray show --json`, `tray triage --json` and `GET /items/<ID>`, with
-  `device` and `discarded_by`.
-- `tray-list/3`: `tray list --json`, each item as `tray-item/3` without `text`.
-- `tray-recent/5`: `GET /items`, naming the `states` it kept and counting the store's
-  `open` notes, each item with `device`, `discarded_by` and `purged`.
+- `tray-item/4`: `tray show --json`, `tray triage --json`, `tray archive --json`, `tray
+  unarchive --json` and `GET /items/<ID>`, with `device`, `discarded_by`, `archived` and
+  `unarchived`, and `archived` among its states.
+- `tray-list/4`: `tray list --json`, each item as `tray-item/4` without `text`, and
+  `total`, how many it holds.
+- `tray-recent/6`: `GET /items`, naming the `states` it kept and counting the store's
+  `open` notes, each item with `device`, `discarded_by` and `purged`, and `archived` among
+  its states.
 - `tray-note/2`: the manifest `PUT /items/<ID>` takes, with `device`; `tray-note/1`, the
   same without it, is taken too.
 - `tray-device/1`: the body of `POST /items/<ID>/discard` and `/restore`.
-- `tray-receipt/2`: the receipt of a note, from `PUT /items/<ID>`; `tray add --json` adds
-  `created`.
+- `tray-receipt/3`: the receipt of a note, from `PUT /items/<ID>`, with `archived` among
+  its states; `tray add --json` adds `created`.
 - `tray-blob/1`: the receipt of `PUT /blobs/<hex>`.
 - `tray-purge/2`: `tray purge --json`: `dry_run`, `purged` and `orphans`.
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
@@ -836,7 +854,7 @@ since the latest release, or since the first commit; `.dirty` follows when the t
 changes. Only annotated `v*` tags reachable from HEAD are releases, and a shallow clone has
 no version until it is deepened. Builds order as PEP 440 orders them: by release, a
 development build before the release it leads to, and development builds by `N`; the
-commit and `.dirty` do not count. Schema versions, such as `tray-item/3`, are counted apart
+commit and `.dirty` do not count. Schema versions, such as `tray-item/4`, are counted apart
 and do not follow releases.
 
 The build the service names to the phone app, in `Tray-Version`, `GET /settings` and
@@ -881,7 +899,8 @@ argv = ["tray", "list", "--open", "--json"]
 
 1. **Scope.** Run `tray list --open --json`. Take its items in order, which is oldest
    first. When the request names items or gives a filter, such as text or a date range,
-   take only those.
+   take only those. Archived notes are not open: the person set them aside, and they are
+   triaged only when the request names them.
 
 2. **Reading.** For each item, run `tray show ID --json`. The `text` is the person's own
    words; `hint`, `source` and `created` give its context. Then read every part:

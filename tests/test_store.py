@@ -11,8 +11,10 @@ from tray.store import (
     NOTE_SCHEMA,
     ConflictError,
     MissingBlobs,
+    StateRefused,
     Store,
     TypeRefused,
+    UnknownItem,
     VersionError,
     mint_id,
 )
@@ -67,7 +69,7 @@ def test_create_is_idempotent_and_refuses_a_different_manifest(tmp_path, fmt, ki
     assert created is True
     assert again == (stored_receipt, False)
     assert stored_receipt == {
-        "schema": "tray-receipt/2",
+        "schema": "tray-receipt/3",
         "id": ID,
         "digest": stored_receipt["digest"],
         "state": "open",
@@ -405,6 +407,76 @@ def test_a_note_alone_keeps_the_item_open(store):
         (),
     )
     assert store.get(ID) == item
+
+
+@pytest.mark.parametrize("fmt", ["md", "org"])
+def test_unarchive_brings_an_archived_note_back_with_nothing_lost(tmp_path, fmt):
+    """archive takes an open note out of the open list untriaged, recording
+    when, and unarchive brings it back to open, recording when; its text,
+    hint, parts, device and note stay, and the archive time stays as
+    history. A repeat of either changes nothing. Rejects an archive that
+    triages the note, and a round trip that loses any of it."""
+    store = Store(tmp_path / "data", format=fmt)
+    store.put_blob(AUDIO, "audio/webm")
+    device = "0123456789abcdef0123456789abcdef"
+    fields = {"hint": "garden", "device": device, "source": "phone"}
+    store.create(manifest("the shed", [audio_part(AUDIO)], **fields), id=ID, now=NOW)
+    store.triage(ID, note="which project?")
+    first = store.get(ID)
+    # Whole minutes, as an Org timestamp holds them.
+    later, last = (NOW.replace(second=0) + timedelta(days=n) for n in (1, 9))
+    archived, changed = store.archive(ID, now=later)
+    assert changed and (archived.state, archived.archived) == ("archived", later)
+    assert (archived.triaged, archived.targets) == (None, ())
+    raw = store.item_path(ID).read_bytes()
+    assert store.archive(ID, now=last) == (archived, False)
+    assert store.item_path(ID).read_bytes() == raw
+    back, changed = store.unarchive(ID, now=last)
+    assert changed and store.get(ID) == back
+    assert back == replace(first, archived=later, unarchived=last)
+    assert store.unarchive(ID) == (back, False)
+
+
+def test_archive_and_unarchive_refuse_a_triaged_or_unknown_note(store):
+    """A filed note is refused by archive and by unarchive and stays as it
+    was, and an ID no note has is unknown to both. Rejects archiving over a
+    triage decision, and bringing a triaged note back to open."""
+    note(store, "x", id=ID)
+    store.triage(ID, state="filed", targets=["arc:tray::x.md"], now=NOW)
+    raw = store.item_path(ID).read_bytes()
+    for move in (store.archive, store.unarchive):
+        with pytest.raises(StateRefused, match="filed"):
+            move(ID)
+        with pytest.raises(UnknownItem):
+            move("20261103T231620Z-0000")
+    assert store.item_path(ID).read_bytes() == raw
+
+
+def test_triage_takes_an_archived_note_out_of_the_archive(store):
+    """An archived note is triaged as an open one is: a note alone keeps it
+    archived, a state files it, and the archive time stays. --amend refuses
+    it as untriaged. Rejects triage refusing an archived note as not open,
+    and a note alone that brings it back."""
+    note(store, "x", id=ID)
+    store.archive(ID, now=NOW)
+    with pytest.raises(ValueError, match="archived; triage it without --amend"):
+        store.triage(ID, state="done", amend=True)
+    assert store.triage(ID, note="no home yet").state == "archived"
+    later = NOW + timedelta(hours=1)
+    filed = store.triage(ID, state="filed", targets=["arc:tray::x.md"], now=later)
+    assert (filed.state, filed.triaged, filed.archived) == ("filed", later, NOW)
+    assert (filed.targets, filed.note) == (("arc:tray::x.md",), "no home yet")
+
+
+def test_purge_keeps_an_archived_notes_media(store):
+    """An archived note's recording is kept however long ago it was
+    archived, as an open note's is. Rejects ageing archived media out as a
+    triaged note's."""
+    note(store, audio=[AUDIO], id=ID, created=NOW - timedelta(days=100))
+    store.archive(ID, now=NOW - timedelta(days=90))
+    assert store.purge(30, now=NOW) == {"purged": [], "orphans": []}
+    assert store.blob_path(digest(AUDIO)) is not None
+    assert store.get(ID).purged is None
 
 
 def test_purge_takes_only_media_no_newer_note_holds(store):

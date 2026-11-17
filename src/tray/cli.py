@@ -11,7 +11,15 @@ from pathlib import Path
 from . import config as configuration
 from . import service
 from ._version import version
-from .item import MAX_BODY, TYPES, format_duration, holds, one_line, placeholder
+from .item import (
+    MAX_BODY,
+    STATES,
+    TYPES,
+    format_duration,
+    holds,
+    one_line,
+    placeholder,
+)
 from .media import MAX_BLOB, sniff
 from .store import (
     HINTS_SCHEMA,
@@ -100,10 +108,9 @@ def add(store, args, _config):
 
 
 def list_items(store, args, _config):
+    states = set(args.state) | ({"open"} if args.open else set())
     items = [
-        item
-        for item in store.scan(on_error=warn)
-        if not args.open or item.state == "open"
+        item for item in store.scan(on_error=warn) if not states or item.state in states
     ]
     if args.json:
         rows = []
@@ -111,7 +118,7 @@ def list_items(store, args, _config):
             row = store.describe(item)
             del row["text"]
             rows.append(row)
-        emit({"schema": "tray-list/3", "items": rows, "total": len(rows)})
+        emit({"schema": "tray-list/4", "items": rows, "total": len(rows)})
         return
     for item in items:
         held = holds(item.body, item.parts) or "-"
@@ -182,6 +189,15 @@ def triage(store, args, _config):
     item = store.triage(
         store.resolve(args.id), args.state, args.target, args.note, amend=args.amend
     )
+    if args.json:
+        emit(store.describe(item))
+    else:
+        print(item.id)
+
+
+def archive(store, args, _config):
+    move = store.archive if args.command == "archive" else store.unarchive
+    item, _ = move(store.resolve(args.id))
     if args.json:
         emit(store.describe(item))
     else:
@@ -344,6 +360,13 @@ def parser():
 
     ls = commands.add_parser("list", help="list items, oldest first")
     ls.add_argument("--open", action="store_true", help="only open items")
+    ls.add_argument(
+        "--state",
+        action="append",
+        default=[],
+        choices=STATES,
+        help="only items in this state, repeatable",
+    )
     ls.add_argument("--json", action="store_true")
 
     show = commands.add_parser("show", help="print an item")
@@ -370,6 +393,14 @@ def parser():
         help="correct a triaged item: replace its state, targets and note",
     )
     triage.add_argument("--json", action="store_true")
+
+    for name, help in (
+        ("archive", "take an open item out of the open list, untriaged"),
+        ("unarchive", "bring an archived item back to open"),
+    ):
+        move = commands.add_parser(name, help=help)
+        move.add_argument("id")
+        move.add_argument("--json", action="store_true")
 
     purge = commands.add_parser(
         "purge", help="delete the media of old triaged notes and abandoned uploads"
@@ -432,6 +463,8 @@ COMMANDS = {
     "show": show,
     "path": path,
     "triage": triage,
+    "archive": archive,
+    "unarchive": archive,
     "purge": purge,
     "serve": serve,
     "transcribe": transcribe,

@@ -23,6 +23,8 @@ ITEM_KEYS = [
     "state",
     "targets",
     "triaged",
+    "archived",
+    "unarchived",
     "discarded_by",
     "note",
     "purged",
@@ -93,7 +95,7 @@ def test_add_with_an_id_is_idempotent(tray):
     first = tray("add", "--id", ID, "--json", "same text")
     again = tray("add", "--id", ID, "--json", "same text")
     assert first == {
-        "schema": "tray-receipt/2",
+        "schema": "tray-receipt/3",
         "id": ID,
         "digest": first["digest"],
         "state": "open",
@@ -114,7 +116,7 @@ def test_json_contract_keys(tray, tmp_path):
     assert list(show) == ITEM_KEYS
     data_dir = tmp_path / "ai" / "tray"
     assert show == {
-        "schema": "tray-item/3",
+        "schema": "tray-item/4",
         "id": ID,
         "path": str(data_dir / "items" / f"{ID}.md"),
         "format": "md",
@@ -125,6 +127,8 @@ def test_json_contract_keys(tray, tmp_path):
         "state": "open",
         "targets": [],
         "triaged": None,
+        "archived": None,
+        "unarchived": None,
         "discarded_by": None,
         "note": None,
         "purged": None,
@@ -137,7 +141,7 @@ def test_json_contract_keys(tray, tmp_path):
 
     listing = tray("list", "--json")
     assert list(listing) == ["schema", "items", "total"]
-    assert listing["schema"] == "tray-list/3" and listing["total"] == 1
+    assert listing["schema"] == "tray-list/4" and listing["total"] == 1
     row = listing["items"][0]
     assert list(row) == [key for key in ITEM_KEYS if key != "text"]
     assert row["first_line"] == "first words"
@@ -249,6 +253,26 @@ def test_triage_amend_corrects_a_filed_item_through_the_cli(tray):
         None,
     )
     assert amended["triaged"] >= first["triaged"]
+
+
+def test_an_archived_note_leaves_the_open_list_and_its_total(tray):
+    """`tray archive` by a note's tail takes it out of `tray list --open`
+    and the total arc's intake counts, `--state archived` lists it with the
+    time it was archived, and `tray unarchive` brings it back to the open
+    list. Rejects an archived note still counted as waiting for triage, and
+    one no listing can find."""
+    kept = tray("add", "still waiting").stdout.strip()
+    parked = tray("add", "a thought with no home").stdout.strip()
+    assert tray("archive", parked[-4:]).stdout.strip() == parked
+    waiting = tray("list", "--open", "--json")
+    assert waiting["total"] == 1 and [i["id"] for i in waiting["items"]] == [kept]
+    [row] = tray("list", "--state", "archived", "--json")["items"]
+    assert (row["id"], row["state"], row["triaged"]) == (parked, "archived", None)
+    assert row["archived"].endswith("Z")
+    assert tray("list", "--json")["total"] == 2
+    shown = tray("unarchive", parked, "--json")
+    assert (shown["state"], shown["archived"]) == ("open", row["archived"])
+    assert tray("list", "--open", "--json")["total"] == 2
 
 
 def test_list_skips_a_malformed_item_and_show_names_it(tray, tmp_path):

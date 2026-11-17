@@ -39,6 +39,8 @@ ORG_FILE = """\
 :STATE:      filed
 :TARGET:     arc:mahaf::20261104T090000Z-x-todo.md karst:lib:rec
 :TRIAGED:    [2026-11-04 Wed 09:01]
+:ARCHIVED:   [2026-11-03 Tue 23:40]
+:UNARCHIVED: [2026-11-04 Wed 08:30]
 :NOTE:       filed under "plans": the hint said so
 :PURGED:     [2026-12-05 Sat 03:00]
 :DIGEST:     sha256:{digest}
@@ -62,6 +64,8 @@ def full_item(fmt, body):
         state="filed",
         targets=("arc:mahaf::20261104T090000Z-x-todo.md", "karst:lib:rec"),
         triaged=datetime(2026, 11, 4, 9, 1, tzinfo=UTC),
+        archived=datetime(2026, 11, 3, 23, 40, tzinfo=UTC),
+        unarchived=datetime(2026, 11, 4, 8, 30, tzinfo=UTC),
         note='filed under "plans": the hint said so',
         purged=datetime(2026, 12, 5, 3, 0, tzinfo=UTC),
         digest="sha256:" + "0123456789abcdef" * 4,

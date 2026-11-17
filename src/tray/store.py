@@ -32,8 +32,8 @@ from .item import (
     DIGEST,
     MINT_ALPHABET,
     SOURCES,
-    STATES,
     TARGET,
+    TRIAGE_STATES,
     TYPES,
     Item,
     Part,
@@ -57,7 +57,6 @@ ITEM_FILE = re.compile(rf"(\d{{8}}T\d{{6}}Z-{ACCEPTED_TAIL})\.(md|org)")
 BLOB_FILE = re.compile(r"([0-9a-f]{64})\.([0-9a-z]+)")
 HEX = re.compile(r"[0-9a-f]{64}")
 EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
-TRIAGE_STATES = tuple(state for state in STATES if state != "open")
 TAIL = re.compile(r"[0-9a-z]{4}", re.IGNORECASE)
 # The Crockford look-alikes a person may type for a digit.
 LOOK_ALIKES = str.maketrans("oil", "011")
@@ -168,7 +167,7 @@ def manifest_digest(manifest):
 
 def receipt(item):
     return {
-        "schema": "tray-receipt/2",
+        "schema": "tray-receipt/3",
         "id": item.id,
         "digest": item.digest,
         "state": item.state,
@@ -538,10 +537,11 @@ class Store:
         return Part(**fields)
 
     def triage(self, id, state=None, targets=(), note=None, now=None, amend=False):
-        """Record a disposition of an open item: a state with its targets and
-        note, or a note alone, which leaves the item open. With amend, correct
-        a triaged item's disposition instead: its state, targets and note are
-        replaced, and it is triaged again now, by no device."""
+        """Record a disposition of an untriaged item, open or archived: a
+        state with its targets and note, or a note alone, which leaves its
+        state as it is. With amend, correct a triaged item's disposition
+        instead: its state, targets and note are replaced, and it is
+        triaged again now, by no device."""
         targets = tuple(targets)
         note = one_line(note) if note is not None else None
         if amend and state is None:
@@ -562,9 +562,12 @@ class Store:
                 )
         with self.locked():
             path, _, item = self.read(id)
-            if amend and item.state == "open":
-                raise ValueError(f"item {id} is open; triage it without --amend")
-            if not amend and item.state != "open":
+            triaged = item.state in TRIAGE_STATES
+            if amend and not triaged:
+                raise ValueError(
+                    f"item {id} is {item.state}; triage it without --amend"
+                )
+            if not amend and triaged:
                 raise ValueError(
                     f"item {id} is {item.state}, not open; --amend corrects it"
                 )
@@ -575,6 +578,33 @@ class Store:
             updated = replace(item, **changes)
             self.write(path, render(updated))
             return updated
+
+    def archive(self, id, now=None):
+        """Archive an open note: it leaves the open list, untriaged, and
+        records when. Returns the note and whether it changed: an archived
+        note is left as it is. Raises UnknownItem, or StateRefused for a
+        triaged note."""
+        return self._move(id, "open", "archived", "archived", now)
+
+    def unarchive(self, id, now=None):
+        """Bring an archived note back to open, recording when; nothing
+        else of it changes. Returns the note and whether it changed: an open
+        note is left as it is. Raises UnknownItem, or StateRefused for a
+        triaged note."""
+        return self._move(id, "archived", "open", "unarchived", now)
+
+    def _move(self, id, before, after, stamp, now):
+        """Move ID from the state BEFORE to AFTER, recording the time in
+        STAMP; a note in AFTER already is left as it is."""
+        with self.locked():
+            path, _, item = self.read(id)
+            if item.state == after:
+                return item, False
+            if item.state != before:
+                raise StateRefused(f"item {id} is {item.state}, not {before}")
+            updated = replace(item, state=after, **{stamp: utc_now(now)})
+            self.write(path, render(updated))
+            return updated, True
 
     def _device_note(self, id, device):
         """The path and note of ID, which DEVICE must have sent."""
@@ -759,7 +789,7 @@ class Store:
                     raw, item = path.read_bytes(), None
                 if (
                     item is not None
-                    and item.state != "open"
+                    and item.state in TRIAGE_STATES
                     and item.triaged is not None
                     and item.triaged < cutoff
                 ):
@@ -929,9 +959,9 @@ class Store:
         return described
 
     def describe(self, item, local=True):
-        """The tray-item/3 contract: show --json's object, and with local
+        """The tray-item/4 contract: show --json's object, and with local
         false, what the service answers, which names no local path."""
-        described = {"schema": "tray-item/3", "id": item.id}
+        described = {"schema": "tray-item/4", "id": item.id}
         if local:
             described["path"] = str(self.path("items", f"{item.id}.{item.format}"))
         described.update(
@@ -944,6 +974,8 @@ class Store:
                 "state": item.state,
                 "targets": list(item.targets),
                 "triaged": item.triaged and iso_time(item.triaged),
+                "archived": item.archived and iso_time(item.archived),
+                "unarchived": item.unarchived and iso_time(item.unarchived),
                 "discarded_by": item.discarded_by,
                 "note": item.note,
                 "purged": item.purged and iso_time(item.purged),

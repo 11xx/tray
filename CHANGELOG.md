@@ -4,6 +4,13 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- A note with no place yet, or none ever, can be archived: it leaves the open list, and
+  the count of open notes arc's intake reads, without being triaged, and stays findable.
+  `tray archive ID` archives an open note and `tray unarchive ID` brings it back to open
+  with everything it held; `tray list --state archived` lists the archived notes, and
+  `tray triage` files an archived note as it does an open one. Purge keeps an archived
+  note's media. `tray show --json` says when a note was last archived and unarchived
+  (`tray-item/4`, `tray-list/4`, `tray-receipt/3`).
 - A development copy run from a checkout with uncommitted changes names a build of its own
   for each state of the phone app's files, so `scripts/update_dev.py` after another edit
   reaches an open app as an update; Settings shows the build's digest by its first 7 hex

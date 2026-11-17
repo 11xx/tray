@@ -197,7 +197,7 @@ def test_a_repeat_is_idempotent_and_a_different_manifest_conflicts(service):
     status, first = put(port, ID, audio=[AUDIO], hint="arc")
     assert status == 201
     assert first == {
-        "schema": "tray-receipt/2",
+        "schema": "tray-receipt/3",
         "id": ID,
         "digest": first["digest"],
         "state": "open",
@@ -480,7 +480,7 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     recent = json.loads(data)
     assert list(recent) == ["schema", "states", "open", "items"]
-    assert recent["schema"] == "tray-recent/5"
+    assert recent["schema"] == "tray-recent/6"
     assert [row["id"] for row in recent["items"]] == [OTHER, ids[4], ids[3]]
     assert all(list(row) == RECENT_KEYS for row in recent["items"])
     assert recent["items"][2] == {
@@ -553,20 +553,23 @@ def test_settings_give_the_phone_its_bitrate_and_hints(service):
 def test_recent_counts_the_open_notes_of_the_whole_store(service):
     """GET /items counts the store's open notes, whatever page, states and
     before it is asked for, so a phone holding one page of the list can say
-    how many notes wait. Rejects a count of the page's rows, of the states
-    asked for, or of every note."""
+    how many notes wait; an archived note does not. Rejects a count of the
+    page's rows, of the states asked for, of every note, or of every
+    untriaged one."""
     store, port, _ = service()
     ids = [f"20261108T12000{n}Z-aaaa" for n in range(6)]
     for n, id in enumerate(ids):
         put(port, id, f"note {n}")
     store.triage(ids[1], state="filed", targets=["arc:tray::x.md"])
     store.triage(ids[4], state="done")
+    store.archive(ids[3])
     expected = sum(item.state == "open" for item in store.scan())
-    assert expected == 4
+    assert expected == 3
     for query in (
         "recent=2",
         "recent=100",
         "recent=1&state=filed",
+        "recent=1&state=archived",
         f"recent=2&before={ids[2]}",
         "recent=5&state=open",
     ):

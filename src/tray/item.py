@@ -44,7 +44,10 @@ TYPES = {
     "image/png": ("image", "png"),
     "image/webp": ("image", "webp"),
 }
-STATES = ("open", "filed", "done", "discarded")
+# A triage records one of TRIAGE_STATES. Open and archived are untriaged:
+# an archived note is out of the open list until it is brought back.
+TRIAGE_STATES = ("filed", "done", "discarded")
+STATES = ("open", "archived", *TRIAGE_STATES)
 FORMATS = ("md", "org")
 MAX_BODY = 256 * 1024
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -61,13 +64,15 @@ PROPERTIES = (
     "state",
     "targets",
     "triaged",
+    "archived",
+    "unarchived",
     "discarded_by",
     "note",
     "purged",
     "digest",
 )
 REQUIRED = ("id", "created", "source", "state")
-TIMES = ("created", "triaged", "purged")
+TIMES = ("created", "triaged", "archived", "unarchived", "purged")
 DELIMITERS = {"md": ("---", "---"), "org": (":PROPERTIES:", ":END:")}
 
 
@@ -270,7 +275,9 @@ class Item:
     the person's text, never a machine's.
 
     device is the phone app's that sent the note, and discarded_by the
-    phone app's that discarded it, which only a discarded note has."""
+    phone app's that discarded it, which only a discarded note has.
+    archived and unarchived are when it was last archived and last brought
+    back, kept whatever its state becomes after."""
 
     id: str
     created: datetime
@@ -281,6 +288,8 @@ class Item:
     state: str
     targets: tuple[str, ...] = ()
     triaged: datetime | None = None
+    archived: datetime | None = None
+    unarchived: datetime | None = None
     discarded_by: str | None = None
     note: str | None = None
     purged: datetime | None = None
@@ -307,6 +316,8 @@ class Item:
                 for target in self.targets
             ),
             "triaged": self.triaged is None or _is_time(self.triaged),
+            "archived": self.archived is None or _is_time(self.archived),
+            "unarchived": self.unarchived is None or _is_time(self.unarchived),
             "discarded_by": self.discarded_by is None
             or (_matches(DEVICE, self.discarded_by) and self.state == "discarded"),
             "note": self.note is None or _is_line(self.note),

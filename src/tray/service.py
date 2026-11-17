@@ -94,7 +94,7 @@ HEARTBEAT = 15
 # How often a stream looks whether its client has left, in seconds.
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/2"
-RECENT_SCHEMA = "tray-recent/5"
+RECENT_SCHEMA = "tray-recent/6"
 SETTINGS_SCHEMA = "tray-phone-settings/5"
 DEVICE_SCHEMA = "tray-device/1"
 HINT_SCHEMA = "tray-hint/1"
