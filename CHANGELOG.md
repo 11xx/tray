@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- While a note the phone could not send waits for Retry, an error such as "Recording failed"
+  or "Could not queue" shows in the notice above the dock for eight seconds, and then the
+  notice with Retry comes back.
 - The phone app restores the draft it keeps before it shows the note field, without waiting
   on the service, so text typed as the app opens while the service is slow or silent no
   longer replaces the draft's text.

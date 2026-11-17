@@ -398,6 +398,7 @@ enum kit_flags {
     KIT_UPDATE = 65536,      /* a new version of the app is ready to apply */
     KIT_REFUSED = 131072,    /* the service refused this version of the app as too old */
     KIT_UPDATING = 262144,   /* the update is being looked for, downloaded or applied */
+    KIT_JUST_SAID = 524288,  /* status was said moments ago, so it shows over failed captures */
 };
 
 /* What the expanded row offers to change, in tray_state's offer: its note

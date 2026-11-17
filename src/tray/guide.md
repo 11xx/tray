@@ -465,13 +465,16 @@ It holds everything that makes a note:
   refuses this version of the app (see Updates), a dark notice says "Update needed" over
   "This version is out of date" and offers **Update**, or says it is "Updating now", or
   that it "Loads when you stop recording"; it comes before every notice but the receipt,
-  since the update it asks for is what lets the rest of the app work again. Otherwise,
-  while any capture failed, a red notice says how many notes were not sent and offers **Retry**, which sends
-  again every failed one the service may yet take; a failed note is never retried on its
-  own, so the notice stays until nothing has failed. While none of them can go, as the
-  service refused each note itself, Retry gives way and the notice says "1 note cannot be
-  sent" over "Open it to discard it" (see Queue). Otherwise the notice says what the screen does
-  not show, an error in red or work under way such as "Undoing" in dark; then, while an
+  since the update it asks for is what lets the rest of the app work again. Otherwise, for
+  eight seconds after the app says it, the notice says what the screen does not show, an
+  error in red or work under way such as "Undoing" in dark, even while a note has failed.
+  Otherwise, while any capture failed, a red notice says how many notes were not sent and
+  offers **Retry**, which sends again every failed one the service may yet take; a failed
+  note is never retried on its own, so the notice stays until nothing has failed, giving
+  way only for those eight seconds. While none of them can go, as the service refused each
+  note itself, Retry gives way and the notice says "1 note cannot be sent" over "Open it to
+  discard it" (see Queue). Otherwise the notice keeps what the app said last until it says
+  anything else; then, while an
   update of the app is ready and no recording runs, a dark notice says "Update ready" over
   "Loads when you pause" and offers **Update**, which loads it at once (see Updates); and
   offline, a thin dark line says notes wait on the phone. A screen reader also hears the

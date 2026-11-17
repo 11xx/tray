@@ -160,6 +160,9 @@ const OLDER_STEP = 4;
 // applying it may take before the page stops waiting for it, and how long
 // after an apply that failed the page waits before it tries again.
 const QUIET = 2000, APPLYING = 10000, REAPPLY = 10000;
+// How long what the app says counts as just said: shown over the failed
+// captures' notice, long enough to read its two lines.
+const JUST_SAID = 8000;
 const $ = (id) => document.getElementById(id);
 
 // A launch's action and shared text are taken once: the address goes back
@@ -227,7 +230,9 @@ const app = {
   recordingInto: null,
   saving: false,
   busy: false,
-  status: {text: "", error: false},
+  // What the app says in the notice, and while it is just said, the timer
+  // that ends that.
+  status: {text: "", error: false, fresh: null},
   entries: [],
   // The queue entry an upload is sending now, by ID, or null.
   sending: null,
@@ -412,6 +417,7 @@ function view() {
   const {hints, bitrate} = app.settings;
   let flags = 0;
   if (app.undo !== null) flags |= FLAGS.undo;
+  if (app.status.fresh !== null) flags |= FLAGS.justSaid;
   if (app.holding !== null) flags |= FLAGS.holding;
   if (app.recording) flags |= FLAGS.recording;
   if (app.saving) flags |= FLAGS.saving;
@@ -539,11 +545,20 @@ function announce(text) {
 // Says TEXT in place of anything said before, an Undo offered with it
 // included: to a screen reader always, and in the notice above the dock
 // when TONE is "error" or "shown", for what the screen does not show
-// otherwise, such as work under way. News the screen already shows, as a photo added, is
-// left to the screen reader.
+// otherwise, such as work under way, over the failed captures' notice for
+// its first JUST_SAID ms. News the screen already shows, as a photo added,
+// is left to the screen reader.
 function say(text, tone = "") {
   endUndo();
-  app.status = {text: tone ? text : "", error: tone === "error"};
+  clearTimeout(app.status.fresh);
+  const said = {text: tone ? text : "", error: tone === "error", fresh: null};
+  if (tone) {
+    said.fresh = setTimeout(() => {
+      said.fresh = null;
+      render();
+    }, JUST_SAID);
+  }
+  app.status = said;
   $("status").textContent = text;
   render();
 }

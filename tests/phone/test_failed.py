@@ -157,6 +157,39 @@ def test_the_notice_drops_retry_exactly_while_no_failed_note_can_go(node):
     assert "Open it to discard it" in texts_in(one["dock"]["commands"])
 
 
+JUST_SAID = 524288  # kit_flags
+
+
+def test_a_message_just_said_shows_over_failed_notes_then_gives_way(node):
+    """While a capture has failed, what the app has just said takes the
+    notice, an error in tally with no Retry; once it is no longer just
+    said, the failed captures' notice and its Retry are back over it.
+    Rejects an error that only a screen reader hears while a note waits
+    unsent, and a message that keeps the failed notice off the screen."""
+    may = {"what": "x", "when": "4:12 PM", "state": "failed", "error": "Busy."}
+    said = "Recording failed: Permission denied"
+    view = {"queue": [may], "status": said, "statusError": 1}
+    fresh, spent = run(
+        node,
+        [
+            {"state": state(flags=LOADED | JUST_SAID, **view)},
+            {"layout": WIDTH},
+            {"state": state(flags=LOADED, **view)},
+            {"layout": WIDTH},
+        ],
+    )
+    notice = node_named(fresh, said, TEXT_ROLE)
+    assert notice_of(fresh) == []
+    assert not [n for n in fresh["tree"] if n["name"] == "Retry"]
+    fill = next(
+        c for c in fresh["dock"]["commands"] if c["kind"] == RECT and inside(c, notice)
+    )
+    assert fill["color"] == fresh["palette"][TALLY]
+    assert notice_of(spent) == ["1 note not sent. Tap Retry to send it"]
+    assert node_named(spent, "Retry")["role"] == BUTTON
+    assert not [n for n in spent["tree"] if n["name"] == said]
+
+
 FAILED = {
     "what": "Ask the surveyor",
     "when": "4:12 PM",

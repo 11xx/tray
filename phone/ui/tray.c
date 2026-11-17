@@ -605,20 +605,26 @@ static uint32_t failed_count(void) { return count_of(KIT_QUEUE_FAILED) + count_o
 
 /* What the notice slot holds: the receipt while Undo is offered, else,
  * while the service refuses this version of the app, that it needs an
- * update, else the failed captures' notice while any capture has failed,
- * else what the app says the screen does not show otherwise, an error or
- * work under way, else, while an update is ready and no recording runs or
- * is saved, the update's notice, else, while the service cannot be
- * reached, the offline notice; or none. The refusal comes after the
+ * update, else what the app has just said, else the failed captures'
+ * notice while any capture has failed, else what the app said earlier,
+ * else, while an update is ready and no recording runs or is saved, the
+ * update's notice, else, while the service cannot be reached, the offline
+ * notice; or none. What the app says is what the screen does not show
+ * otherwise, an error or work under way. The refusal comes after the
  * receipt, which lasts only the Undo window and answers what was just
  * done, and before the rest: the update it asks for is what lets the list,
  * the labels and Discard work again, and captures failed or queued stay
- * through it. */
+ * through it. A failed capture waits until Retry or Discard, which may be
+ * days, so what was just said comes before it, to be seen at all, and
+ * gives way to it once it is no longer just said (KIT_JUST_SAID): however
+ * much the app says, the failed notice is back a few seconds after the
+ * last of it. */
 enum { NO_NOTICE, RECEIPT, REFUSED, FAILED, SAID, UPDATE, OFFLINE };
 
 static uint32_t notice_kind(void) {
-    return has(KIT_UNDO) ? RECEIPT : has(KIT_REFUSED) ? REFUSED : failed_count() > 0 ? FAILED
-           : S->status.length > 0 ? SAID
+    bool said = S->status.length > 0;
+    return has(KIT_UNDO) ? RECEIPT : has(KIT_REFUSED) ? REFUSED : said && has(KIT_JUST_SAID) ? SAID
+           : failed_count() > 0 ? FAILED : said ? SAID
            : has(KIT_UPDATE) && !has(KIT_RECORDING | KIT_SAVING) ? UPDATE
            : has(KIT_OFFLINE) ? OFFLINE : NO_NOTICE;
 }

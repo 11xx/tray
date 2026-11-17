@@ -23,6 +23,7 @@ export const FLAGS = {
   update: 65536,
   refused: 131072,
   updating: 262144,
+  justSaid: 524288,
 };
 export const MODES = {linked: 1, originals: 2, into: 4, themeLight: 8, themeDark: 16, styleBlack: 32};
 
