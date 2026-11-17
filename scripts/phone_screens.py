@@ -48,6 +48,10 @@ held clock puts it. The screens:
   by day;
 - send-failed: a recording the service refused for the phone's login, at
   the top of the pile, with the notice and Retry;
+- an-error-over-a-failed-note: send-failed, then "Garden" typed into Add's
+  field and refused: the refusal holds the notice over the failed note's;
+- the-failed-notice-back: that refusal no longer just said, the notice with
+  Retry back over it;
 - a-failed-note-opened: a note of text and two photos the service refused
   as too large, opened, scrolled to its foot: why it failed, Discard and
   Close;
@@ -926,6 +930,27 @@ def send_failed(s):
     s.wait(f"!!{control('Retry')}", what="Retry", timeout=10)
 
 
+def refuse_a_label_over_a_failed_note(s):
+    """send-failed, then Add's field refusing "Garden" as already a label."""
+    send_failed(s)
+    open_hint_field(s, "Garden")
+    s.evaluate(
+        f"{HINT_FIELD}.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter'}}))"
+    )
+    s.wait(f"!{control('Retry')}", what="the refusal over the failed note")
+
+
+def an_error_over_a_failed_note(s):
+    refuse_a_label_over_a_failed_note(s)
+
+
+def the_failed_notice_back(s):
+    refuse_a_label_over_a_failed_note(s)
+    # The page's timers run on the browser's own clock: the refusal is just
+    # said for 8 s.
+    s.wait(f"!!{control('Retry')}", what="Retry back", timeout=15)
+
+
 REFUSED = "Plot plan for the spring beds, with the photos from the walk"
 
 
@@ -1377,6 +1402,10 @@ SCREENS = [
     Design("an-empty-tray-handled-off", an_empty_tray_handled_off),
     Design("an-empty-tray-handled-on", an_empty_tray_handled_on),
     Design("send-failed", send_failed, {"undo_seconds": 2}),
+    Design(
+        "an-error-over-a-failed-note", an_error_over_a_failed_note, {"undo_seconds": 2}
+    ),
+    Design("the-failed-notice-back", the_failed_notice_back, {"undo_seconds": 2}),
     Design("a-failed-note-opened", a_failed_note_opened, {"undo_seconds": 2}),
     Design("offline", offline, {"undo_seconds": 2}),
     Design("transcription-failed", transcription_failed),
