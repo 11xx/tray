@@ -423,7 +423,11 @@ The screen, top to bottom:
   opens, with a red edge: its text, its recordings by their labels and its photos, as the
   phone holds them, then what it holds, its hint and "failed", and why it failed,
   as a sentence such as "The note is too large for the service.", with **Discard** at the
-  left of its foot row, which takes it out of the queue, and **Close** at the right.
+  left of its foot row and **Close** at the right. Discard takes the note out of the queue
+  at once, without asking: the notice above the dock then says "Note discarded" over what
+  it held, such as "0:07, 2 photos, for arc", and offers Undo, which puts it back in the
+  queue as it was, failed and in its place. Until Undo goes only the open app holds the
+  note, so nothing uploads it, and a reload or a closed app leaves it discarded.
 - The notes: the 20 newest open notes under the day they arrived ("Today", "Yesterday", or
   the date). An open note is a white slip with a yellow edge; an archived, filed, done or
   discarded one lies flat on the page with an amber, green or grey edge and a rule along

@@ -31,9 +31,11 @@
 //
 // A failed capture opens as a recent row does, one note open at a time:
 // its text, its recordings and its photos as the phone holds them, why it
-// failed, and Discard, which takes it out of the queue. The notice above
-// the dock offers Retry while any failed capture may yet go (upload.js's
-// curable), and else says to open them to discard them.
+// failed, and Discard, which takes it out of the queue at once, with Undo.
+// For the Undo window the page alone holds it, its parts included, so no
+// upload sends it, and a page closed meanwhile leaves it discarded. The
+// notice above the dock offers Retry while any failed capture may yet go
+// (upload.js's curable), and else says to open them to discard them.
 //
 // This device discards and restores its own notes alone: an opened row
 // offers Discard when its note is open and this device sent it, and
@@ -57,8 +59,10 @@
 // about stays as it is. Either way the composer gets back only what the
 // service no longer keeps open: its text after the composer's, and its
 // parts after the composer's, as anything joins it. Undoing a Discard
-// restores the note, undoing an Archive unarchives it, and undoing Discard
-// draft gives the composer the draft back, after anything it holds.
+// restores the note, or puts a failed capture back in the queue as it was,
+// failed and in its place; undoing an Archive unarchives it, and undoing
+// Discard draft gives the composer the draft back, after anything it
+// holds.
 //
 // Link says where recordings go: into the note being written, or each a
 // note of its own. A person sets it by hand; besides, as the composer comes
@@ -206,7 +210,8 @@ const app = {
   device: null,
   // What Undo would undo while the receipt offers it: {kind: "capture",
   // what, id, content: {text, hint, parts}}, WHAT "Note" or "Recording", or
-  // {kind: "draft", content}, a draft discarded, or
+  // {kind: "draft", content}, a draft discarded, or {kind: "entry", entry},
+  // a failed capture discarded, as the queue stored it, or
   // {kind: "discard" or "archive", id, item}, or {kind: "hint", name, place}, a label
   // removed from PLACE in the row, with the receipt's title and meta, and
   // at, when it was offered.
@@ -1353,6 +1358,12 @@ async function undo() {
       say("The draft is back");
       return;
     }
+    if (offered.kind === "entry") {
+      await queue.putBack(offered.entry);
+      await renderQueue();
+      say("The note is back in the queue");
+      return;
+    }
     const outcome = await undoCapture(offered);
     if (outcome === "returned") {
       say("The note is back in the composer");
@@ -1392,6 +1403,23 @@ async function discardNote(row) {
   const item = await changeRow(row, "discard", ["discard"], "Discarding",
                                {state: "discarded", discarded_by: app.device});
   if (item) offerUndo("Note discarded", "", {kind: "discard", id: item.id, item});
+}
+
+// Takes the failed queue ENTRY out of the queue and offers Undo, which
+// puts it back as it was.
+async function discardEntry(entry) {
+  let held;
+  try {
+    held = await queue.take(entry.id);
+  } catch (error) {
+    say(`Could not discard: ${error.message}`, "error");
+    return;
+  }
+  // The receipt shows over a queue without the entry.
+  app.entries = app.entries.filter((kept) => kept.id !== entry.id);
+  app.entry = null;
+  if (held) offerUndo("Note discarded", receiptMeta(entry.parts, entry.hint), {kind: "entry", entry: held});
+  await renderQueue();
 }
 
 async function restoreNote(row) {
@@ -1919,11 +1947,7 @@ async function act(action, first, held = 0) {
       await upload();
       break;
     case DISCARD:
-      if (entry) {
-        await queue.remove(entry.id);
-        announce("Note discarded");
-        await renderQueue();
-      }
+      if (entry) await discardEntry(entry);
       break;
     case ENTRY:
       toggleEntry(row);

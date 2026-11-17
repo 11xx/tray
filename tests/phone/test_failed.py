@@ -1,13 +1,15 @@
 """Failed captures: which of them Retry can send, why each failed in the
-app's voice, the notice that offers Retry or says they cannot be sent, and
-the failed slip that opens like a note with Discard, under node with stub
-imports and in the page against the real service."""
+app's voice, the notice that offers Retry or says they cannot be sent, the
+failed slip that opens like a note with Discard, and Discard's Undo, under
+node with stub imports and in the page against the real service."""
 
 import json
 import re
 import subprocess
 from pathlib import Path
 
+import pytest
+from conftest import control
 from test_kit import WIDTH, inside, node_named, run, state, texts_in
 
 PHONE = Path(__file__).parents[2] / "src" / "tray" / "phone"
@@ -315,3 +317,107 @@ def test_a_note_the_store_cannot_take_yet_waits_and_goes_once_it_can(phone):
         what="the queue emptied",
     )
     assert sorted(item.body for item in p.items()) == ["buy oat milk", "held"]
+
+
+OLDER, NEWER = "20261108T120000Z-aaaa", "20261108T130000Z-bbbb"
+
+# Queues two notes the service refused for the phone's login, each a
+# three-second recording and a photo for arc, written to the store as the
+# uploader leaves them, so no upload ever sees them ready.
+SEED_FAILED = """
+import('/queue.js').then(async (q) => {
+  const canvas = new OffscreenCanvas(64, 48);
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#c84';
+  pen.fillRect(0, 0, 64, 48);
+  const image = await canvas.convertToBlob({type: 'image/jpeg'});
+  const audio = new Blob([crypto.getRandomValues(new Uint8Array(4096))], {type: q.VOICE_TYPE});
+  const device = await q.device();
+  const parts = [
+    {kind: 'audio', type: q.VOICE_TYPE, blob: audio, sha256: await q.sha256(audio), size: audio.size,
+     duration: 3},
+    {kind: 'image', type: 'image/jpeg', blob: image, sha256: await q.sha256(image), size: image.size,
+     width: 64, height: 48},
+  ];
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('tray');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const tx = db.transaction('entries', 'readwrite');
+  for (const [id, text, created] of NOTES) {
+    tx.objectStore('entries').add({id, text, hint: 'arc', created, device, parts, state: 'refused',
+                                   status: 403, error: 'a login from allowed_logins is required'});
+  }
+  await new Promise((resolve) => { tx.oncomplete = resolve; });
+  db.close();
+  new BroadcastChannel('tray').postMessage({type: 'queue'});
+})
+""".replace(
+    "NOTES",
+    json.dumps(
+        [
+            [OLDER, "the older failed note", "2026-11-08T12:00:00Z"],
+            [NEWER, "the newer failed note", "2026-11-08T13:00:00Z"],
+        ]
+    ),
+)
+
+# The queue's entries in order, every field as stored, each part's blob
+# read back as its bytes' digest, length and type.
+HELD = """
+import('/queue.js').then(async (q) => Promise.all((await q.list()).map(async (e) => ({
+  ...e,
+  parts: await Promise.all(e.parts.map(async ({blob, ...part}) => ({
+    ...part, bytes: await q.sha256(blob), length: blob.size, mime: blob.type}))),
+}))))
+"""
+STATUS = "document.getElementById('status').textContent"
+
+
+def discard(p, name):
+    p.press(name)
+    p.press("Discard this note")
+    p.browser.wait_for(f"!!{control('Undo')}", what="the receipt")
+
+
+@pytest.mark.long
+def test_undo_puts_a_discarded_failed_note_back_as_it_was(phone):
+    """Discard on an opened failed note takes it out of the queue at once,
+    and the receipt says "Note discarded" over what it held, with Undo;
+    Undo puts it back as it was stored: its text, hint, ID and device, its
+    parts' bytes and order, its refusal and its place before the newer
+    note. A page reloaded within the Undo window finds the note discarded
+    and no Undo, and a note left for the window to pass stays out of the
+    queue; neither ever goes to the service. Rejects a Discard with no
+    Undo, an Undo that loses a part or the failure, or retries the note,
+    and a held note that outlives its window or a reload."""
+    p = phone(undo_seconds=3)
+    p.open()
+    p.browser.evaluate(SEED_FAILED)
+    p.browser.wait_for(f"!!{control('Retry')}", what="the failed notes")
+    before = p.browser.evaluate(HELD)
+    assert [e["id"] for e in before] == [OLDER, NEWER]
+    assert [len(e["parts"]) for e in before] == [2, 2]
+
+    discard(p, "the older failed note")
+    assert p.browser.evaluate(STATUS) == "Note discarded. 0:03, 1 photo, for arc"
+    assert [e["id"] for e in p.browser.evaluate(HELD)] == [NEWER]
+    p.press("Undo")
+    p.browser.wait_for(
+        f"{STATUS} === 'The note is back in the queue'", what="the note back"
+    )
+    assert p.browser.evaluate(HELD) == before
+    p.browser.wait_for(f"!!{control('Retry')}", what="the failed notes again")
+
+    discard(p, "the older failed note")
+    p.browser.reload()
+    assert [e["id"] for e in p.browser.evaluate(HELD)] == [NEWER]
+    assert not p.browser.evaluate(f"!!{control('Undo')}")
+
+    discard(p, "the newer failed note")
+    p.browser.wait_for(f"!{control('Undo')}", timeout=10, what="the window to pass")
+    assert p.browser.evaluate(HELD) == []
+    assert not p.browser.evaluate(f"!!{control('Retry')}")
+    assert not p.proxy.puts_to(OLDER) and not p.proxy.puts_to(NEWER)
+    assert p.items() == []

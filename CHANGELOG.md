@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- On the phone, Discard on an opened failed note offers Undo, as every other Discard does:
+  the receipt says "Note discarded" over what the note held, and Undo puts it back in the
+  queue as it was, its photos and recordings, why it failed and its place.
 - On the phone, the note box's foot offers Discard draft, a bin after Camera, while the
   composer holds anything and no recording runs. It empties the draft in one tap, its text
   and every photo and recording, and the receipt says "Draft discarded" with Undo, which

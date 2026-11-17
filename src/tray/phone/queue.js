@@ -137,6 +137,29 @@ export async function remove(id) {
   changed();
 }
 
+/** Takes the entry ID out of the queue, as remove() does, and answers it
+ *  as it was stored, its parts' blobs included, or null when it was not
+ *  queued. putBack() gives it back. */
+export async function take(id) {
+  const taken = await transact([ENTRIES, CHUNKS], "readwrite", async (entries, chunks) => {
+    const entry = await done(entries.get(id));
+    entries.delete(id);
+    chunks.delete(chunkRange(id));
+    return entry ?? null;
+  });
+  changed();
+  return taken;
+}
+
+/** Puts ENTRY, as take() answered it, back in the queue as it was: its
+ *  state, why it failed, and its place, the queue being in ID order. */
+export async function putBack(entry) {
+  await transact([ENTRIES], "readwrite", (entries) => {
+    entries.add(entry);
+  });
+  changed();
+}
+
 /** Applies CHANGES to the entry ID, if it is still queued. */
 export async function update(id, changes) {
   await transact([ENTRIES], "readwrite", async (entries) => {
