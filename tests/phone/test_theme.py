@@ -83,6 +83,8 @@ PAIRS = [
     ("quiet", "paper", LARGE),  # icons, outlines, a segment ring, a discarded edge
     ("quiet", "slip", LARGE),  # outlines and a discarded edge on a slip
     ("amber", "paper", LARGE),  # a queue entry's problem edge
+    ("copper", "paper", LARGE),  # an archived edge, lying flat
+    ("copper", "slip", LARGE),  # an archived note opened
     ("on-tally", "tally", LARGE),  # the meter and the hold's fuse
     ("focus", "paper", LARGE),  # the focus ring
     ("focus", "slip", LARGE),

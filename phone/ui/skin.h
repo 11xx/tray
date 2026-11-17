@@ -11,7 +11,10 @@
  * Black is dark on a black page: its row is dark's with paper #000000, for
  * screens whose black pixels are off. Key, the keyline beside a canary
  * edge, is clear in dark and black, where canary holds its own on a slip,
- * so only light draws it. */
+ * so only light draws it. Copper, an archived note's edge, is amber in
+ * light, which already lies well below canary; in dark and black, where
+ * amber is nearly as light as canary, it is a deeper amber, so an open
+ * edge and an archived one differ in lightness as well as hue. */
 
 #ifndef SKIN_H
 #define SKIN_H
@@ -86,18 +89,19 @@ static const uint32_t ROWS[APPEARANCES][KIT_COLORS] = {
         [KIT_STEEL] = 0x1d6a51ff, [KIT_ON_STEEL] = 0xffffffff, [KIT_TALLY] = 0xc3301fff, [KIT_ON_TALLY] = 0xffffffff,
         [KIT_AMBER] = 0x8a5300ff, [KIT_CANARY] = 0xe9c62eff, [KIT_RULE] = 0xcdd7d1ff,   [KIT_FOCUS] = 0x15241dff,
         [KIT_SELECTION] = 0x1d6a5138, [KIT_ON_AMBER] = 0xffffffff, [KIT_KEY] = 0x15241dff,
+        [KIT_COPPER] = 0x8a5300ff,
     },
     [DARK] = {
         [KIT_PAPER] = 0x0f1a16ff, [KIT_SLIP] = 0x1c2c25ff,  [KIT_INK] = 0xe4eee8ff,    [KIT_QUIET] = 0xa1b5abff,
         [KIT_STEEL] = 0x7ccba8ff, [KIT_ON_STEEL] = 0x0e1f18ff, [KIT_TALLY] = 0xff7a68ff, [KIT_ON_TALLY] = 0x2a0b06ff,
         [KIT_AMBER] = 0xedb85aff, [KIT_CANARY] = 0xe2c447ff, [KIT_RULE] = 0x31443bff,   [KIT_FOCUS] = 0xf2d34aff,
-        [KIT_SELECTION] = 0x7ccba82e, [KIT_ON_AMBER] = 0x241600ff,
+        [KIT_SELECTION] = 0x7ccba82e, [KIT_ON_AMBER] = 0x241600ff, [KIT_COPPER] = 0xc2741fff,
     },
     [BLACK] = {
         [KIT_PAPER] = 0x000000ff, [KIT_SLIP] = 0x1c2c25ff,  [KIT_INK] = 0xe4eee8ff,    [KIT_QUIET] = 0xa1b5abff,
         [KIT_STEEL] = 0x7ccba8ff, [KIT_ON_STEEL] = 0x0e1f18ff, [KIT_TALLY] = 0xff7a68ff, [KIT_ON_TALLY] = 0x2a0b06ff,
         [KIT_AMBER] = 0xedb85aff, [KIT_CANARY] = 0xe2c447ff, [KIT_RULE] = 0x31443bff,   [KIT_FOCUS] = 0xf2d34aff,
-        [KIT_SELECTION] = 0x7ccba82e, [KIT_ON_AMBER] = 0x241600ff,
+        [KIT_SELECTION] = 0x7ccba82e, [KIT_ON_AMBER] = 0x241600ff, [KIT_COPPER] = 0xc2741fff,
     },
 };
 

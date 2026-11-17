@@ -4,6 +4,8 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- On the phone in dark and black, an archived note's edge is a deeper amber, darker than an
+  open note's yellow, so the two tell apart at a glance down the list under Handled.
 - On the phone, Discard on an opened failed note offers Undo, as every other Discard does:
   the receipt says "Note discarded" over what the note held, and Undo puts it back in the
   queue as it was, its photos and recordings, why it failed and its place.

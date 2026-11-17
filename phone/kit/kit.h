@@ -349,6 +349,7 @@ enum kit_color {
     KIT_AMBER, KIT_CANARY, KIT_RULE, KIT_FOCUS,
     KIT_SELECTION, /* translucent, over selected text, which shows through it */
     KIT_ON_AMBER, KIT_KEY, /* the keyline beside a canary edge, clear where it is not drawn */
+    KIT_COPPER, /* an archived note's edge: amber's darker kin, apart from canary */
     KIT_COLORS
 };
 

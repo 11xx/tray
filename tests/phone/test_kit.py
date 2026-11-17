@@ -822,6 +822,7 @@ def palettes(node):
         "selection",
         "on-amber",
         "key",
+        "copper",
     ]
     records = run(
         node,

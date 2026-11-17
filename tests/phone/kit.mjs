@@ -31,7 +31,7 @@ const { readFrame, readHeader, readLines } = await import(join(phone, "draw.js")
 const { readTree } = await import(join(phone, "tree.js"));
 
 const [wasm] = process.argv.slice(2);
-const COLORS = 15; // kit.h's KIT_COLORS
+const COLORS = 16; // kit.h's KIT_COLORS
 const program = JSON.parse(readFileSync(0, "utf8"));
 const decoder = new TextDecoder();
 let memory = null;

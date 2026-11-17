@@ -979,14 +979,14 @@ static void waiting(void) {
     }
 }
 
-/* A state's edge: canary while open, amber while archived, set aside,
+/* A state's edge: canary while open, copper while archived, set aside,
  * quiet once discarded and steel once filed or done. */
 static uint32_t state_mark(Clay_String st) {
     if (st.length == 4 && __builtin_memcmp(st.chars, "open", 4) == 0) {
         return KIT_CANARY;
     }
     if (st.length == 8 && __builtin_memcmp(st.chars, "archived", 8) == 0) {
-        return KIT_AMBER;
+        return KIT_COPPER;
     }
     if (st.length == 9 && __builtin_memcmp(st.chars, "discarded", 9) == 0) {
         return KIT_QUIET;
