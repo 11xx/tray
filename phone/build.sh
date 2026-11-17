@@ -36,9 +36,15 @@ esac
 
 exports=(kit_state kit_layout kit_dock kit_tree kit_sections kit_field_rect kit_lines kit_field_content
          kit_activate kit_action kit_press kit_level kit_wake kit_palette kit_error)
-cflags=(--target=wasm32 -nostdlib -ffreestanding -Os -mbulk-memory -std=c11
-        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
-        -fno-ident -ffile-prefix-map="$here"=phone -I "$here/kit")
+# The language flags live in compile_flags.txt, one to a line, which clangd
+# reads too, so an editor checks the sources as they are built; its include
+# paths are relative to this directory.
+cflags=()
+while IFS= read -r flag; do
+  [[ "$flag" == -I* ]] && flag="-I$here/${flag#-I}"
+  cflags+=("$flag")
+done <"$here/compile_flags.txt"
+cflags+=(-Os -fno-ident -ffile-prefix-map="$here"=phone)
 link=(--no-entry --strip-all --export-memory -z stack-size=262144)
 for name in "${exports[@]}"; do link+=("--export=$name"); done
 

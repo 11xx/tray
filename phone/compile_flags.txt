@@ -1,0 +1,10 @@
+--target=wasm32
+-nostdlib
+-ffreestanding
+-std=c11
+-mbulk-memory
+-Wall
+-Wextra
+-Wno-unused-parameter
+-Wno-missing-field-initializers
+-Ikit
