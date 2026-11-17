@@ -1,12 +1,14 @@
 """What update_stable.py and update_dev.py share: running a step, where a
 copy of the service answers, and waiting until it answers with a build.
 
-A copy names its build in GET /settings's `version`. The request goes
-straight to loopback with the first of the copy's `allowed_logins`, as
-`tailscale serve` would send it.
+A copy names its build in GET /settings's `version`: the version `tray
+--version` prints, and after a .dirty one a digest of the app's files. The
+request goes straight to loopback with the first of the copy's
+`allowed_logins`, as `tailscale serve` would send it.
 """
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -56,9 +58,21 @@ def settings_request(config_json):
     )
 
 
+def builds(seen, version):
+    """Whether seen, the build a copy names, is one of version: the version
+    itself, or a .dirty one with the app's digest after it."""
+    if seen == version:
+        return True
+    return (
+        version.endswith(".dirty")
+        and isinstance(seen, str)
+        and re.fullmatch(re.escape(version) + r"\.[0-9a-f]{12}", seen) is not None
+    )
+
+
 def answered_build(request, version, timeout):
-    """Wait up to timeout seconds for the copy to name version; the last
-    build it named, or None when it never answered."""
+    """Wait up to timeout seconds for the copy to name a build of version;
+    the last build it named, or None when it never answered."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout
     seen = None
@@ -68,6 +82,6 @@ def answered_build(request, version, timeout):
                 seen = json.load(answer).get("version")
         except (OSError, ValueError):
             pass
-        if seen == version or time.monotonic() >= deadline:
+        if builds(seen, version) or time.monotonic() >= deadline:
             return seen
         time.sleep(0.25)

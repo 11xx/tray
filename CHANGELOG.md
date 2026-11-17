@@ -4,6 +4,11 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- A development copy run from a checkout with uncommitted changes names a build of its own
+  for each state of the phone app's files, so `scripts/update_dev.py` after another edit
+  reaches an open app as an update; Settings shows the build's digest by its first 7 hex
+  digits after `.dirty`. A deploy of other uncommitted edits could leave an open app on the
+  first deploy's files.
 - In Emacs, `RET` or `f` on a photo in a note's read view opens it in a buffer of its own,
   standing as the read view shows it, where `+` and `-` zoom, `0` fits it to the window,
   `f` visits the raw file, `w` copies its name and `q` closes it. A photo opened from the

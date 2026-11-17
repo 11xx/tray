@@ -1,10 +1,12 @@
 """Resolve checkout identity or the identity frozen into a distribution."""
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tomllib
+from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from email.parser import Parser
 from functools import cache
@@ -14,6 +16,11 @@ _RELEASE = r"[1-9][0-9]{3}\.[1-9][0-9]?\.[1-9][0-9]?(?:\.[1-9][0-9]*)?"
 _VERSION = re.compile(
     rf"({_RELEASE})(?:a0\.dev(0|[1-9][0-9]*)\+g([0-9a-f]{{40}}|[0-9a-f]{{64}})(\.dirty)?)?"
 )
+# A .dirty version stands for every state of its tree, so the build the
+# service names to the phone app follows it with a digest of the app's files
+# (app_build), this many hex digits long.
+_APP_DIGITS = 12
+_BUILD = re.compile(rf"{_VERSION.pattern}(?:(?<=\.dirty)\.[0-9a-f]{{{_APP_DIGITS}}})?")
 _FROZEN = "_build_version.json"
 
 
@@ -33,17 +40,31 @@ def _release(value: str) -> tuple[int, ...]:
 
 
 def build_order(value: str) -> tuple[int, ...]:
-    """A key that orders tray versions as PEP 440 does: by release, then a
-    development build of a release before the release itself, then by its
-    count. The commit and .dirty do not count. A value that is not a tray
-    version raises VersionError."""
-    match = _VERSION.fullmatch(value)
+    """A key that orders tray versions and the builds app_build names as PEP
+    440 does: by release, then a development build of a release before the
+    release itself, then by its count. The commit, .dirty and the app's
+    digest do not count. A value that is neither raises VersionError."""
+    match = _BUILD.fullmatch(value)
     if not match:
         raise VersionError(f"Invalid tray version: {value!r}")
     development = match[2]
     if development is None:
         return (*_release(match[1]), 1, 0)
     return (*_release(match[1]), 0, int(development))
+
+
+def app_build(value: str, files: Iterable[tuple[str, bytes]]) -> str:
+    """The build a service of tray version value names to the phone app whose
+    files it serves, each a path and its bytes: the version itself, and
+    after a .dirty one, a digest of the files in path order, so that each
+    state of a tree with uncommitted changes is a build of its own."""
+    if not value.endswith(".dirty"):
+        return value
+    digest = hashlib.sha256()
+    for path, data in sorted(files):
+        digest.update(f"{path}\0{len(data)}\0".encode())
+        digest.update(data)
+    return f"{value}.{digest.hexdigest()[:_APP_DIGITS]}"
 
 
 def _git(root: Path, *args: str) -> str:

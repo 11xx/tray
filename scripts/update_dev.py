@@ -5,8 +5,8 @@
 
 It rebuilds the screen module (phone/build.sh), syncs the checkout's
 environment (uv sync), restarts tray-dev.service and nothing else, and is
-done when the copy's GET /settings names the checkout's build, the version
-the checkout's `.venv/bin/tray --version` prints. --config is the
+done when the copy's GET /settings names a build of the version the
+checkout's `.venv/bin/tray --version` prints (copies.builds). --config is the
 configuration tray-dev.service runs with, by default
 $XDG_CONFIG_HOME/tray/dev.toml.
 """
@@ -16,7 +16,7 @@ import os
 import sys
 from pathlib import Path
 
-from copies import Stop, answered_build, run, say, settings_request
+from copies import Stop, answered_build, builds, run, say, settings_request
 
 ROOT = Path(__file__).resolve().parents[1]
 UNIT = "tray-dev.service"
@@ -53,7 +53,7 @@ def main():
         )
         run("systemctl", "--user", "restart", UNIT)
         seen = answered_build(request, version, args.timeout)
-        if seen != version:
+        if not builds(seen, version):
             raise Stop(
                 f"{UNIT} answered with {seen or 'nothing'}, not {version}, within "
                 f"{args.timeout:g} s; see journalctl --user -u {UNIT}"
@@ -61,7 +61,7 @@ def main():
     except Stop as stop:
         say("update_dev", str(stop))
         sys.exit(1)
-    say("update_dev", f"{UNIT} runs {version}")
+    say("update_dev", f"{UNIT} runs {seen}")
 
 
 if __name__ == "__main__":

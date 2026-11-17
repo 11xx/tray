@@ -18,7 +18,10 @@ from tray.store import Store
 SERVICE = "2026.11.12a0.dev5+g" + "5" * 40
 MIN = "2026.11.11"
 OLDER = ["2026.11.10", "2026.11.11a0.dev7+g" + "7" * 40, "2026.11.10.3"]
-TAKEN = [MIN, "2026.11.11.1", "2026.11.12a0.dev2+g" + "2" * 40 + ".dirty", SERVICE]
+DIRTY = "2026.11.12a0.dev2+g" + "2" * 40 + ".dirty"
+# A .dirty build of the app names a digest of its files after the version,
+# here one of digits alone with a leading zero.
+TAKEN = [MIN, "2026.11.11.1", DIRTY, DIRTY + ".012345678901", SERVICE]
 DEVICE = "d" * 32
 REFUSED = {
     "schema": "tray-client-refused/1",
@@ -105,10 +108,11 @@ def test_an_older_build_is_refused_on_each_gated_route_with_a_typed_answer(gate)
     build, one that is not a tray version, or two builds is 426 with a
     tray-client-refused/1 answer naming min_client and the service's
     version, and changes nothing; the same requests naming min_client
-    itself, a newer build, one that differs only by .dirty, or no build at
-    all are answered. Rejects a gate that compares builds as text, one
-    that leaves a route open, one that refuses scripts that name no build,
-    and an untyped refusal."""
+    itself, a newer build, one that differs only by .dirty or by .dirty and
+    the digest of its files, or no build at all are answered. Rejects a
+    gate that compares builds as text, one that leaves a route open, one
+    that refuses scripts that name no build or a .dirty app the build of
+    its files, and an untyped refusal."""
     port = gate(MIN)
     for client in [*OLDER, "not a version"]:
         for route in gated():

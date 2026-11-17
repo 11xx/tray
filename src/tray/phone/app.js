@@ -409,9 +409,10 @@ function offerOf(item) {
 }
 
 // The app's version as Settings shows it, the build this page runs: a
-// build's commit by its first 7 hex digits, so the version fits its row on
-// the narrowest screen.
-const shownVersion = (version) => version.replace(/\+g([0-9a-f]{7})[0-9a-f]+/, "+g$1");
+// build's commit, and the digest of its files after .dirty, by their first
+// 7 hex digits, so the version fits its row on the narrowest screen.
+const shownVersion = (version) =>
+  version.replace(/\+g([0-9a-f]{7})[0-9a-f]+/, "+g$1").replace(/(\.dirty\.[0-9a-f]{7})[0-9a-f]+$/, "$1");
 
 function view() {
   const {hints, bitrate} = app.settings;

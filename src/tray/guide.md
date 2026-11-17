@@ -258,14 +258,14 @@ nothing is. The service takes every note schema it can read from any build.
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
   `tray-phone-settings/5`: `bitrate`, `undo_seconds` and `discard_hold_ms`, `version`, the
-  service's version, `instance_label` when the configuration sets it, and the hint labels
+  build the service runs, `instance_label` when the configuration sets it, and the hint labels
   as `hints` and again as `destinations`, for a copy of the app that reads them by that
   name.
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`. Each
-  answer names the service's version in a `Tray-Version` header, and the service writes it
-  into `index.html` and `sw.js` as it serves them, so each build's service worker differs
-  from every other's. It writes the app's name, "Tray" with `instance_label` after it when
+  answer names the build the service runs in a `Tray-Version` header, and the service
+  writes it into `index.html` and `sw.js` as it serves them, so each build's service worker
+  differs from every other's. It writes the app's name, "Tray" with `instance_label` after it when
   set, into `index.html`'s title and `manifest.webmanifest` the same way.
 
 A 4xx refuses the request: what it sends, or who sends it. A fault of the service's own is
@@ -358,7 +358,9 @@ names the build they installed; `--timeout SECONDS` bounds the wait (60).
 - `scripts/update_dev.py [--config PATH]` brings the development copy to the checkout as
   it stands: it rebuilds the screen module (`phone/build.sh`), syncs the checkout's
   environment (`uv sync --locked`), restarts `tray-dev.service` and nothing else, and waits
-  for the build `.venv/bin/tray --version` names. `--config` defaults to
+  for a build of the version `.venv/bin/tray --version` names: that version, with the digest
+  of the app's files after it when the checkout has uncommitted changes (see Versions), so
+  each deploy of other uncommitted changes reaches an open app. `--config` defaults to
   `$XDG_CONFIG_HOME/tray/dev.toml`.
 - `scripts/update_stable.py REVISION [--config PATH]` brings the stable copy to a commit or
   a tag, stopping with a message at the first step that fails:
@@ -837,12 +839,20 @@ development build before the release it leads to, and development builds by `N`;
 commit and `.dirty` do not count. Schema versions, such as `tray-item/3`, are counted apart
 and do not follow releases.
 
+The build the service names to the phone app, in `Tray-Version`, `GET /settings` and
+`GET /events`, is its version, and after a `.dirty` version a dot and the first 12 hex digits
+of a SHA-256 over the app's files: each one's path and bytes, in path order. A `.dirty`
+version names every state of its tree, so this gives each state of the app a build of its
+own, and a deploy of other uncommitted changes reaches an open app as an update. The same
+files give the same build across restarts. Builds order as their versions do; the digest
+does not count.
+
 The version is derived from Git at build time and frozen into each wheel and sdist, which
 report it without Git. Every surface shows it:
 
 - `tray --version`.
 - The phone app, at the foot of Settings: the build it runs, which the service writes into
-  its page.
+  its page, with its commit and any digest of its files shortened to 7 hex digits.
 - `emacs/tray.el`'s `Version:` header, the latest release, and `tray-version` in Emacs.
 - `CHANGELOG.md`'s top heading, at a release.
 

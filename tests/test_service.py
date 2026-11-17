@@ -17,9 +17,9 @@ from pathlib import Path
 import pytest
 from notes import AUDIO, digest, png
 
-from tray._version import version
+from tray._version import app_build, build_order, version
 from tray.config import defaults
-from tray.service import Server, default_static_dir
+from tray.service import Server, app_files, default_static_dir
 from tray.store import Store
 
 LOGIN = "user@example.com"
@@ -521,7 +521,7 @@ def test_recent_items_are_newest_first_without_text_or_paths(service, tmp_path):
 def test_settings_give_the_phone_its_bitrate_and_hints(service):
     """GET /settings answers the configured bitrate, the hint labels, as
     hints and as destinations, Undo window and hold to discard, and the
-    service's version, never cached, and only to an allowed login. Rejects a
+    service's build, never cached, and only to an allowed login. Rejects a
     phone that records at a rate of its own, offers hints the service does
     not hold, times Undo and the hold by constants of its own, or cannot
     tell which tray serves it."""
@@ -543,7 +543,7 @@ def test_settings_give_the_phone_its_bitrate_and_hints(service):
         "destinations": ["arc", "été"],
         "undo_seconds": 5,
         "discard_hold_ms": 2000,
-        "version": version(),
+        "version": app_build(version(), app_files(PHONE)),
     }
     assert request(port, "GET", "/settings", login=None)[0] == 403
     _, plain, _ = service()
@@ -712,6 +712,78 @@ def test_every_app_file_names_the_version_and_the_page_and_worker_hold_it(
             server.server_close()
     for path in ("/", "/sw.js", "/app.js"):
         assert tags[builds[0], path] != tags[builds[1], path], path
+
+
+def test_a_dirty_version_names_each_state_of_the_app_a_build_of_its_own(tmp_path):
+    """A service whose version is .dirty names a build of the app's files:
+    the version and a digest of them, in Tray-Version, the page, the worker,
+    GET /settings and /events. Two trees that differ in any served file,
+    stamped or not, nested too and of the same length, are two builds; the same tree named
+    again is the same build, ordered as the version; a hidden file is not
+    served and counts for nothing; and a clean version is the build as it
+    is. Rejects one build for every state of a tree with uncommitted
+    changes, so that a deploy of another edit never reaches an open app,
+    and a build that changes with nothing the app serves."""
+    dirty = "2026.11.10a0.dev3+g" + "a" * 40 + ".dirty"
+    static = tmp_path / "static"
+    (static / "fonts").mkdir(parents=True)
+    (static / "index.html").write_text(
+        '<meta name="tray-version" content="__TRAY_VERSION__">'
+    )
+    (static / "sw.js").write_text('const VERSION = "__TRAY_VERSION__"; // 1')
+    (static / "app.js").write_text("first edit")
+    (static / "fonts" / "face.woff2").write_bytes(b"face")
+    config = {**defaults(), "hints": []}
+
+    def named(version):
+        server = Server(
+            ("127.0.0.1", 0),
+            Store(tmp_path / "data"),
+            [LOGIN],
+            static_dir=static,
+            log=lambda line: None,
+            config=config,
+            version=version,
+        )
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        try:
+            port = server.server_address[1]
+            build = request(port, "GET", "/app.js")[1]["Tray-Version"]
+            assert request(port, "GET", "/")[2].decode() == (
+                f'<meta name="tray-version" content="{build}">'
+            )
+            assert (
+                f'const VERSION = "{build}";'
+                in request(port, "GET", "/sw.js")[2].decode()
+            )
+            assert json.loads(request(port, "GET", "/settings")[2])["version"] == build
+            stream = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            stream.request("GET", "/events", headers={"Tailscale-User-Login": LOGIN})
+            hello = stream.getresponse().readline().decode()
+            stream.close()
+            assert json.loads(hello.removeprefix("data: "))["version"] == build
+            return build
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    first = named(dirty)
+    assert re.fullmatch(re.escape(dirty) + r"\.[0-9a-f]{12}", first)
+    assert build_order(first) == build_order(dirty)
+    assert named(dirty) == first
+    (static / ".hidden").write_text("not served")
+    assert named(dirty) == first
+    builds = {first}
+    for path, data in (
+        ("app.js", "other edit"),
+        ("fonts/face.woff2", "FACE"),
+        ("sw.js", 'const VERSION = "__TRAY_VERSION__"; // 2'),
+    ):
+        (static / path).write_text(data)
+        builds.add(named(dirty))
+    assert len(builds) == 4
+    clean = "2026.11.10a0.dev3+g" + "a" * 40
+    assert named(clean) == clean
 
 
 def test_static_paths_cannot_escape_or_follow_symlinks(service, tmp_path):

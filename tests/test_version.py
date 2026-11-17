@@ -377,6 +377,40 @@ def test_pep440_orders_same_day_releases_before_the_next_date():
     assert Version("2026.9.9.0") == Version("2026.9.9")
 
 
+def test_an_apps_dirty_build_orders_as_its_version_whatever_its_digest():
+    """The build a .dirty version names to the phone app, the version and 12
+    hex digits of its files' digest, is a PEP 440 version that build_order
+    takes and orders as the version itself, whatever the digits: letters,
+    digits alone or a leading zero. A digest after a clean version, of
+    another length or not hex is no tray build. Rejects a client gate that
+    refuses a development app, or orders it by its digest, and a digest
+    that app_build gives a clean version."""
+    dirty = f"2026.11.10a0.dev9+g{'a' * 40}.dirty"
+    for digest in ("0123456789ab", "000000000000", "999999999999", "abcdefabcdef"):
+        build = f"{dirty}.{digest}"
+        assert _version.build_order(build) == _version.build_order(dirty)
+        assert Version(build) > Version(f"2026.11.10a0.dev8+g{'a' * 40}")
+        assert Version(build) < Version("2026.11.10")
+    files = [("index.html", b"page"), ("app.js", b"code")]
+    built = _version.app_build(dirty, files)
+    assert built.startswith(dirty + ".") and len(built) == len(dirty) + 13
+    assert _version.build_order(built) == _version.build_order(dirty)
+    assert _version.app_build(dirty, reversed(files)) == built
+    clean = f"2026.11.10a0.dev9+g{'a' * 40}"
+    assert _version.app_build(clean, files) == clean
+    assert _version.app_build("2026.11.10", files) == "2026.11.10"
+    for wrong in (
+        f"{clean}.0123456789ab",
+        "2026.11.10.0123456789ab",
+        f"{dirty}.0123456789a",
+        f"{dirty}.0123456789abc",
+        f"{dirty}.0123456789AB",
+        f"{dirty}.dirty",
+    ):
+        with pytest.raises(_version.VersionError):
+            _version.build_order(wrong)
+
+
 def test_cli_and_package_metadata_report_the_derived_version():
     """`tray --version` prints the version derived from where tray runs,
     and the installed package's metadata names the same one. Rejects a

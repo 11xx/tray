@@ -13,11 +13,14 @@ login may name any device.
 The hint labels are one list for every client, kept in the store: GET
 /settings serves it, and POST /hints/add and /hints/remove edit it.
 
-The service names its version, the build it runs, to the phone app: in GET
-/settings, in every /events message, and on every file of the app it serves,
-in the Tray-Version header. It writes the version into the app's page and
-its service worker as it serves them, so each build's worker differs from
-every other's, and the browser installs it as an update. It writes the
+The service names the build it runs to the phone app: in GET /settings, in
+every /events message, and on every file of the app it serves, in the
+Tray-Version header. The build is its version, and after a .dirty one a
+digest of the app's files (app_build), since that version names every
+state of a tree with uncommitted changes. It writes the build into the
+app's page and its service worker as it serves them, so each build's
+worker differs from every other's, and the browser installs it as an
+update. It writes the
 app's name into the page's title and its manifest the same way: Tray, and
 the instance's label after it when the configuration sets one, so a test
 copy installs on the phone under a name of its own.
@@ -57,7 +60,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
 
-from ._version import VersionError, build_order
+from ._version import VersionError, app_build, build_order
 from ._version import version as tray_version
 from .changes import WATCH_PERIOD, Changes
 from .config import defaults
@@ -123,9 +126,9 @@ COMPRESSED = frozenset(
     {".html", ".js", ".mjs", ".css", ".webmanifest", ".svg", ".wasm", ".txt", ".json"}
 )
 STATIC_ALIASES = {"/": "/index.html", "/share": "/index.html"}
-# The header that names the version a file of the app belongs to.
+# The header that names the build a file of the app belongs to.
 VERSION_HEADER = "Tray-Version"
-# The files the service writes its version and the app's name into, in
+# The files the service writes its build and the app's name into, in
 # place of VERSION_MARK and NAME_MARK.
 STAMPED = frozenset({"/index.html", "/sw.js", "/manifest.webmanifest"})
 VERSION_MARK = b"__TRAY_VERSION__"
@@ -138,6 +141,18 @@ STATIC_CACHE = "no-cache"
 
 def default_static_dir():
     return Path(str(files("tray").joinpath("phone")))
+
+
+def app_files(static_dir):
+    """Each file the service serves from static_dir, as its path below it
+    and its bytes: every regular file reached without a symlink or a
+    hidden name."""
+    for directory, folders, names in os.walk(static_dir):
+        folders[:] = [name for name in folders if not name.startswith(".")]
+        for name in names:
+            path = Path(directory, name)
+            if not name.startswith(".") and not path.is_symlink() and path.is_file():
+                yield path.relative_to(static_dir).as_posix(), path.read_bytes()
 
 
 class HTTPError(Exception):
@@ -340,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def admit_client(self):
         """Refuses the request, 426 with a tray-client-refused/1 answer
-        naming min_client and the service's version, when it names in
+        naming min_client and the service's build, when it names in
         CLIENT_HEADER a build older than min_client, or one that is not a
         tray version. 426 asks the client to upgrade itself before it asks
         again, and nothing between the phone and the service gives it."""
@@ -632,9 +647,9 @@ class Handler(BaseHTTPRequestHandler):
         """Serve a regular file under the static directory. Dot segments,
         hidden names and symlinks anywhere below the directory are refused.
         Text and the screen module go gzipped to a client that takes it.
-        Each answer names the service's version in VERSION_HEADER, and the
+        Each answer names the service's build in VERSION_HEADER, and the
         STAMPED files hold it and the app's name (stamp). Each carries an
-        ETag of the service's version, the bytes served and their encoding,
+        ETag of the service's build, the bytes served and their encoding,
         and a request naming it gets 304 Not Modified, so a cached copy is
         checked for the price of a round trip."""
         try:
@@ -702,10 +717,11 @@ class Server(ThreadingHTTPServer):
         version=None,
     ):
         """config supplies what the phone app reads from GET /settings, with
-        the service's version and, when set, the instance's label, the
-        hint labels that stand for the store's list until it has one, and
+        the service's build and, when set, the instance's label, the hint
+        labels that stand for the store's list until it has one, and
         min_client, the oldest build of the app the service answers. The
-        version is tray's own unless given. The generation's watcher runs
+        build is app_build's of version, tray's own unless given, and the
+        files of static_dir. The generation's watcher runs
         while the server serves; heartbeat is the seconds between an idle
         event stream's comment lines."""
         self.address_family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
@@ -719,12 +735,12 @@ class Server(ThreadingHTTPServer):
             "undo_seconds": config["undo_seconds"],
             "discard_hold_ms": config["discard_hold_ms"],
         }
-        self.version = version or tray_version()
+        self.static_dir = Path(static_dir or default_static_dir())
+        self.version = app_build(version or tray_version(), app_files(self.static_dir))
         self.name = app_name(config.get("instance_label"))
         self.min_client = config.get("min_client")
         if config.get("instance_label") is not None:
             self.phone_settings["instance_label"] = config["instance_label"]
-        self.static_dir = Path(static_dir or default_static_dir())
         self.worker = worker
         self.log = log
         self.heartbeat = heartbeat

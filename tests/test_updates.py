@@ -25,7 +25,9 @@ pytestmark = pytest.mark.skipif(not GIT, reason="the update scripts need Git")
 # in, under $STUB_DIR: what it was asked to do, as JSON lines in
 # <name>.log, the installed wheel in `installed`, the build the service
 # answers with in `served`, the versions whose service fails to start in
-# `broken`, and the commits without a good signature in `unsigned`.
+# `broken`, and the commits without a good signature in `unsigned`. The
+# development copy's `tray --version` prints `dev_version`, and its service
+# answers with `dev_build`, or `dev_version` without one.
 STUBS = {
     "git": """
 if "verify-commit" in sys.argv:
@@ -59,7 +61,8 @@ if unit == "tray.service" and (stub / "installed").exists():
     broken = (stub / "broken").read_text().split() if (stub / "broken").exists() else []
     serve("" if version in broken else version)
 elif unit == "tray-dev.service":
-    serve((stub / "dev_version").read_text())
+    built = stub / "dev_build"
+    serve((built if built.exists() else stub / "dev_version").read_text())
 """,
     "tray": """
 if sys.argv[1:] == ["--version"]:
@@ -243,3 +246,32 @@ def test_stable_update_refuses_an_unsigned_revision(machine):
     assert result.returncode == 1
     assert "has no good signature" in result.stderr
     assert machine.log("uv") == [] and machine.log("systemctl") == []
+
+
+def test_dev_update_waits_for_the_build_of_its_dirty_checkout(machine):
+    """With uncommitted changes, the development copy is updated once its
+    service names the checkout's .dirty version with a digest of the app's
+    files after it, and the update says that build; a build of another
+    commit with the same digest is not the update. Rejects an update that
+    waits for the bare version, which a .dirty service never names, and one
+    that takes a .dirty build by its digest alone."""
+    (machine.root / "phone").mkdir()
+    (machine.root / "phone" / "build.sh").write_text("exit 0\n")
+    (machine.root / ".venv" / "bin").mkdir(parents=True)
+    (machine.root / ".venv" / "bin" / "tray").symlink_to(machine.bin / "tray")
+    dirty = f"2026.11.10a0.dev1+g{'a' * 40}.dirty"
+    (machine.stub / "dev_version").write_text(dirty)
+    (machine.stub / "dev_build").write_text(f"{dirty}.0123456789ab")
+    result = machine.script("update_dev.py", STUB_DEV="1")
+    assert result.returncode == 0, result.stderr
+    assert f"runs {dirty}.0123456789ab" in result.stderr
+    assert ["--user", "restart", "tray-dev.service"] in [
+        entry["args"] for entry in machine.log("systemctl")
+    ]
+    # systemctl restart returns once the old copy has stopped.
+    machine.server.current = ""
+    other = f"2026.11.10a0.dev1+g{'b' * 40}.dirty.0123456789ab"
+    (machine.stub / "dev_build").write_text(other)
+    result = machine.script("update_dev.py", STUB_DEV="1")
+    assert result.returncode == 1
+    assert f"answered with {other}, not {dirty}" in result.stderr
