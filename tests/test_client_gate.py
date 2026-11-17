@@ -77,6 +77,8 @@ def gated():
         ("POST", "/hints/remove", remove, typed),
         ("POST", f"/items/{ID}/discard", device, typed),
         ("POST", f"/items/{ID}/restore", device, typed),
+        ("POST", f"/items/{ID}/archive", None, []),
+        ("POST", f"/items/{ID}/unarchive", None, []),
     ]
 
 

@@ -4,11 +4,13 @@
 Every route but GET /readyz needs a login from allowed_logins. A request made
 straight to loopback carries no login and is refused like any other.
 
-The phone app changes only the notes it sent itself: POST
+The phone app discards and restores only the notes it sent itself: POST
 /items/<ID>/discard and /items/<ID>/restore act for the device the request
 names, which must be the one the note records. A device ID scopes what the
 phone's main page may change; it is not a credential, since any allowed
-login may name any device.
+login may name any device. POST /items/<ID>/archive and /unarchive name no
+device and take no body: any client archives any open note, and unarchives
+any archived one.
 
 The hint labels are one list for every client, kept in the store: GET
 /settings serves it, and POST /hints/add and /hints/remove edit it.
@@ -100,8 +102,10 @@ DEVICE_SCHEMA = "tray-device/1"
 HINT_SCHEMA = "tray-hint/1"
 CLIENT_REFUSED_SCHEMA = "tray-client-refused/1"
 MAX_DEVICE_BODY = 4096
-# What POST /items/<ID>/<action> does, by its action.
+# What POST /items/<ID>/<action> does, by its action: for the device the
+# body names, or for any client, with no body.
 DEVICE_ACTIONS = ("discard", "restore")
+NOTE_ACTIONS = ("archive", "unarchive")
 # What POST /hints/<action> does to the hint labels, by its action.
 HINT_ACTIONS = ("add", "remove")
 LOGIN_HEADER = "Tailscale-User-Login"
@@ -314,13 +318,18 @@ class Handler(BaseHTTPRequestHandler):
                 if not (
                     url.path.startswith("/items/")
                     and valid_id(id)
-                    and action in DEVICE_ACTIONS
+                    and action in DEVICE_ACTIONS + NOTE_ACTIONS
                 ):
                     raise HTTPError(
-                        404, "POST takes /items/<ID>/discard or /items/<ID>/restore"
+                        404,
+                        "POST takes /items/<ID>/discard, /restore, /archive or"
+                        " /unarchive",
                     )
                 self.admit_client()
-                self.device_action(id, action)
+                if action in DEVICE_ACTIONS:
+                    self.device_action(id, action)
+                else:
+                    self.note_action(id, action)
             elif url.path.startswith("/blobs/"):
                 self.blob(blob)
             elif self.command == "HEAD":
@@ -531,6 +540,25 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPError(404, "no such item") from None
         except NotThisDevice as error:
             raise HTTPError(403, str(error)) from None
+        except StateRefused as error:
+            raise HTTPError(409, str(error)) from None
+        self.send_json(200, receipt(item))
+
+    def note_action(self, id, action):
+        """Archive an open note or unarchive an archived one, for any client:
+        200 with the note's receipt, the same for a repeat; 409 for a
+        triaged note; 404 for an unknown ID; 400 for a request with a
+        body."""
+        lengths = self.headers.get_all("Content-Length") or []
+        chunked = self.headers.get("Transfer-Encoding") is not None
+        if chunked or any(length.strip() != "0" for length in lengths):
+            raise HTTPError(400, f"{action} takes no body")
+        store = self.server.store
+        move = store.archive if action == "archive" else store.unarchive
+        try:
+            item, _ = move(id)
+        except UnknownItem:
+            raise HTTPError(404, "no such item") from None
         except StateRefused as error:
             raise HTTPError(409, str(error)) from None
         self.send_json(200, receipt(item))

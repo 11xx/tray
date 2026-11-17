@@ -192,8 +192,8 @@ each request it makes to the service's routes, its uploads and its service worke
 included; its event stream and its media, which the browser fetches itself, carry none. With `min_client` set, a request whose `Tray-Client`
 names an older build (see Versions for the order), or a value that is not one tray
 version, is refused on these routes alone: `GET /items`, `GET /items/<ID>`, `GET
-/settings`, `POST /hints/add` and `/hints/remove`, and `POST /items/<ID>/discard` and
-`/restore`. The refusal is 426 Upgrade Required, which asks the client to update before
+/settings`, `POST /hints/add` and `/hints/remove`, and `POST /items/<ID>/discard`,
+`/restore`, `/archive` and `/unarchive`. The refusal is 426 Upgrade Required, which asks the client to update before
 it asks again and which nothing between the phone and the service gives, with
 `{"schema": "tray-client-refused/1", "error", "min_client", "version"}`: the minimum and the
 build the service runs. No other request is refused for its build: not the uploads, so a
@@ -254,8 +254,13 @@ nothing is. The service takes every note schema it can read from any build.
   `tray-receipt/3`, 200, the same for a repeat, which changes nothing. A note that another
   device sent, or no device did, is 403; a state that does not allow the change is 409:
   Discard takes only an open note, and Restore only a note that device discarded, while
-  every blob it holds is kept. An unknown ID is 404, and any other body 400. These two are
-  the only changes the service makes to notes for the phone; triage stays `tray triage`'s.
+  every blob it holds is kept. An unknown ID is 404, and any other body 400.
+- `POST /items/<ID>/archive` and `POST /items/<ID>/unarchive`: archive an open note, or
+  bring an archived one back to open, as `tray archive` and `tray unarchive` do, for any
+  client and whoever sent the note. Each takes no body; one with a body is 400. The answer
+  is the note's `tray-receipt/3`, 200, the same for a repeat, which changes nothing. A
+  triaged note is 409, and an unknown ID 404. Discard, Restore, Archive and Unarchive are
+  the only changes the service makes to notes; triage stays `tray triage`'s.
 - `POST /hints/add` and `POST /hints/remove`: add a hint label, or take one out (see
   Hints), as the body names it, `{"schema": "tray-hint/1", "hint", "at"}` as
   `application/json`, `at` being, for an addition alone and only when given, the label's
@@ -304,8 +309,10 @@ refuses them too. Clearing the app's site data mints a new ID, and the notes sen
 then count as another device's.
 
 The device ID is a scope guard, not authentication: any allowed login may name any ID.
-It keeps the phone's main page acting on its own notes alone; managing the whole tray
-is not the main page's to do.
+It keeps the phone's main page discarding and restoring its own notes alone; managing the
+whole tray is not the main page's to do. Archive takes a note out of the open list
+without deciding anything about it, and Unarchive puts it back, so both are offered for
+any note, from any device, and name none.
 
 The generation moves at once on the service's own writes. Changes from other processes are
 seen within a second while any stream is open: a watcher lists `<data_dir>/items/` once a
@@ -823,7 +830,8 @@ shape does:
   its states.
 - `tray-note/2`: the manifest `PUT /items/<ID>` takes, with `device`; `tray-note/1`, the
   same without it, is taken too.
-- `tray-device/1`: the body of `POST /items/<ID>/discard` and `/restore`.
+- `tray-device/1`: the body of `POST /items/<ID>/discard` and `/restore`; `/archive` and
+  `/unarchive` take none.
 - `tray-receipt/3`: the receipt of a note, from `PUT /items/<ID>`, with `archived` among
   its states; `tray add --json` adds `created`.
 - `tray-blob/1`: the receipt of `PUT /blobs/<hex>`.
@@ -974,4 +982,5 @@ argv = ["tray", "list", "--open", "--json"]
    dropped. Without `--amend`, a triaged item is refused.
 
 9. **Never** edit an item's text or its file, or a transcript. Only `tray triage` changes an
-   item's disposition; the phone app discards and restores only the notes it sent itself.
+   item's disposition; the phone app discards and restores only the notes it sent itself,
+   and archiving is the person's to do.

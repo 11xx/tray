@@ -10,7 +10,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   with everything it held; `tray list --state archived` lists the archived notes, and
   `tray triage` files an archived note as it does an open one. Purge keeps an archived
   note's media. `tray show --json` says when a note was last archived and unarchived
-  (`tray-item/4`, `tray-list/4`, `tray-receipt/3`).
+  (`tray-item/4`, `tray-list/4`, `tray-receipt/3`). The service archives and unarchives
+  any note for any client, `POST /items/<ID>/archive` and `/unarchive`, behind the client
+  gate, and every open client follows at once.
 - A development copy run from a checkout with uncommitted changes names a build of its own
   for each state of the phone app's files, so `scripts/update_dev.py` after another edit
   reaches an open app as an update; Settings shows the build's digest by its first 7 hex
