@@ -5,7 +5,7 @@ service."""
 
 import json
 
-from conftest import control
+from conftest import control, mirrored_text
 from test_composer import (
     LINK,
     photos,
@@ -76,11 +76,19 @@ def test_a_note_that_cannot_be_queued_stays_in_the_composer(phone, tmp_path):
     p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo")
     p.browser.evaluate("window.__failAdds = true")
     p.press("Send")
-    p.browser.wait_for(f"{STATUS}.startsWith('Could not queue')", what="the failure")
+    # The mirror shows a frame after the page's state changes, and the
+    # frame from before Send holds the photo and Link too: the composer is
+    # read from the frame whose notice says the note could not be queued.
+    p.browser.wait_for(
+        f"{mirrored_text()}.some((t) => t?.startsWith('Could not queue'))",
+        what="the failure shown",
+    )
+    assert p.browser.evaluate(STATUS).startswith("Could not queue")
     assert p.browser.evaluate(TEXT) == "kept when queueing fails"
-    p.browser.wait_for(f"{removes(p, 'photo')} === 1", what="the photo back")
-    assert p.browser.evaluate(f"{control(LINK)}.getAttribute('aria-pressed')") == "true"
-    assert not p.browser.evaluate(f"!!{control('Undo')}")
+    assert p.browser.evaluate(
+        f"[{removes(p, 'photo')}, {control(LINK)}.getAttribute('aria-pressed'),"
+        f" !!{control('Undo')}]"
+    ) == [1, "true", False]
     assert p.queue() == []
 
     p.browser.evaluate("window.__failAdds = false")
