@@ -138,6 +138,37 @@ def test_rows_lie_by_day_with_their_time_alone(node):
     assert said[0].startswith("Today, 4:03 PM, cli"), said[0]
 
 
+def test_an_archived_row_lies_flat_on_an_edge_of_its_own(node):
+    """Under Handled an archived note lies flat as a handled row does, on an
+    amber edge, apart from a filed note's steel, a discarded one's quiet
+    and an open one's canary, with "archived" in bold ink at its meta
+    line's end. Rejects an archived note drawn as open, or as one triage
+    filed or discarded."""
+    recent = [
+        row("an open one", "4:03 PM", "Today", DAY, source="text"),
+        row("set aside", "3:47 PM", "Today", source="cli", state="archived"),
+        row("filed away", "3:31 PM", "Today", source="cli", state="filed"),
+        row("thrown out", "3:02 PM", "Today", source="cli", state="discarded"),
+    ]
+    [frame] = run(
+        node,
+        [
+            {"state": state(flags=LOADED | SHOW_HANDLED, recent=recent)},
+            {"layout": WIDTH},
+        ],
+    )
+    edges = [
+        edge_colour(frame, node_named(frame, row["text"], role=2)) for row in recent
+    ]
+    assert edges == [CANARY, AMBER, STEEL, QUIET]
+    word = drawn(frame, "archived")
+    assert (word["weight"], word["color"]) == (700, INK)
+    archived, filed = (
+        node_named(frame, n, role=2) for n in ("set aside", "filed away")
+    )
+    assert archived["h"] == filed["h"]
+
+
 def test_the_head_counts_the_open_notes(node):
     """Recent's head says how many notes are open, from the service's
     count, beside the heading, as text a screen reader hears; with none
@@ -243,7 +274,7 @@ def test_the_empty_tray_with_handled_off_and_on(node):
     said = node_named(
         off,
         "Record or type a note. It waits here until it is filed. "
-        "Handled shows notes already filed, done or discarded.",
+        "Handled shows notes filed, done, discarded or archived.",
     )
     assert said["role"] == TEXT
     assert not [t for t in texts_in(off["content"]["commands"]) if "No open" in t]

@@ -338,6 +338,8 @@ enum kit_control {
     KIT_DO_ADD_HINT = 23,   /* open the field that adds a hint label (KIT_FIELD_HINT) */
     KIT_DO_REMOVE_HINT = 24, /* row: the hint label to remove */
     KIT_DO_UPDATE = 25,     /* apply the update ready now */
+    KIT_DO_ARCHIVE_NOTE = 26, /* row: archive the expanded row's open note */
+    KIT_DO_UNARCHIVE_NOTE = 27, /* row: bring the expanded row's archived note back to open */
 };
 
 /* Colours, by kit_palette's index. */
@@ -391,7 +393,7 @@ enum kit_flags {
     KIT_LOADING_OLDER = 256, /* the next older page is being fetched */
     KIT_TYPING = 512,        /* the note field has the focus */
     KIT_SHOW_HANDLED = 1024, /* recent holds handled items too, not only open ones */
-    KIT_UNDO = 2048,         /* Undo is offered for the capture or discard receipt names */
+    KIT_UNDO = 2048,         /* Undo is offered for the capture, discard or archive receipt names */
     KIT_HOLDING = 4096,      /* Record is held to discard the recording, from hold_at */
     KIT_KEYBOARD = 16384,    /* the software keyboard is up, and the dock on it */
     KIT_ADDING = 32768,      /* the field that adds a hint label is open */
@@ -403,8 +405,11 @@ enum kit_flags {
 
 /* What the expanded row offers to change, in tray_state's offer: its note
  * is this device's and open, or this device discarded it and its media is
- * still held; or nothing, as its note is open and was sent from elsewhere. */
-enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2, KIT_OFFER_ELSEWHERE = 3 };
+ * still held; or its note is open and was sent from elsewhere, so it is
+ * not this device's to discard; or its note is archived. An open note,
+ * DISCARD or ELSEWHERE, is offered Archive too, from any device. */
+enum kit_offer { KIT_OFFER_NONE = 0, KIT_OFFER_DISCARD = 1, KIT_OFFER_RESTORE = 2, KIT_OFFER_ELSEWHERE = 3,
+                 KIT_OFFER_UNARCHIVE = 4 };
 
 /* The composer's modes and the settings' choices, in tray_state's modes. */
 enum kit_modes {
@@ -478,7 +483,7 @@ typedef struct kit_recent_row { /* 96 bytes */
                                        with parts, which they say */
     kit_text duration;          /* 24: its recordings' length, "0:42", or empty */
     kit_text hint;              /* 32 */
-    kit_text state;             /* 40: open, filed, done or discarded */
+    kit_text state;             /* 40: open, archived, filed, done or discarded */
     kit_text targets;           /* 48: comma-separated; whole on the expanded row */
     kit_text note;              /* 56: whole on the expanded row */
     kit_text day;               /* 64: its day: "Today", "Yesterday" or its date */

@@ -157,9 +157,9 @@ given with `tray --config PATH`. Every key is optional:
 - `allowed_logins`: the tailnet logins the service accepts, default none.
 - `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
 - `bitrate`: the phone's recording bitrate, `16000` or `24000` (default).
-- `undo_seconds`: how long the phone offers Undo after a capture or a discard, 2 to 60,
-  default `8`: time to notice a slip, and to reach the service when the note has already
-  arrived.
+- `undo_seconds`: how long the phone offers Undo after a capture, a discard or an archive,
+  2 to 60, default `8`: time to notice a slip, and to reach the service when the note has
+  already arrived.
 - `discard_hold_ms`: how long Record is held to discard the recording running, 1000 to
   5000, default `1500`: nearly four times the 400 ms after which a press stops being a
   tap, so it is never done by accident, and short enough to feel like an answer.
@@ -424,10 +424,10 @@ The screen, top to bottom:
   as a sentence such as "The note is too large for the service.", with **Discard** at the
   left of its foot row, which takes it out of the queue, and **Close** at the right.
 - The notes: the 20 newest open notes under the day they arrived ("Today", "Yesterday", or
-  the date). An open note is a white slip with a yellow edge; a filed, done or discarded
-  one lies flat on the page with a green or grey edge and a rule along its foot, its state
-  in bold at the end of its meta line, and where it went, or its triage note, on a line of
-  its own. A note shows its first line, or what stands in for it, such as "Transcribing",
+  the date). An open note is a white slip with a yellow edge; an archived, filed, done or
+  discarded one lies flat on the page with an amber, green or grey edge and a rule along
+  its foot, its state in bold at the end of its meta line, and where it went, or its triage
+  note, on a line of its own. A note shows its first line, or what stands in for it, such as "Transcribing",
   "Recording, not transcribed" or "(2 photos)", over as much as two lines, cut short with
   an ellipsis; then its time, its source or its recordings' lengths, its photos' count, and
   "for" its hint, and with Handled on, "open" at the end of an open note's line. A
@@ -449,16 +449,20 @@ The screen, top to bottom:
   three times the whole photo; one finger drags it while zoomed, inside its edges; a double
   tap zooms in about the tap, and another out again. Let go smaller than whole or past the
   most, it springs back; with reduced motion it jumps. Close and Back close it.
-  An open note this phone sent offers **Discard** at the left of that row, which discards
-  it on the service at once, without asking: the notice above the dock then offers Undo,
-  which restores it. A note this phone discarded offers **Restore** there, under Handled, while
-  its recordings and photos are held. An open note from Emacs, a terminal or another phone
-  says "Sent from another device" there instead, and notes triaged by `tray triage` offer
-  Close alone. Both need the service, and say so when it cannot be reached; neither is
-  queued.
+  Any open note, whoever sent it, offers **Archive** at the left of that row, which
+  archives it on the service at once, without asking: it leaves the open list and its
+  count, and the notice above the dock says "Note archived" and offers Undo, which brings
+  it back. An archived note offers **Unarchive** there instead, under Handled, which brings
+  it back to open. An open note this phone sent offers **Discard** beside Archive, which
+  discards it on the service at once, without asking: the notice above the dock then
+  offers Undo, which restores it. A note this phone discarded offers **Restore** at the
+  left, under Handled, while its recordings and photos are held. An open note from Emacs, a
+  terminal or another phone says "Sent from another device" beside Archive instead, and
+  notes triaged by `tray triage` offer Close alone. Each needs the service, and says so
+  when it cannot be reached; none is queued.
   **Show older items** follows the list while older notes remain, 20 at a time, as far back
-  as they go. **Handled**, beside the heading, is a toggle that adds the filed, done and
-  discarded notes to the list; the phone remembers it from one launch to the next. With it
+  as they go. **Handled**, beside the heading, is a toggle that adds the archived, filed,
+  done and discarded notes to the list; the phone remembers it from one launch to the next. With it
   off, a note triaged anywhere leaves the list as soon as the store has it, closing it if it
   was open, and an empty list shows an empty tray, "Nothing waiting", what to do, and what
   Handled shows; with it on and no notes at all, it says "No notes yet."
@@ -715,7 +719,7 @@ over meanwhile. A copy of the app older than these updates offers no Update: the
 downloads as it opens, and runs once the app has been closed and opened again.
 
 A service whose `min_client` is newer than the app's build refuses the list, notes,
-settings, labels, Discard and Restore (see The client gate). The app then says an update
+settings, labels, Discard, Restore, Archive and Unarchive (see The client gate). The app then says an update
 is needed, looks for the new build at once and takes it as soon as it is ready, without
 waiting for a quiet moment, though never while recording: the recording ends first.
 **Update** applies the new build at once when it is ready, and else looks for it again and

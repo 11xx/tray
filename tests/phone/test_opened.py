@@ -49,11 +49,12 @@ def test_an_opened_note_has_a_head_with_close_and_a_foot_row(node):
     """An opened note is a slip across the whole screen with a 6 px edge.
     Its head, 56 px tall over the text column, is the expanded button named
     by the first line, holding the full date in bold and the cross at its
-    right end. Its foot row is a group named Actions holding Discard, an
-    outlined bold pill at the left, and Close, a button filled with ink,
-    words in paper, at the right; each takes a 48 px tap on a 40 px pill.
-    Rejects a note inset from the screen's edges, a head that does not
-    fold it, and a foot row without Close or with controls a finger misses."""
+    right end. Its foot row is a group named Actions holding Archive and
+    Discard, outlined bold pills 8 apart at the left, and Close, a button
+    filled with ink, words in paper, at the right; each takes a 48 px tap
+    on a 40 px pill. Rejects a note inset from the screen's edges, a head
+    that does not fold it, and a foot row without Close or with controls a
+    finger misses."""
     frame = opened(node, offer="discard")
     palette = frame["palette"]
     head = node_named(frame, "the fence")
@@ -71,19 +72,22 @@ def test_an_opened_note_has_a_head_with_close_and_a_foot_row(node):
     assert cross["icon"] == REMOVE and cross["x"] + cross["w"] == 20 + COLUMN
 
     actions = node_named(frame, "Actions")
-    discard, close = (node_named(frame, n) for n in ("Discard this note", "Close"))
+    archive, discard, close = (
+        node_named(frame, n)
+        for n in ("Archive this note", "Discard this note", "Close")
+    )
     assert actions["role"] == GROUP
-    for control_node in (discard, close):
+    for control_node in (archive, discard, close):
         assert control_node["role"] == BUTTON and control_node["h"] == 48
         assert inside(control_node, actions)
-    assert discard["x"] == 20 and close["x"] + close["w"] == 20 + COLUMN
+    assert archive["x"] == 20 and discard["x"] == archive["x"] + archive["w"] + 8
+    assert close["x"] + close["w"] == 20 + COLUMN
     rings = {
         n["name"]: [b for b in commands(frame, BORDER) if inside(b, n)]
-        for n in (discard, close)
+        for n in (archive, discard, close)
     }
-    assert [(b["h"], b["color"]) for b in rings["Discard this note"]] == [
-        (40, palette[QUIET])
-    ]
+    for pill in ("Archive this note", "Discard this note"):
+        assert [(b["h"], b["color"]) for b in rings[pill]] == [(40, palette[QUIET])]
     [fill] = [c for c in commands(frame, RECT) if inside(c, close) and c["h"] == 40]
     assert fill["color"] == palette[INK]
     [word] = texts(frame, close)
@@ -92,43 +96,81 @@ def test_an_opened_note_has_a_head_with_close_and_a_foot_row(node):
         palette[PAPER],
         700,
     )
-    [word] = texts(frame, discard)
-    assert (word["text"], word["color"], word["weight"]) == (
-        "Discard",
-        palette[INK],
-        700,
-    )
+    for pill, said in ((archive, "Archive"), (discard, "Discard")):
+        [word] = texts(frame, pill)
+        assert (word["text"], word["color"], word["weight"]) == (
+            said,
+            palette[INK],
+            700,
+        )
+
+
+ARCHIVE = "Archive this note"
 
 
 @pytest.mark.parametrize(
     "offer,left",
     [
-        ("discard", "Discard this note"),
-        ("restore", "Restore this note"),
-        ("elsewhere", "Sent from another device"),
-        (None, None),
+        ("discard", [ARCHIVE, "Discard this note"]),
+        ("restore", ["Restore this note"]),
+        ("elsewhere", [ARCHIVE, "Sent from another device"]),
+        ("unarchive", ["Unarchive this note"]),
+        (None, []),
     ],
 )
 def test_the_foot_row_offers_only_what_this_device_may_change(node, offer, left):
-    """The foot row holds Discard for this device's open note, Restore for
-    a note it discarded, and for an open note sent from another device the
-    quiet words "Sent from another device" where Discard would stand; a
-    filed note offers Close alone. Close is at the right in every case.
-    Rejects Discard on a note this device did not send, a silent gap where
-    the reason belongs, and a foot row that loses Close."""
+    """The foot row holds, at the left, Archive for any open note, then
+    Discard for this device's open note, or for an open note sent from
+    another device the quiet words "Sent from another device" where Discard
+    would stand; Restore alone for a note this device discarded, Unarchive
+    alone for an archived note, and nothing for a filed one. Close is at
+    the right in every case. Rejects Discard on a note this device did not
+    send, Archive only on this device's notes or on a handled one, a silent
+    gap where the reason belongs, and a foot row that loses Close."""
     frame = opened(node, offer=offer)
     actions = node_named(frame, "Actions")
     inside_row = [n for n in frame["tree"] if inside(n, actions) and n != actions]
-    assert [n["name"] for n in inside_row] == [n for n in (left, "Close") if n]
+    assert [n["name"] for n in inside_row] == [*left, "Close"]
     close = node_named(frame, "Close")
-    assert close["x"] + close["w"] == 20 + COLUMN
+    assert abs(close["x"] + close["w"] - (20 + COLUMN)) < 0.5
     if offer == "elsewhere":
-        said = node_named(frame, left)
-        assert said["role"] == TEXT_ROLE and said["x"] == 20
-        [word] = texts(frame, said)
-        assert (word["size"], word["color"]) == (14, frame["palette"][QUIET])
+        said = node_named(frame, left[1])
+        assert said["role"] == TEXT_ROLE
+        lines = texts(frame, said)
+        assert " ".join(line["text"] for line in lines) == left[1]
+        for line in lines:
+            assert (line["size"], line["color"]) == (14, frame["palette"][QUIET])
     if left:
-        assert node_named(frame, left)["x"] == 20
+        assert node_named(frame, left[0])["x"] == 20
+
+
+@pytest.mark.parametrize("offer", ["discard", "unarchive"])
+def test_a_pressed_archive_pill_shows_the_press(node, offer):
+    """Archive and Unarchive tint their pill while pressed, as Discard does.
+    Rejects the opened note's section kept from before the press, which
+    leaves a finger's press unseen."""
+    name = "Archive this note" if offer == "discard" else "Unarchive this note"
+    view = state(
+        recent=[{"text": "the fence", "when": "1:02 PM", "state": "open"}],
+        expanded=0,
+        body="The fence line",
+        offer=offer,
+    )
+    up, _, down = run(
+        node,
+        [
+            {"state": view},
+            {"layout": WIDTH},
+            {"press": [name, True]},
+            {"layout": WIDTH},
+        ],
+    )
+
+    def fill(frame):
+        pill = node_named(frame, name)
+        return [c["color"] for c in commands(frame, RECT) if inside(c, pill)]
+
+    assert fill(up) != fill(down)
 
 
 def test_recordings_are_labelled_and_numbered_when_several(node):

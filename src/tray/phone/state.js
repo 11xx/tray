@@ -50,7 +50,7 @@ export const ROW_MARKS = {day: 1, afterRow: 2};
 const PART_KINDS = {audio: 1, image: 2};
 const TRANSCRIPT = {pending: 1, failed: 2};
 const BODY_STATES = {shown: 0, loading: 1, failed: 2};
-const OFFERS = {discard: 1, restore: 2, elsewhere: 3};
+const OFFERS = {discard: 1, restore: 2, elsewhere: 3, unarchive: 4};
 const BODY_CUT = 3;
 
 export const RECENT = 128; // the most rows of the recent list's window
@@ -134,8 +134,9 @@ function itemHash(id) {
  *   duration, state}] and photos, its thumbnails' handles, 0 for one not
  *   held yet, with shapes, each photo's height over its width, or 0 for
  *   one not known, and offer, what it offers to change: "discard",
- *   "restore", or none, "elsewhere" for an open note another device
- *   sent}. Every short detail is written first. The opened note's
+ *   "restore", "unarchive", or none, "elsewhere" for an open note another
+ *   device sent; an open note, "discard" or "elsewhere", offers Archive
+ *   too}. Every short detail is written first. The opened note's
  *  targets and note, up to WHOLE bytes each, then its body and its
  *  transcripts take the next BODY bytes; a text cut there is shown as
  *  cut. Free text (a row's words, error, targets and note) is cut to LONG

@@ -50,8 +50,9 @@ It also serves the phone app, an installable web app that composes a note of typ
 text, recordings and photos from the gallery or its own camera, queues every note on the
 phone until the service has it, and shows the open notes as they change, each one readable
 whole, photos and transcripts included, with the handled ones a toggle away. The phone
-takes back a note just sent with Undo, and discards and restores the notes it sent itself;
-every other decision stays with triage.
+takes back a note just sent with Undo, discards and restores the notes it sent itself, and
+archives any note out of the open list and brings it back; every other decision stays with
+triage.
 `tailscale serve` publishes it on the tailnet, where only the logins in `allowed_logins` get
 in. Install it as user units, with a daily purge, and publish it:
 

@@ -13,6 +13,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
   (`tray-item/4`, `tray-list/4`, `tray-receipt/3`). The service archives and unarchives
   any note for any client, `POST /items/<ID>/archive` and `/unarchive`, behind the client
   gate, and every open client follows at once.
+- On the phone, an opened note offers Archive at the left of its foot row, whichever
+  device sent it, beside Discard on a note this phone sent. The note leaves the list and
+  the open count, and the receipt says "Note archived" with Undo. Handled shows an archived
+  note on an amber edge, and an archived note opened there offers Unarchive.
 - A development copy run from a checkout with uncommitted changes names a build of its own
   for each state of the phone app's files, so `scripts/update_dev.py` after another edit
   reaches an open app as an update; Settings shows the build's digest by its first 7 hex

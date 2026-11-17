@@ -3,9 +3,9 @@
 // which tells it what a person activated: a hint label, Add, Record, Send,
 // Link, Photo, Camera, a part's remove, Retry for every capture that failed
 // and may yet go, a failed capture, a recent row or one of their photos,
-// Discard on an opened capture, Discard or Restore on an opened row, Undo,
-// Handled, Show older items, or a setting: Photos, Theme or Dark style. The
-// settings are kept on the phone.
+// Discard on an opened capture, Archive, Unarchive, Discard or Restore on an
+// opened row, Undo, Handled, Show older items, or a setting: Photos, Theme
+// or Dark style. The settings are kept on the phone.
 //
 // The composer is the note being written: the note field's text and the
 // parts it holds, photos and, while Link is on, recordings. It is kept in
@@ -30,14 +30,18 @@
 // the dock offers Retry while any failed capture may yet go (upload.js's
 // curable), and else says to open them to discard them.
 //
-// This device acts on its own notes alone: an opened row offers Discard
-// when its note is open and this device sent it, and Restore when this
-// device discarded it and its media is still held; the service refuses
-// the rest. An open note sent from elsewhere says so where Discard would
-// be. Both need the service, and neither queues.
+// This device discards and restores its own notes alone: an opened row
+// offers Discard when its note is open and this device sent it, and
+// Restore when this device discarded it and its media is still held; the
+// service refuses the rest. An open note sent from elsewhere says so where
+// Discard would be. Any open note offers Archive, which takes it out of the
+// open list untriaged, and an archived one, under Handled, Unarchive, which
+// brings it back, whichever device sent it. Each needs the service, and
+// none queues.
 //
-// After Send, a recording sent at once, or a Discard, the receipt above
-// the dock names what was sent, what it held and where it went, and offers
+// After Send, a recording sent at once, a Discard or an Archive, the
+// receipt above the dock names what was sent, what it held and where it
+// went, and offers
 // Undo for the Undo window, until the next message replaces it; then the
 // notice slot holds what it held before, or nothing. A capture's receipt
 // says "kept" in place of "sent" while the capture waits on the phone, its
@@ -49,7 +53,7 @@
 // about stays as it is. Either way the composer gets back only what the
 // service no longer keeps open: its text after the composer's, and its
 // parts after the composer's, as anything joins it. Undoing a Discard
-// restores the note.
+// restores the note, and undoing an Archive unarchives it.
 //
 // Link says where recordings go: into the note being written, or each a
 // note of its own. A person sets it by hand; besides, as the composer comes
@@ -100,7 +104,8 @@
 //
 // Every request to the service names this page's build (upload.js's
 // nameBuild). A service whose client gate refuses the build answers the
-// list, a note, the settings, the labels, Discard and Restore with a
+// list, a note, the settings, the labels, Discard, Restore, Archive and
+// Unarchive with a
 // tray-client-refused/1 refusal; the page is then refused until the
 // service answers it again. A refused page says it needs an update and
 // looks for one, and takes it as soon as it is ready, without waiting for
@@ -135,7 +140,7 @@ const FALLBACK_SETTINGS = {bitrate: 24000, hints: [], undo_seconds: 8, discard_h
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22,
-      ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25;
+      ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25, ARCHIVE_NOTE = 26, UNARCHIVE_NOTE = 27;
 const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1", CLIENT_REFUSED = "tray-client-refused/1";
 // The most hint labels the service's list holds.
 const MOST_HINTS = 16;
@@ -196,7 +201,7 @@ const app = {
   device: null,
   // What Undo would undo while the receipt offers it: {kind: "capture",
   // what, id, content: {text, hint, parts}}, WHAT "Note" or "Recording", or
-  // {kind: "discard", id, item}, or {kind: "hint", name, place}, a label
+  // {kind: "discard" or "archive", id, item}, or {kind: "hint", name, place}, a label
   // removed from PLACE in the row, with the receipt's title and meta, and
   // at, when it was offered.
   undo: null,
@@ -399,11 +404,13 @@ function entryOpened(entry) {
   };
 }
 
-// What ITEM's opened row offers this device: "discard", "restore", or
-// null, "elsewhere" for an open note another device or a client sent.
+// What ITEM's opened row offers this device: "discard", "restore",
+// "unarchive", or null, "elsewhere" for an open note another device or a
+// client sent. An open note, "discard" or "elsewhere", offers Archive too.
 function offerOf(item) {
   if (!item || app.device === null) return null;
   if (item.state === "open") return item.device === app.device ? "discard" : "elsewhere";
+  if (item.state === "archived") return "unarchive";
   if (item.state === "discarded" && item.discarded_by === app.device && !item.purged) return "restore";
   return null;
 }
@@ -1192,16 +1199,23 @@ async function sendNote() {
   }
 }
 
-// Undo, Discard and Restore
+// Undo, Discard, Restore, Archive and Unarchive
 
-// Asks the service to discard or restore the note ID for this device:
-// {ok, status, error}, or null when the service cannot be reached.
+// What a note Restore, Unarchive or Undo reopens becomes: open, untriaged.
+const REOPENED = {state: "open", triaged: null, discarded_by: null, targets: []};
+
+// Asks the service to discard or restore the note ID for this device, or
+// to archive or unarchive it, which names no device: {ok, status, error},
+// or null when the service cannot be reached.
 async function changeNote(id, action) {
+  const device = action === "discard" || action === "restore" ? {
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({schema: DEVICE_SCHEMA, device: app.device}),
+  } : {};
   let response;
   try {
     response = await ask(`/items/${encodeURIComponent(id)}/${action}`, {
-      method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
-      body: JSON.stringify({schema: DEVICE_SCHEMA, device: app.device}), signal: AbortSignal.timeout(10000),
+      method: "POST", cache: "no-store", ...device, signal: AbortSignal.timeout(10000),
     });
   } catch {
     return null;
@@ -1289,13 +1303,16 @@ async function undo() {
       }
       return;
     }
-    if (offered.kind === "discard") {
-      const answer = await changeNote(offered.id, "restore");
-      if (answer === null) say("Undo needs the service, which cannot be reached. The note stays discarded", "error");
-      else if (!answer.ok) say(`Could not undo: ${answer.error}`, "error");
+    if (offered.kind === "discard" || offered.kind === "archive") {
+      const discarded = offered.kind === "discard";
+      const answer = await changeNote(offered.id, discarded ? "restore" : "unarchive");
+      if (answer === null) {
+        say(`Undo needs the service, which cannot be reached. The note stays ${discarded ? "discarded" : "archived"}`,
+            "error");
+      } else if (!answer.ok) say(`Could not undo: ${answer.error}`, "error");
       else {
-        placeItem({...offered.item, state: "open", triaged: null, discarded_by: null, targets: []});
-        say("Note restored");
+        placeItem({...offered.item, ...REOPENED});
+        say(discarded ? "Note restored" : "Note unarchived");
       }
       return;
     }
@@ -1314,36 +1331,43 @@ async function undo() {
   }
 }
 
-async function discardNote(row) {
+// Asks the service to ACTION the note of recent row ROW, when its offer is
+// one of OFFERS, DOING saying what that is when the service cannot be
+// reached; answers the note, placed in the list as CHANGES make it, or
+// null when nothing changed.
+async function changeRow(row, action, offers, doing, changes) {
   const item = app.recent?.[row];
-  if (offerOf(item) !== "discard") return;
-  const answer = await changeNote(item.id, "discard");
+  if (!offers.includes(offerOf(item))) return null;
+  const answer = await changeNote(item.id, action);
   if (answer === null) {
-    say("Discarding needs the service, which cannot be reached", "error");
-    return;
+    say(`${doing} needs the service, which cannot be reached`, "error");
+    return null;
   }
   if (!answer.ok) {
-    say(`Could not discard: ${answer.error}`, "error");
-    return;
+    say(`Could not ${action}: ${answer.error}`, "error");
+    return null;
   }
-  placeItem({...item, state: "discarded", discarded_by: app.device});
-  offerUndo("Note discarded", "", {kind: "discard", id: item.id, item});
+  placeItem({...item, ...changes});
+  return item;
+}
+
+async function discardNote(row) {
+  const item = await changeRow(row, "discard", ["discard"], "Discarding",
+                               {state: "discarded", discarded_by: app.device});
+  if (item) offerUndo("Note discarded", "", {kind: "discard", id: item.id, item});
 }
 
 async function restoreNote(row) {
-  const item = app.recent?.[row];
-  if (offerOf(item) !== "restore") return;
-  const answer = await changeNote(item.id, "restore");
-  if (answer === null) {
-    say("Restoring needs the service, which cannot be reached", "error");
-    return;
-  }
-  if (!answer.ok) {
-    say(`Could not restore: ${answer.error}`, "error");
-    return;
-  }
-  placeItem({...item, state: "open", triaged: null, discarded_by: null, targets: []});
-  say("Note restored");
+  if (await changeRow(row, "restore", ["restore"], "Restoring", REOPENED)) say("Note restored");
+}
+
+async function archiveNote(row) {
+  const item = await changeRow(row, "archive", ["discard", "elsewhere"], "Archiving", {state: "archived"});
+  if (item) offerUndo("Note archived", "", {kind: "archive", id: item.id, item});
+}
+
+async function unarchiveNote(row) {
+  if (await changeRow(row, "unarchive", ["unarchive"], "Unarchiving", REOPENED)) say("Note unarchived");
 }
 
 // The queue and recent items
@@ -1808,6 +1832,12 @@ async function act(action, first, held = 0) {
       break;
     case RESTORE_NOTE:
       await restoreNote(first + row);
+      break;
+    case ARCHIVE_NOTE:
+      await archiveNote(first + row);
+      break;
+    case UNARCHIVE_NOTE:
+      await unarchiveNote(first + row);
       break;
     case SEND:
       await sendNote();

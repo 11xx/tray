@@ -971,9 +971,14 @@ static void waiting(void) {
     }
 }
 
+/* A state's edge: canary while open, amber while archived, set aside,
+ * quiet once discarded and steel once filed or done. */
 static uint32_t state_mark(Clay_String st) {
     if (st.length == 4 && __builtin_memcmp(st.chars, "open", 4) == 0) {
         return KIT_CANARY;
+    }
+    if (st.length == 8 && __builtin_memcmp(st.chars, "archived", 8) == 0) {
+        return KIT_AMBER;
     }
     if (st.length == 9 && __builtin_memcmp(st.chars, "discarded", 9) == 0) {
         return KIT_QUIET;
@@ -1318,25 +1323,39 @@ static void photo_columns(uint32_t i, uint32_t count, int32_t item, float room) 
     }
 }
 
+/* An outlined pill of the foot row GROUP, named NAME and saying LABEL,
+ * that does ACTION. */
+SHARED static void foot_pill(int32_t group, uint32_t action, Clay_String name, Clay_String label, Clay_ElementId id) {
+    scene_node(KIT_ROLE_BUTTON, 0, group, action, name, id);
+    framed(id, CLAY_SIZING_FIT(BASE.touch), pressed_tone(KIT_SLIP, scene_pressed() == action), KIT_QUIET, label,
+           KIT_BOLD, KIT_INK);
+}
+
 /* The opened row I's foot row, BASE.touch tall under 8 more above it:
- * what it offers to change, at the left, Discard for this device's open
- * note or a failed QUEUED one, Restore for one this device discarded, or
- * for a note sent from elsewhere why it offers neither; and Close, filled
- * with ink, at the right. */
+ * what it offers to change, at the left, Archive for any open note, or
+ * Unarchive for an archived one, then Discard for this device's open note
+ * or a failed QUEUED one, Restore for one this device discarded, or for a
+ * note sent from elsewhere why it offers neither; and Close, filled with
+ * ink, at the right. */
 static void note_actions(uint32_t i, int32_t item, bool queued) {
     Clay_ElementId row = CLAY_ID("note-actions");
     int32_t group = scene_node(KIT_ROLE_GROUP, 0, item, 0, CLAY_STRING("Actions"), row);
     uint32_t offer = queued ? KIT_OFFER_DISCARD : S->offer;
     CLAY({.id = row, .layout = {.sizing = {CLAY_SIZING_GROW(0), CLAY_SIZING_FIT(0)}, .padding = {0, 0, 8, 0},
-                                .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+                                .childGap = BASE.chip_gap, .childAlignment = {.y = CLAY_ALIGN_Y_CENTER}}}) {
+        bool back = offer == KIT_OFFER_UNARCHIVE;
+        if (back || (!queued && (offer == KIT_OFFER_DISCARD || offer == KIT_OFFER_ELSEWHERE))) {
+            foot_pill(group, KIT_ACTION(back ? KIT_DO_UNARCHIVE_NOTE : KIT_DO_ARCHIVE_NOTE, i),
+                      back ? CLAY_STRING("Unarchive this note") : CLAY_STRING("Archive this note"),
+                      back ? CLAY_STRING("Unarchive") : CLAY_STRING("Archive"), CLAY_IDI("archive-note", back));
+        }
         if (offer == KIT_OFFER_DISCARD || offer == KIT_OFFER_RESTORE) {
             bool restore = offer == KIT_OFFER_RESTORE;
-            uint32_t action = KIT_ACTION(restore ? KIT_DO_RESTORE_NOTE : queued ? KIT_DO_DISCARD : KIT_DO_DISCARD_NOTE, i);
-            Clay_ElementId id = restore ? CLAY_ID("restore-note") : CLAY_ID("discard-note");
-            scene_node(KIT_ROLE_BUTTON, 0, group, action,
-                       restore ? CLAY_STRING("Restore this note") : CLAY_STRING("Discard this note"), id);
-            framed(id, CLAY_SIZING_FIT(BASE.touch), pressed_tone(KIT_SLIP, scene_pressed() == action), KIT_QUIET,
-                   restore ? CLAY_STRING("Restore") : CLAY_STRING("Discard"), KIT_BOLD, KIT_INK);
+            foot_pill(group,
+                      KIT_ACTION(restore ? KIT_DO_RESTORE_NOTE : queued ? KIT_DO_DISCARD : KIT_DO_DISCARD_NOTE, i),
+                      restore ? CLAY_STRING("Restore this note") : CLAY_STRING("Discard this note"),
+                      restore ? CLAY_STRING("Restore") : CLAY_STRING("Discard"),
+                      restore ? CLAY_ID("restore-note") : CLAY_ID("discard-note"));
         } else if (offer == KIT_OFFER_ELSEWHERE) {
             Clay_String said = CLAY_STRING("Sent from another device");
             Clay_ElementId id = CLAY_ID("elsewhere");
@@ -1345,12 +1364,13 @@ static void note_actions(uint32_t i, int32_t item, bool queued) {
                 CLAY_TEXT(said, words(BASE.meta, KIT_REGULAR, tone(KIT_QUIET)));
             }
         }
-        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0)}}}) {}
-        uint32_t action = KIT_ACTION_AT(queued ? KIT_DO_ENTRY : KIT_DO_EXPAND, i, 1);
-        Clay_ElementId id = CLAY_ID("close-note");
-        scene_node(KIT_ROLE_BUTTON, 0, group, action, CLAY_STRING("Close"), id);
-        framed(id, CLAY_SIZING_FIT(BASE.touch), scene_pressed() == action ? faded(KIT_INK, 0.8f) : tone(KIT_INK),
-               KIT_INK, CLAY_STRING("Close"), KIT_BOLD, KIT_PAPER);
+        CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0)}, .childAlignment = {.x = CLAY_ALIGN_X_RIGHT}}}) {
+            uint32_t action = KIT_ACTION_AT(queued ? KIT_DO_ENTRY : KIT_DO_EXPAND, i, 1);
+            Clay_ElementId id = CLAY_ID("close-note");
+            scene_node(KIT_ROLE_BUTTON, 0, group, action, CLAY_STRING("Close"), id);
+            framed(id, CLAY_SIZING_FIT(BASE.touch), scene_pressed() == action ? faded(KIT_INK, 0.8f) : tone(KIT_INK),
+                   KIT_INK, CLAY_STRING("Close"), KIT_BOLD, KIT_PAPER);
+        }
     }
 }
 
@@ -1514,7 +1534,7 @@ static void recent_empty(void) {
     }
     Clay_String what = CLAY_STRING("Record or type a note. It waits here until it is filed.");
     Clay_String more = handled ? CLAY_STRING("No notes yet.")
-                               : CLAY_STRING("Handled shows notes already filed, done or discarded.");
+                               : CLAY_STRING("Handled shows notes filed, done, discarded or archived.");
     scene_node(KIT_ROLE_HEADING, 0, -1, 0, nothing, CLAY_ID("nothing"));
     scene_begin_string();
     scene_append_text(what);
@@ -1845,7 +1865,8 @@ kit_section ui_section_key(uint32_t i) {
         if (open) {
             key = key_opened(key);
             key = key_word(key, scene_pressed() == KIT_ACTION_AT(KIT_DO_EXPAND, row, 1));
-            key = key_word(key_word(key, S->offer), pressing(KIT_DO_DISCARD_NOTE) || pressing(KIT_DO_RESTORE_NOTE));
+            key = key_word(key_word(key, S->offer), pressing(KIT_DO_DISCARD_NOTE) || pressing(KIT_DO_RESTORE_NOTE) ||
+                                                        pressing(KIT_DO_ARCHIVE_NOTE) || pressing(KIT_DO_UNARCHIVE_NOTE));
         }
         return (kit_section){key, row, S->recent_first + row + 1};
     }

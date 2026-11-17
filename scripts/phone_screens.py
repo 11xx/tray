@@ -35,7 +35,8 @@ held clock puts it. The screens:
   Undo, its line a third run, and the recording on top of the pile;
 - just-sent-a-note: the receipt after Send of a typed note for karst;
 - an-opened-note: a note of this phone's opened, its text, a recording
-  with its transcript and a photo, scrolled to its foot, Discard and Close;
+  with its transcript and a photo, scrolled to its foot, Archive, Discard
+  and Close;
 - handled-and-settings: Handled on, scrolled to the page's end, the
   handled notes lying flat over Settings;
 - the-keyboard-open: three lines typed with the note field focused and the
@@ -74,9 +75,16 @@ held clock puts it. The screens:
 - a-note-with-several-recordings-and-photos: an opened note with three
   recordings and three photos, scrolled to its foot;
 - a-note-from-another-device: an opened note another device sent, which
-  says so where Discard would be;
+  says so where Discard would be, beside Archive;
 - a-handled-note-with-restore: Handled on, a note this phone discarded
   opened, with Restore;
+- an-open-note-with-archive: a short note of this phone's opened whole,
+  Archive and Discard at the left of its foot and Close at the right;
+- just-archived: that note archived from its foot row, gone from the open
+  list, and the receipt with Undo, its line a third run;
+- an-archived-note-with-unarchive: Handled on, an archived note opened
+  among discarded and done ones, with Unarchive, and another archived one
+  lying flat below;
 - the-camera-viewfinder: the viewfinder after two photos;
 - the-viewfinder-zoomed: the viewfinder with two fingers still on the
   field, having pinched the camera's zoom to 2.4x;
@@ -544,6 +552,8 @@ def seed(phone, notes, media, device):
             if note.note:
                 store.triage(id, note=note.note)
             store.discard(id, device, now=note.triaged)
+        elif note.state == "archived":
+            store.archive(id, now=note.triaged)
         elif note.state != "open":
             store.triage(
                 id, note.state, targets=note.targets, note=note.note, now=note.triaged
@@ -1133,6 +1143,38 @@ def a_handled_note_with_restore(s):
     s.scroll(s.top_of(button(name)) - 160)
 
 
+def an_open_note_with_archive(s):
+    s.open(PILE)
+    s.open_note(PROJECTOR)
+    s.show_foot()
+
+
+def just_archived(s):
+    an_open_note_with_archive(s)
+    s.press_exactly("Archive this note")
+    s.receipt(1 / 3)
+
+
+ASIDE = "a name for the shed, someday"
+
+
+def an_archived_note_with_unarchive(s):
+    aside = [
+        Note(at(1, 9, 12), ASIDE, mine=True, state="archived", triaged=at(1, 9, 30)),
+        Note(
+            at(2, 8, 40),
+            "the old fence posts, if a project ever wants them",
+            source="emacs",
+            state="archived",
+            triaged=at(2, 9, 0),
+        ),
+    ]
+    s.open(PILE[:1] + HANDLED + aside + PILE[4:])
+    s.handled()
+    s.open_note(ASIDE)
+    s.scroll(s.top_of(button(ASIDE)) - 260)
+
+
 def viewfinder(s, sideways=False, model=None, still_ms=0, ready=None):
     """Opens the viewfinder on the stand-in camera, held on its side with
     SIDEWAYS, listing the inputs of MODEL with stills of STILL_MS where
@@ -1436,6 +1478,9 @@ SCREENS = [
     ),
     Design("a-note-from-another-device", a_note_from_another_device),
     Design("a-handled-note-with-restore", a_handled_note_with_restore),
+    Design("an-open-note-with-archive", an_open_note_with_archive),
+    Design("just-archived", just_archived),
+    Design("an-archived-note-with-unarchive", an_archived_note_with_unarchive),
     Design("the-camera-viewfinder", the_camera_viewfinder),
     Design("the-viewfinder-zoomed", the_viewfinder_zoomed),
     Design("the-viewfinder-held-sideways", the_viewfinder_held_sideways),
