@@ -93,6 +93,8 @@ held clock puts it. The screens:
 - an-archived-note-with-unarchive: Handled on, an archived note opened
   among discarded and done ones, with Unarchive, and another archived one
   lying flat below;
+- every-state-side-by-side: Handled on, the day's notes in each state,
+  open, archived, filed, done and discarded, each edge beside the next;
 - the-camera-viewfinder: the viewfinder after two photos;
 - the-viewfinder-zoomed: the viewfinder with two fingers still on the
   field, having pinched the camera's zoom to 2.4x;
@@ -1208,6 +1210,38 @@ def an_archived_note_with_unarchive(s):
     s.scroll(s.top_of(button(ASIDE)) - 260)
 
 
+def every_state_side_by_side(s):
+    def handled(hour, minute, text, state, **rest):
+        return Note(
+            at(0, hour, minute),
+            text,
+            mine=True,
+            state=state,
+            triaged=at(0, 16, 0),
+            **rest,
+        )
+
+    s.open(
+        [
+            PILE[0],
+            handled(15, 40, ASIDE, "archived"),
+            handled(
+                15,
+                5,
+                "the list view should remember its filter",
+                "filed",
+                targets=("arc:tray:list-filter",),
+            ),
+            PILE[2],
+            handled(13, 58, "Order more twine for the bean rows", "done"),
+            handled(13, 40, "whether the share sheet keeps the title", "discarded"),
+            handled(13, 20, "the old fence posts, if a project wants them", "archived"),
+            PILE[3],
+        ]
+    )
+    s.handled()
+
+
 def viewfinder(s, sideways=False, model=None, still_ms=0, ready=None):
     """Opens the viewfinder on the stand-in camera, held on its side with
     SIDEWAYS, listing the inputs of MODEL with stills of STILL_MS where
@@ -1517,6 +1551,7 @@ SCREENS = [
     Design("an-open-note-with-archive", an_open_note_with_archive),
     Design("just-archived", just_archived),
     Design("an-archived-note-with-unarchive", an_archived_note_with_unarchive),
+    Design("every-state-side-by-side", every_state_side_by_side),
     Design("the-camera-viewfinder", the_camera_viewfinder),
     Design("the-viewfinder-zoomed", the_viewfinder_zoomed),
     Design("the-viewfinder-held-sideways", the_viewfinder_held_sideways),
