@@ -1,5 +1,5 @@
 """The note box in the dock: the note field, the parts the note holds above
-it and its foot, Link, Photo, Camera and Send, in one box that grows upward
+it and its foot, Link, Photo, Camera, Discard draft and Send, in one box that grows upward
 with its text; under the module with stub imports, and in a headless
 browser emulating a phone."""
 
@@ -12,7 +12,8 @@ FOOT = (*TOOLS, "Send")
 LEAST, MOST = 88, 208  # the box's height with one line of text, and with six
 RECT, BORDER, TEXT, ICON, IMAGE = 1, 2, 3, 6, 7
 INK, QUIET, STEEL, ON_STEEL, CANARY, RULE, PAPER, FOCUS = 2, 3, 4, 5, 9, 10, 0, 11
-HAS_NOTE, TYPING = 16, 512  # kit_flags
+RECORDING, SAVING, HAS_NOTE, TYPING = 4, 8, 16, 512  # kit_flags
+BIN = 10  # kit_icon
 
 
 def dock_commands(frame, kind):
@@ -44,6 +45,49 @@ def test_the_foot_holds_the_tools_and_send_with_their_roles_and_names(node):
     assert foot[0]["x"] == box["x"] + 1
     send = foot[-1]
     assert send["x"] + send["w"] == pytest.approx(box["x"] + box["w"] - 6)
+
+
+@pytest.mark.parametrize(
+    ("flags", "offered"),
+    [
+        (0, False),
+        (HAS_NOTE, True),
+        (HAS_NOTE | RECORDING, False),
+        (HAS_NOTE | SAVING, False),
+    ],
+    ids=["empty", "holding", "recording", "saving"],
+)
+def test_discard_draft_is_offered_apart_from_the_tools_while_nothing_records(
+    node, flags, offered
+):
+    """While the composer holds anything and no recording runs or is saved,
+    Discard draft, a button 48 square in the box's group showing the bin,
+    follows Camera half a target apart on the foot, a target or more clear
+    of Send; otherwise the foot has no such control. Rejects a control that
+    wipes an empty composer, one offered while a recording that may join
+    the note runs or is saved, and one crowding Camera or Send."""
+    [frame] = run(
+        node,
+        [
+            {"clock": 4000},
+            {"state": state(flags=flags, started=1000.0)},
+            {"layout": WIDTH},
+        ],
+    )
+    found = [n for n in frame["tree"] if n["name"] == "Discard draft"]
+    if not offered:
+        assert found == []
+        return
+    [discard] = found
+    box = node_named(frame, "Note", role=1)
+    camera, send = node_named(frame, "Take a photo"), node_named(frame, "Send")
+    assert (discard["role"], discard["w"], discard["h"]) == (2, 48, 48)
+    assert discard["parent"] == frame["tree"].index(box)
+    assert discard["y"] == camera["y"]
+    assert discard["x"] == camera["x"] + camera["w"] + 24
+    assert send["x"] - (discard["x"] + discard["w"]) >= 48
+    [mark] = [c for c in dock_commands(frame, ICON) if inside(c, discard)]
+    assert mark["icon"] == BIN
 
 
 @pytest.mark.parametrize("ready", [False, True], ids=["empty", "ready"])

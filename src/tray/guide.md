@@ -157,9 +157,9 @@ given with `tray --config PATH`. Every key is optional:
 - `allowed_logins`: the tailnet logins the service accepts, default none.
 - `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
 - `bitrate`: the phone's recording bitrate, `16000` or `24000` (default).
-- `undo_seconds`: how long the phone offers Undo after a capture, a discard or an archive,
-  2 to 60, default `8`: time to notice a slip, and to reach the service when the note has
-  already arrived.
+- `undo_seconds`: how long the phone offers Undo after a capture, a discard, an archive or
+  a draft discarded, 2 to 60, default `8`: time to notice a slip, and to reach the service
+  when the note has already arrived.
 - `discard_hold_ms`: how long Record is held to discard the recording running, 1000 to
   5000, default `1500`: nearly four times the 400 ms after which a press stops being a
   tap, so it is never done by accident, and short enough to feel like an answer.
@@ -515,7 +515,8 @@ It holds everything that makes a note:
   holds, each recording with its length and each photo's thumbnail, with a cross that takes
   it out. Once it holds anything it takes a yellow edge. It grows upward a line at a time as
   its text needs, up to six lines, and then its text scrolls; it shrinks again as the text
-  goes, and the list above stays where it was. Along its foot are three tools and Send:
+  goes, and the list above stays where it was. Along its foot are three tools, Discard draft
+  while it holds anything, and Send:
   - **Link** (a toggle, green while on): while it is on, Record says it records into the
     note, and a stopped recording joins the composer instead of being sent; while it is
     off, a recording is a voice note of its own, sent at once. Turned on while a recording
@@ -530,6 +531,14 @@ It holds everything that makes a note:
   - **Camera**: the camera's viewfinder over the whole screen, the rear camera first (see
     Viewfinder). Each photo taken joins the composer. Where the app cannot use the camera,
     or it is refused, the phone's own camera app takes the photo, and the app says so.
+  - **Discard draft** (a bin), half a control's width after Camera and far from Send,
+    shows while the composer holds anything and no recording runs or is being saved. It
+    empties the composer at once, its text and every part together, and Link goes back to
+    what was set by hand. The receipt above the dock says "Draft discarded" over what the
+    draft held, such as "0:07, 2 photos", and offers **Undo** for `undo_seconds`, which
+    puts the draft back as it was, its parts in their order and Link as it stood, after
+    anything the composer has come to hold meanwhile. A recording running or being saved
+    is never part of what it discards.
   - **Send**, at the end, outlined while the composer is empty and green once it holds
     anything, makes one note of the text and every part. Tapped while Record is saving a
     recording that joins the note, it waits for the recording and sends it with the note;

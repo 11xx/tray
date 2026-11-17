@@ -4,6 +4,10 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- On the phone, the note box's foot offers Discard draft, a bin after Camera, while the
+  composer holds anything and no recording runs. It empties the draft in one tap, its text
+  and every photo and recording, and the receipt says "Draft discarded" with Undo, which
+  puts the draft back as it was, Link included.
 - A note with no place yet, or none ever, can be archived: it leaves the open list, and
   the count of open notes arc's intake reads, without being triaged, and stays findable.
   `tray archive ID` archives an open note and `tray unarchive ID` brings it back to open

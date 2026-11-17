@@ -296,6 +296,16 @@ export async function sendDraft({id, text, hint, created, parts: ids, linked = f
   changed();
 }
 
+/** Empties the draft of its text and of the finished parts whose IDs are
+ *  PARTS, Link left LINKED, in one transaction. Every part it does not
+ *  name stays, a recording still being made into the draft included. */
+export async function emptyDraft({parts: ids, linked = false}) {
+  await transact([DRAFT], "readwrite", (draft) => {
+    for (const id of ids) draft.delete(partKey(id));
+    draft.put({key: NOTE, text: "", linked, chosen: null});
+  });
+}
+
 /** Brings a note back to the draft: the draft's text becomes TEXT, with
  *  LINKED and CHOSEN (loadDraft's), and PARTS, {id, kind, type, blob, sha256, size, duration,
  *  width, height, at}, join it; with REMOVE, the entry of that ID leaves

@@ -1,18 +1,23 @@
 // The app: the data and every effect behind the screen. The screen itself
 // is the kit's module (host.js), which this file tells what to show and
 // which tells it what a person activated: a hint label, Add, Record, Send,
-// Link, Photo, Camera, a part's remove, Retry for every capture that failed
-// and may yet go, a failed capture, a recent row or one of their photos,
-// Discard on an opened capture, Archive, Unarchive, Discard or Restore on an
-// opened row, Undo, Handled, Show older items, or a setting: Photos, Theme
-// or Dark style. The settings are kept on the phone.
+// Link, Photo, Camera, Discard draft, a part's remove, Retry for every
+// capture that failed and may yet go, a failed capture, a recent row or one
+// of their photos, Discard on an opened capture, Archive, Unarchive,
+// Discard or Restore on an opened row, Undo, Handled, Show older items, or
+// a setting: Photos, Theme or Dark style. The settings are kept on the
+// phone.
 //
 // The composer is the note being written: the note field's text and the
 // parts it holds, photos and, while Link is on, recordings. It is kept in
 // the queue's draft as it changes, each change stored in a task after the
 // one whose frame shows it, so a reload or a killed app finds it as it
 // was. Send queues it as one note and empties it, and Link returns to what
-// was set by hand before it.
+// was set by hand before it. Discard draft empties it at once, text and
+// every part together, and its receipt offers Undo, which puts the draft
+// back as it was, parts in order and Link as it stood. It is offered only
+// while the composer holds something and no recording runs or is saved,
+// so a recording joining the note is never part of what it discards.
 //
 // The recent list holds the open items, or with Handled pressed every
 // item; the choice is kept on the phone. The service counts the open items
@@ -39,13 +44,12 @@
 // brings it back, whichever device sent it. Each needs the service, and
 // none queues.
 //
-// After Send, a recording sent at once, a Discard or an Archive, the
-// receipt above the dock names what was sent, what it held and where it
-// went, and offers
-// Undo for the Undo window, until the next message replaces it; then the
-// notice slot holds what it held before, or nothing. A capture's receipt
-// says "kept" in place of "sent" while the capture waits on the phone, its
-// upload failed or the phone offline.
+// After Send, a recording sent at once, Discard draft, a Discard or an
+// Archive, the receipt above the dock names what was sent, what it held
+// and where it went, and offers Undo for the Undo window, until the next
+// message replaces it; then the notice slot holds what it held before, or
+// nothing. A capture's receipt says "kept" in place of "sent" while the
+// capture waits on the phone, its upload failed or the phone offline.
 // What was sent is kept on the page meanwhile, even once its receipt
 // comes. Undoing a capture still queued takes it out of the queue, while
 // no upload runs, so it never reaches the service; one the service holds,
@@ -53,7 +57,8 @@
 // about stays as it is. Either way the composer gets back only what the
 // service no longer keeps open: its text after the composer's, and its
 // parts after the composer's, as anything joins it. Undoing a Discard
-// restores the note, and undoing an Archive unarchives it.
+// restores the note, undoing an Archive unarchives it, and undoing Discard
+// draft gives the composer the draft back, after anything it holds.
 //
 // Link says where recordings go: into the note being written, or each a
 // note of its own. A person sets it by hand; besides, as the composer comes
@@ -140,7 +145,7 @@ const FALLBACK_SETTINGS = {bitrate: 24000, hints: [], undo_seconds: 8, discard_h
 const DESTINATION = 1, RECORD = 2, SEND = 3, RETRY = 4, DISCARD = 5, EXPAND = 7, OLDER = 8, HANDLED = 9,
       LINK = 10, PHOTO = 11, CAMERA = 12, REMOVE = 13, VIEW = 14, ORIGINALS = 15, UNDO = 16,
       DISCARD_NOTE = 17, RESTORE_NOTE = 18, DROP = 19, THEME = 20, DARK_STYLE = 21, ENTRY = 22,
-      ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25, ARCHIVE_NOTE = 26, UNARCHIVE_NOTE = 27;
+      ADD_HINT = 23, REMOVE_HINT = 24, UPDATE = 25, ARCHIVE_NOTE = 26, UNARCHIVE_NOTE = 27, EMPTY = 28;
 const DEVICE_SCHEMA = "tray-device/1", HINT_SCHEMA = "tray-hint/1", CLIENT_REFUSED = "tray-client-refused/1";
 // The most hint labels the service's list holds.
 const MOST_HINTS = 16;
@@ -201,6 +206,7 @@ const app = {
   device: null,
   // What Undo would undo while the receipt offers it: {kind: "capture",
   // what, id, content: {text, hint, parts}}, WHAT "Note" or "Recording", or
+  // {kind: "draft", content}, a draft discarded, or
   // {kind: "discard" or "archive", id, item}, or {kind: "hint", name, place}, a label
   // removed from PLACE in the row, with the receipt's title and meta, and
   // at, when it was offered.
@@ -1199,6 +1205,31 @@ async function sendNote() {
   }
 }
 
+// Empties the composer of its text and every part, and offers Undo, which
+// gives them back with Link as it stood. A recording running or being
+// saved is never part of it, here or in the stored draft.
+async function discardDraft() {
+  if (app.recording || app.saving || joining || !holding()) return;
+  const field = $("text");
+  const text = field.value;
+  const {parts, chosen, auto, base} = app.draft;
+  field.value = "";
+  app.draft = {parts: [], base, chosen: null, auto: false, holds: false};
+  clearTimeout(typing);
+  typing = null;
+  render();
+  try {
+    await store(() => queue.emptyDraft({parts: parts.map((part) => part.id), linked: base}));
+    offerUndo("Draft discarded", receiptMeta(parts, null),
+              {kind: "draft", content: {text, parts, link: {chosen, auto}}});
+  } catch (error) {
+    // The stored draft is as it was.
+    field.value = text;
+    app.draft = {...app.draft, parts: [...parts, ...app.draft.parts], chosen, auto, holds: true};
+    say(`Could not discard the draft: ${error.message}`, "error");
+  }
+}
+
 // Undo, Discard, Restore, Archive and Unarchive
 
 // What a note Restore, Unarchive or Undo reopens becomes: open, untriaged.
@@ -1239,9 +1270,10 @@ function placeItem(item) {
   render();
 }
 
-// Gives the composer back CONTENT, {text, hint, parts}, of a note the
-// service does not keep open, after what it holds, as anything joining it
-// goes; with REMOVE, its entry leaves the queue in the same write.
+// Gives the composer back CONTENT, {text, hint, parts, link}, of a note the
+// service does not keep open or of a draft discarded, after what it holds,
+// as anything joining it goes, and Link as LINK had it; with REMOVE, its
+// entry leaves the queue in the same write.
 async function giveBack(content, remove) {
   clearTimeout(typing);
   typing = null;
@@ -1314,6 +1346,11 @@ async function undo() {
         placeItem({...offered.item, ...REOPENED});
         say(discarded ? "Note restored" : "Note unarchived");
       }
+      return;
+    }
+    if (offered.kind === "draft") {
+      await giveBack(offered.content, false);
+      say("The draft is back");
       return;
     }
     const outcome = await undoCapture(offered);
@@ -1841,6 +1878,9 @@ async function act(action, first, held = 0) {
       break;
     case SEND:
       await sendNote();
+      break;
+    case EMPTY:
+      await discardDraft();
       break;
     case LINK:
       toggleLink();

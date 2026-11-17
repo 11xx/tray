@@ -8,9 +8,9 @@
  * on the keyboard while it is up. It holds everything that makes a note:
  * the note box, which grows upward with its text, holding the parts the
  * note has over the note field and its tools along its foot, Link, Photo
- * and Camera, with Send at the foot's end; under it the hint labels and
- * the record bar. Above it lies the notice slot, and a test copy's band is
- * its top edge. */
+ * and Camera, then Discard draft while it holds anything, with Send at the
+ * foot's end; under it the hint labels and the record bar. Above it lies
+ * the notice slot, and a test copy's band is its top edge. */
 
 #include "skin.h"
 
@@ -580,6 +580,14 @@ static void note_box(float width, int32_t parent) {
             tool(KIT_DO_PHOTO, KIT_ICON_PHOTO, CLAY_STRING("Add photos"), false, false, group, CLAY_ID("tool-photo"));
             tool(KIT_DO_CAMERA, KIT_ICON_CAMERA, CLAY_STRING("Take a photo"), false, false, group,
                  CLAY_ID("tool-camera"));
+            /* Discard draft, half a target apart from the tools that add
+             * and far from Send, which every note taps: offered while the
+             * composer holds something and no recording runs or is saved. */
+            if (has(KIT_HAS_NOTE) && !has(KIT_RECORDING | KIT_SAVING)) {
+                CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(BASE.touch / 2)}}}) {}
+                tool(KIT_DO_EMPTY, KIT_ICON_BIN, CLAY_STRING("Discard draft"), false, false, group,
+                     CLAY_ID("tool-empty"));
+            }
             CLAY({.layout = {.sizing = {CLAY_SIZING_GROW(0)}}}) {}
             send(group);
         }

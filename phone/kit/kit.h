@@ -178,7 +178,7 @@ enum kit_command_kind {
  * keeps the set's weight. */
 enum kit_icon { KIT_ICON_LINK = 1, KIT_ICON_PHOTO = 2, KIT_ICON_CAMERA = 3, KIT_ICON_REMOVE = 4,
                 KIT_ICON_WAVE = 5, KIT_ICON_SWITCH = 6, KIT_ICON_CHEVRON = 7, KIT_ICON_TRAY = 8,
-                KIT_ICON_ADD = 9 };
+                KIT_ICON_ADD = 9, KIT_ICON_BIN = 10 };
 
 typedef struct kit_command {   /* 48 bytes */
     uint32_t kind;             /*  0 */
@@ -340,6 +340,7 @@ enum kit_control {
     KIT_DO_UPDATE = 25,     /* apply the update ready now */
     KIT_DO_ARCHIVE_NOTE = 26, /* row: archive the expanded row's open note */
     KIT_DO_UNARCHIVE_NOTE = 27, /* row: bring the expanded row's archived note back to open */
+    KIT_DO_EMPTY = 28,      /* empty the composer of its text and every part it holds */
 };
 
 /* Colours, by kit_palette's index. */

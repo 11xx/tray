@@ -46,6 +46,8 @@ export const ICONS = {
   8: "M2 8.4V13.93Q2 15.6 3.67 15.6H20.33Q22 15.6 22 13.93V8.4",
   // Add: a plus.
   9: "M12 5v14M5 12h14",
+  // Discard draft: a bin under its lid and handle, two ribs down its side.
+  10: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
 };
 const COMMAND = 48, HEADER = 16, WORDS = COMMAND / 4;
 const LINE = 48, LINES_HEADER = 8; // a kit_line, and kit_lines' header
