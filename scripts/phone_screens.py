@@ -34,6 +34,11 @@ held clock puts it. The screens:
 - just-sent: the receipt after a seven-second recording for arc, with
   Undo, its line a third run, and the recording on top of the pile;
 - just-sent-a-note: the receipt after Send of a typed note for karst;
+- a-draft-to-discard: the composer holding a line of text, a photo, a
+  five-second recording and another photo, Link on by itself, Discard
+  draft offered after Camera;
+- a-draft-discarded: that draft discarded, the composer empty and Link
+  off again, and the receipt with Undo, its line a third run;
 - an-opened-note: a note of this phone's opened, its text, a recording
   with its transcript and a photo, scrolled to its foot, Archive, Discard
   and Close;
@@ -849,6 +854,20 @@ def just_sent_a_note(s):
     time.sleep(1)
 
 
+def a_draft_to_discard(s):
+    s.open(PILE)
+    s.type("Measure the shed door before ordering hinges")
+    s.photos("rows")
+    s.record(5)
+    s.photos("tall")
+
+
+def a_draft_discarded(s):
+    a_draft_to_discard(s)
+    s.press_exactly("Discard draft")
+    s.receipt(1 / 3)
+
+
 def an_opened_note(s):
     s.open(PILE)
     s.open_note(BEAN_POLES)
@@ -1437,6 +1456,8 @@ SCREENS = [
     ),
     Design("just-sent", just_sent),
     Design("just-sent-a-note", just_sent_a_note),
+    Design("a-draft-to-discard", a_draft_to_discard),
+    Design("a-draft-discarded", a_draft_discarded),
     Design("an-opened-note", an_opened_note),
     Design("handled-and-settings", handled_and_settings),
     Design("the-keyboard-open", the_keyboard_open),
