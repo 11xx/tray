@@ -9,6 +9,7 @@ import pytest
 from notes import AUDIO, digest, note
 from test_service import ID, LOGIN, put, request
 
+from tray import changes
 from tray.item import id_time
 from tray.service import Server
 from tray.store import Store
@@ -299,3 +300,27 @@ def test_an_unknown_state_is_refused(server):
         status, _, data = request(port_of(s), "GET", f"/items?state={bad}")
         assert status == 400, bad
         assert "open, filed, done, discarded" in json.loads(data)["error"], bad
+
+
+def test_a_close_as_the_watcher_starts_waits_for_it(tmp_path, monkeypatch):
+    """close() from another thread while start() takes its first look
+    returns once the watcher has started and ended, raising nothing. Rejects
+    a close that finds the watcher marked started before its thread runs
+    and cannot join it, which leaves tray serve, stopped as it starts,
+    running forever."""
+    looking = threading.Event()
+
+    def slow_fingerprint(store):
+        looking.set()
+        time.sleep(0.05)
+        return ()
+
+    monkeypatch.setattr(changes, "fingerprint", slow_fingerprint)
+    watcher = changes.Changes(Store(tmp_path / "data"))
+    starting = threading.Thread(target=watcher.start)
+    starting.start()
+    assert looking.wait(5)
+    watcher.close()
+    starting.join(5)
+    watcher.thread.join(5)
+    assert not starting.is_alive() and not watcher.thread.is_alive()

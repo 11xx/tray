@@ -65,7 +65,12 @@ class Changes:
         self.last = None
 
     def start(self):
-        if not self.started:
+        """Start the watcher, unless it has started or closed. A close()
+        from another thread waits for a start under way, so it always finds
+        the watcher either running or never to run."""
+        with self.condition:
+            if self.started or self.closed:
+                return
             self.started = True
             self.last = self._fingerprint()
             self.thread.start()
@@ -78,8 +83,9 @@ class Changes:
         with self.condition:
             self.closed = True
             self.condition.notify_all()
+            started = self.started
         self.poked.set()
-        if self.started:
+        if started:
             self.thread.join()
 
     @contextmanager
