@@ -4,6 +4,9 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- The phone app restores the draft it keeps before it shows the note field, without waiting
+  on the service, so text typed as the app opens while the service is slow or silent no
+  longer replaces the draft's text.
 - The phone app gives up an upload the service does not answer, after five seconds and a
   second more for every 4 KiB it carries, and tries it again later. A note sent while the
   service's address is silent, as with the tailnet down, says "kept" before its Undo goes,

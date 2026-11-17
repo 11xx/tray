@@ -1102,19 +1102,26 @@ function takePhoto() {
   });
 }
 
-async function restoreDraft() {
-  const draft = await queue.loadDraft();
-  const field = $("text");
-  if (!field.value) field.value = draft.text;
+// Puts DRAFT, loadDraft's, in the composer and shows the screen, or, given
+// {error}, says the draft could not be read.
+function restoreDraft(draft) {
+  if (draft.error) {
+    say(`Could not restore the draft: ${draft.error.message}`, "error");
+    return;
+  }
+  $("text").value = draft.text;
   app.draft.base = draft.linked;
   app.draft.chosen = draft.chosen;
   app.draft.auto ||= carried.auto;
-  const known = new Set(app.draft.parts.map((part) => part.id));
-  app.draft.parts.push(...draft.parts.filter((part) => !known.has(part.id)));
+  app.draft.parts.push(...draft.parts);
   // A composer found holding something keeps Link as set by hand: Link
   // turns on by itself only for a note begun this visit.
   app.draft.holds ||= holding();
   render();
+}
+
+// Draws the thumbnails of the composer's photos that have none.
+async function drawThumbnails() {
   for (const part of app.draft.parts) {
     if (part.kind !== "image" || part.image) continue;
     try {
@@ -1931,7 +1938,9 @@ async function start() {
     app.device = id;
     render();
   });
-  app.host = await startHost({
+  // The draft is read from the phone, never waiting on the service.
+  const draft = queue.recover().then(() => queue.loadDraft()).catch((error) => ({error}));
+  const host = startHost({
     tiles: $("tiles"),
     dock: $("dock"),
     scroller: $("scroller"),
@@ -1941,7 +1950,12 @@ async function start() {
   }, (action, first, held) => act(action, first, held).catch((error) => say(error.message, "error")), meterLevel,
   // Said as news, not as an error an upload clears: the page goes on drawing.
   (trouble) => say(trouble, "shown"), pressed);
-  render();
+  // render draws nothing until app.host is set: the composer first shows
+  // holding the draft, so nothing typed or tapped is kept over it.
+  let restored;
+  [app.host, restored] = await Promise.all([host, draft]);
+  restoreDraft(restored);
+  const thumbnails = drawThumbnails();
   app.host.frame();
   bind();
   watchPinches();
@@ -1958,8 +1972,7 @@ async function start() {
     requestSync();
     say("Shared item queued");
   }
-  await queue.recover();
-  await restoreDraft();
+  await thumbnails;
   await upload({recent: false});
   await recent;
   listen();

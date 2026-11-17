@@ -5,6 +5,7 @@ uploaded part by part, in a headless browser against the real service."""
 import base64
 import hashlib
 import json
+import threading
 
 LINK = "Link recordings to this note"
 RECORDING = "document.body.dataset.recording"
@@ -113,6 +114,42 @@ def test_sending_the_draft_takes_only_the_parts_the_note_names(phone):
            })"""
     )
     assert left == [["taken"], ["left"]]
+
+
+# The stored draft's text, read from the page.
+STORED = "import('/queue.js').then((q) => q.loadDraft()).then((d) => d.text)"
+FIELD = "document.getElementById('text')"
+
+
+def test_typing_while_the_service_is_silent_keeps_the_stored_draft(phone):
+    """Text typed into the note field while the page starts, the service
+    not yet answering its settings, joins the stored draft's text, in the
+    field and in the draft, past the wait before typing is stored. Rejects
+    a composer that shows before the draft is restored, its first keystroke
+    stored over the draft's text."""
+    p = phone()
+    p.open()
+    p.browser.evaluate(
+        "import('/queue.js').then((q) => q.saveDraft({text: 'kept draft', linked: false}))"
+    )
+    answer = threading.Event()
+    p.proxy.before = lambda method, path: (
+        path.startswith("/settings") and answer.wait(10)
+    )
+    p.browser.evaluate("window.__left = true")
+    p.browser.call("Page.reload", {})
+    p.browser.wait_for(
+        f"window.__left !== true && !{FIELD}.hidden", what="the note field"
+    )
+    p.browser.evaluate(f"{FIELD}.focus()")
+    p.browser.call("Input.insertText", {"text": "!"})
+    p.browser.wait_for(
+        f"{STORED}.then((text) => text === {FIELD}.value)", what="the typing stored"
+    )
+    answer.set()
+    p.browser.wait_for("document.body.dataset.ready === 'true'", what="the page")
+    assert p.browser.evaluate(f"{FIELD}.value") == "kept draft!"
+    assert p.browser.evaluate(STORED) == "kept draft!"
 
 
 def test_photos_from_the_picker_join_and_send_as_one_note(phone, tmp_path):
