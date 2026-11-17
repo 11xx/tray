@@ -4,6 +4,8 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.17
 
+- A read of the store while its first note is being written, by `tray` or the service, reads
+  the new store instead of refusing it as `tray-store/1`.
 - On the phone in dark and black, an archived note's edge is a deeper amber, darker than an
   open note's yellow, so the two tell apart at a glance down the list under Handled.
 - On the phone, Discard on an opened failed note offers Undo, as every other Discard does:

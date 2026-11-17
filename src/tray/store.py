@@ -320,24 +320,36 @@ class Store:
     def check_version(self, create=False):
         """Refuse a data directory holding another version of the store. A
         directory with no version and no store in it is new: with create its
-        version is written."""
-        marker = self.path("version")
-        try:
-            found = marker.read_text("utf-8").strip()
-        except FileNotFoundError:
-            if any(self.path(name).exists() for name in LEGACY):
+        version is written.
+
+        locked writes the version before any directory, so a legacy name
+        beside a missing version marks tray-store/1 only if the version is
+        still missing once the name is seen; otherwise a writer created the
+        store meanwhile."""
+        found = self._read_version()
+        if found is None and any(self.path(name).exists() for name in LEGACY):
+            found = self._read_version()
+            if found is None:
                 raise VersionError(
                     f"{self.root} holds a tray-store/1 store; convert it to"
                     f" {STORE_VERSION} with {MIGRATION} from the tray sources"
-                ) from None
+                )
+        if found is None:
             if create:
-                self.write(marker, f"{STORE_VERSION}\n".encode())
+                self.write(self.path("version"), f"{STORE_VERSION}\n".encode())
             return
         if found != STORE_VERSION:
             raise VersionError(
                 f"{self.root} holds a store of version {found!r}; tray reads"
                 f" {STORE_VERSION}"
             )
+
+    def _read_version(self):
+        """The version file's content, or None when there is none."""
+        try:
+            return self.path("version").read_text("utf-8").strip()
+        except FileNotFoundError:
+            return None
 
     def _check(self):
         """Whether the store exists, after checking its root and version."""

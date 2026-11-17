@@ -596,6 +596,28 @@ def test_the_store_version_is_recorded_and_enforced(tmp_path):
         store.scan()
 
 
+def test_a_store_created_during_a_read_is_not_refused_as_tray_store_1(
+    tmp_path, monkeypatch
+):
+    """A read that finds no version file, and then finds the items directory
+    a writer created meanwhile with the store's first note, reads that store.
+    Rejects refusing a store being created as a tray-store/1 one."""
+    root = tmp_path / "data"
+    root.mkdir(mode=0o700)
+    reader, writer = Store(root), Store(root)
+    path = reader.path
+    looked_up = [()]
+
+    def path_after_writer(*parts):
+        if parts == ("items",) and looked_up[-1] == ("version",):
+            note(writer, "first", id=ID)
+        looked_up.append(parts)
+        return path(*parts)
+
+    monkeypatch.setattr(reader, "path", path_after_writer)
+    assert [item.id for item in reader.scan()] == [ID]
+
+
 def test_a_failed_rename_leaves_the_previous_file_and_no_temp_files(store, monkeypatch):
     """A write that fails at the rename leaves the old file intact and removes
     its temp file. Rejects in-place writes."""
