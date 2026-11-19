@@ -20,7 +20,7 @@ def test_a_missing_config_means_defaults(tmp_path, config_file):
         "data_dir": str(tmp_path / "ai" / "tray"),
         "media_keep_days": 30,
         "hints": ["arc", "karst"],
-        "transcriber": "ai-transcribe",
+        "transcriber": "depose",
         "bitrate": 24000,
         "undo_seconds": 8,
         "discard_hold_ms": 1500,
@@ -37,12 +37,13 @@ def test_config_values_override_defaults(config_file, monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config_file.write_text(
         'format = "org"\ndata_dir = "~/tray"\nbitrate = 16000\n'
-        'listen = "[::1]:9000"\nallowed_logins = ["someone@example.com"]\n'
+        'transcriber = "ai-transcribe"\nlisten = "[::1]:9000"\nallowed_logins = ["someone@example.com"]\n'
     )
     config = load()
     assert config["format"] == "org"
     assert config["data_dir"] == str(tmp_path / "home" / "tray")
     assert config["bitrate"] == 16000
+    assert config["transcriber"] == "ai-transcribe"
     assert config["listen"] == "[::1]:9000"
     assert config["allowed_logins"] == ["someone@example.com"]
 

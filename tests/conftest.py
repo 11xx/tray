@@ -67,10 +67,10 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture
 def make_stub(tmp_path):
-    """Write an executable stand-in for ai-transcribe with fixed behaviour and
+    """Write an executable stand-in for depose with fixed behaviour and
     return its path; its runs are counted in the file at path.count."""
 
-    def make(exit=0, sleep=0, name="ai-transcribe", stdout=None):
+    def make(exit=0, sleep=0, name="depose", stdout=None):
         path = tmp_path / "bin" / name
         path.parent.mkdir(exist_ok=True)
         settings = {
@@ -98,7 +98,7 @@ def real_notes(tmp_path, monkeypatch):
     configured = os.environ.get("TRAY_TEST_AI_TRANSCRIBE")
     if not configured:
         pytest.skip(
-            "set TRAY_TEST_AI_TRANSCRIBE to the fixture-capable ai-transcribe executable"
+            "set TRAY_TEST_AI_TRANSCRIBE to the fixture-capable depose executable"
         )
     executable = Path(configured)
     assert executable.is_absolute() and os.access(executable, os.X_OK), configured
@@ -124,7 +124,7 @@ def real_notes(tmp_path, monkeypatch):
             "HF_TOKEN",
         }:
             monkeypatch.delenv(key)
-    settings = roots["XDG_CONFIG_HOME"] / "ai-transcribe" / "settings.toml"
+    settings = roots["XDG_CONFIG_HOME"] / "depose" / "settings.toml"
     settings.parent.mkdir()
     settings.write_text('[setups.notes.routing]\nbackend = "fixture"\noffline = true\n')
     script = tmp_path / "notes.json"
@@ -201,7 +201,7 @@ def real_notes(tmp_path, monkeypatch):
             note(store, text, audio=[self.recording(id)], source="phone", id=id)
 
         def calls(self):
-            ledger = roots["XDG_STATE_HOME"] / "ai-transcribe" / "usage.jsonl"
+            ledger = roots["XDG_STATE_HOME"] / "depose" / "usage.jsonl"
             return (
                 [json.loads(line) for line in ledger.read_text().splitlines()]
                 if ledger.exists()

@@ -153,7 +153,7 @@ given with `tray --config PATH`. Every key is optional:
 - `media_keep_days`: the days a triaged note keeps its recordings and photos, default `30`.
 - `hints`: the hint labels the list starts from (see Hints), default `["arc", "karst"]`.
   `destinations` is read as `hints` when `hints` is not set.
-- `transcriber`: the transcription program, default `"ai-transcribe"`. Give an absolute path
+- `transcriber`: the transcription program, default `"depose"`. Give an absolute path
   when the service's `PATH` does not include it.
 - `allowed_logins`: the tailnet logins the service accepts, default none.
 - `listen`: the service's loopback `HOST:PORT`, default `"127.0.0.1:8740"`.
@@ -816,7 +816,7 @@ read-only buffer; with several, `a` asks which.
 A recording's parts start with `transcript` `pending`. A job is one recording, named by its
 blob, so the same recording in several notes is transcribed once, and a note holding a
 recording already transcribed has it at once. The configured program (`transcriber`, default
-`ai-transcribe`) runs as `<transcriber> run <blob> --setup notes --caller-tag tray --json`.
+`depose`) runs as `<transcriber> run <blob> --setup notes --caller-tag tray --json`.
 The notes setup configures routing, zero data retention for cloud speech, and a content-free
 local usage receipt attributable to tray. Tray reads the `ai-transcribe-result/1` run
 document from stdout. Timed segments give a paragraph break at each measured gap over 2 s.

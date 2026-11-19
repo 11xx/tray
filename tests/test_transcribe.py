@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 from notes import digest, note
 
+from tray.config import load
 from tray.store import Store
 from tray.transcribe import Transcriber, Worker, read_transcript
 
@@ -112,15 +114,19 @@ def test_a_transcript_never_touches_the_body(store, real_notes, tray, tmp_path):
     assert "voice           Remember to file the tray note." in tray("list").stdout
 
 
-def test_two_notes_holding_one_recording_share_its_transcript(store, real_notes):
+def test_two_notes_holding_one_recording_share_its_transcript(
+    store, real_notes, monkeypatch
+):
     """The same recording in two notes is transcribed once: one run, one
     transcript, and both notes' parts done; a third note holding it later is
     done at once. Rejects transcribing per note."""
     data = real_notes.recording(ID)
     note(store, "first", audio=[data], id=ID)
     note(store, "second", audio=[data], id="20261108T120000Z-0002")
-    stub = real_notes.program
-    worker = transcriber(store, stub)
+    monkeypatch.setenv(
+        "PATH", str(real_notes.program.parent) + os.pathsep + os.environ["PATH"]
+    )
+    worker = transcriber(store, load()["transcriber"])
     assert [
         worker.attempt(real_notes.blob(), scheduled=True).outcome for _ in range(2)
     ] == [
@@ -416,6 +422,7 @@ def test_incompatible_real_result_schema_reaches_tray_rejection(
     program = tmp_path / "result-schema-fault"
     program.write_text(f"""#!{sys.executable}
 import json
+import os
 import subprocess
 import sys
 child = subprocess.run([{str(real_notes.program)!r}, *sys.argv[1:]],

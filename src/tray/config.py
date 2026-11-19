@@ -34,7 +34,7 @@ def defaults():
         "data_dir": None,
         "media_keep_days": 30,
         "hints": ["arc", "karst"],
-        "transcriber": "ai-transcribe",
+        "transcriber": "depose",
         "bitrate": 24000,
         "undo_seconds": 8,
         "discard_hold_ms": 1500,
