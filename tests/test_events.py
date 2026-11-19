@@ -110,7 +110,7 @@ def port_of(server):
     return server.server_address[1]
 
 
-def test_the_stream_moves_with_the_services_own_writes(server, make_stub):
+def test_the_stream_moves_with_the_services_own_writes(server, real_notes):
     """A client on /events gets the generation on connect, a new one at once
     after a PUT, and another once the service's transcription worker lands
     the transcript, with the watcher's period too long to have seen them.
@@ -128,9 +128,9 @@ def test_the_stream_moves_with_the_services_own_writes(server, make_stub):
     assert put(port_of(s), ID, "buy oat milk")[0] == 201
     after_put = stream.generation_after(hello["generation"], 2)
 
-    assert put(port_of(s), LATER, audio=[AUDIO])[0] == 201
+    assert put(port_of(s), LATER, audio=[real_notes.recording()])[0] == 201
     after_audio = stream.generation_after(after_put, 2)
-    worker = Worker(Transcriber(s.store, str(make_stub())), log=lambda _: None)
+    worker = Worker(Transcriber(s.store, str(real_notes.program)), log=lambda _: None)
     worker.start()
     try:
         landed = stream.generation_after(after_audio, 20)
