@@ -116,7 +116,7 @@ def test_json_contract_keys(tray, tmp_path):
     assert list(show) == ITEM_KEYS
     data_dir = tmp_path / "ai" / "tray"
     assert show == {
-        "schema": "tray-item/4",
+        "schema": "tray-item/5",
         "id": ID,
         "path": str(data_dir / "items" / f"{ID}.md"),
         "format": "md",
@@ -141,7 +141,7 @@ def test_json_contract_keys(tray, tmp_path):
 
     listing = tray("list", "--json")
     assert list(listing) == ["schema", "items", "total"]
-    assert listing["schema"] == "tray-list/4" and listing["total"] == 1
+    assert listing["schema"] == "tray-list/5" and listing["total"] == 1
     row = listing["items"][0]
     assert list(row) == [key for key in ITEM_KEYS if key != "text"]
     assert row["first_line"] == "first words"

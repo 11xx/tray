@@ -68,15 +68,16 @@ def make_stub(tmp_path):
     """Write an executable stand-in for ai-transcribe with fixed behaviour and
     return its path; its runs are counted in the file at path.count."""
 
-    def make(exit=0, sleep=0, silent=False, name="ai-transcribe"):
+    def make(exit=0, sleep=0, name="ai-transcribe", stdout=None):
         path = tmp_path / "bin" / name
         path.parent.mkdir(exist_ok=True)
         settings = {
             "STUB_EXIT": str(exit),
             "STUB_SLEEP": str(sleep),
             "STUB_COUNT": str(path) + ".count",
-            "STUB_SILENT": "1" if silent else "",
         }
+        if stdout is not None:
+            settings["STUB_STDOUT"] = stdout
         assignments = " ".join(f"{k}={shlex.quote(v)}" for k, v in settings.items())
         stub = FIXTURES / "transcribe" / "stub.py"
         path.write_text(

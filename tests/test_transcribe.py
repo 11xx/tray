@@ -1,5 +1,6 @@
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 from notes import digest, note
 
 from tray.store import Store
-from tray.transcribe import Transcriber, Worker, transcript_text
+from tray.transcribe import Transcriber, Worker, read_transcript
 
 ID = "20261108T120000Z-v01c"
 NOW = datetime(2026, 11, 8, 12, 0, 0, tzinfo=UTC)
@@ -15,6 +16,24 @@ FIXTURE_TEXT = (
     "Remember to file the tray note. It goes to the arc journal.\n\n"
     "A second thought after a pause.\n"
 )
+
+
+ACCOUNT = {
+    "route": "example:notes",
+    "reported_model": "observed-example",
+    "cost": {"estimated_usd": 0.001, "reported_usd": 0.002},
+}
+
+
+def envelope(**fields):
+    return json.dumps(
+        {
+            "schema": "ai-transcribe-result/1",
+            "operation": "run",
+            "status": "succeeded",
+            **fields,
+        }
+    )
 
 
 def runs(stub):
@@ -51,11 +70,9 @@ def transcriber(store, program, **kwargs):
     return Transcriber(store, str(program), clock=lambda: NOW, **kwargs)
 
 
-def test_the_transcript_is_built_from_utterance_records(store, make_stub):
-    """The transcript is the stripped utterance texts joined by spaces, with
-    a new paragraph where the silence between utterances exceeds 2 s; the
-    region-attribution record and transcript.md's markup are not read.
-    Rejects reading transcript.md or ignoring the record kind."""
+def test_the_transcript_is_built_from_the_structured_notes_result(store, make_stub):
+    """The configured program receives the notes argv. Timed segment text
+    retains pauses over 2 s. Rejects the export protocol and flat prose."""
     voice(store)
     stub = make_stub()
     result = transcriber(store, stub).attempt(blob())
@@ -63,16 +80,7 @@ def test_the_transcript_is_built_from_utterance_records(store, make_stub):
     assert transcript(store) == "done"
     assert store.transcript_text(blob()) == FIXTURE_TEXT
     assert store.retries() == {}
-    job = store.path("transcripts", blob(), "local")
-    assert (next(job.iterdir()) / "transcript.md").is_file()
-
-
-def test_without_a_printed_path_the_newest_segments_file_is_read(store, make_stub):
-    """When the last stdout line names no job, the newest segments.jsonl under
-    the output directory is read. Rejects failing a finished transcription."""
-    voice(store)
-    transcriber(store, make_stub(silent=True)).attempt(blob())
-    assert store.transcript_text(blob()) == FIXTURE_TEXT
+    assert not store.path("transcripts", blob()).exists()
 
 
 def test_a_transcript_never_touches_the_body(store, make_stub, tray, tmp_path):
@@ -96,6 +104,7 @@ def test_a_transcript_never_touches_the_body(store, make_stub, tray, tmp_path):
     assert shown["text"] == "  my own words\r\nkept as typed\n\n"
     assert shown["first_line"] == "my own words"
     assert shown["parts"][0]["transcript_text"] == FIXTURE_TEXT
+    assert shown["parts"][0]["transcript_account"] == ACCOUNT
     assert tray("show", other, "--json")["first_line"] == FIXTURE_TEXT.split("\n")[0]
     plain = tray("show", ID).stdout
     assert plain.startswith(after.decode().replace("\r\n", "\n"))
@@ -121,42 +130,95 @@ def test_two_notes_holding_one_recording_share_its_transcript(store, make_stub):
     assert {transcript(store, id) for id in (ID, "20261108T120000Z-0002")} == {"done"}
     note(store, "third", audio=[data], id="20261108T120000Z-0003")
     assert transcript(store, "20261108T120000Z-0003") == "done"
-    assert sorted(path.name for path in store.path("transcripts").iterdir()) == [
-        blob(),
-        f"{blob()}.txt",
+    reopened = Store(store.root)
+    for id in (ID, "20261108T120000Z-0002", "20261108T120000Z-0003"):
+        part = reopened.describe(reopened.get(id), local=False)["parts"][0]
+        assert part["transcript_text"] == FIXTURE_TEXT
+        assert part["transcript_account"] == ACCOUNT
+    assert [path.name for path in store.path("transcripts").iterdir()] == [
+        f"{blob()}.json"
     ]
 
 
 def test_transcript_text_edges():
-    """Blank utterances are skipped, gaps of exactly 2 s stay in one
-    paragraph, and no utterances give an empty body. Rejects spurious breaks."""
-    rows = [
-        {"kind": "utterance", "text": " a ", "start": 0, "end": 1},
-        {"kind": "utterance", "text": "  ", "start": 1, "end": 9},
-        {"kind": "utterance", "text": "b", "start": 3.0, "end": 4},
-        {"kind": "coverage", "text": "not speech", "start": 4, "end": 5},
-        {"kind": "utterance", "text": "c", "start": 6.01, "end": 7},
+    """A gap of exactly 2 s stays within a paragraph and blank segments do
+    not affect gap detection. Untimed speech does not imply a measured gap."""
+    segments = [
+        {"text": " a ", "start": 0, "end": 1},
+        {"text": "  ", "start": 1, "end": 9},
+        {"text": "b", "start": 3.0, "end": 4},
+        {"text": "c", "start": 6.01, "end": 7},
+        {"text": "d", "start": None, "end": None},
+        {"text": "e", "start": 100, "end": 101},
     ]
-    assert transcript_text(json.dumps(row) for row in rows) == "a b\n\nc\n"
-    assert transcript_text(['{"kind": "region-attribution"}', ""]) == ""
-    with pytest.raises(ValueError, match="line 1"):
-        transcript_text(['{"kind": "utterance", "text": "x"}'])
+    assert read_transcript({"segments": segments})[0] == "a b\n\nc d e\n"
 
 
-def test_an_empty_transcript_is_done(store, tmp_path):
-    """A job with no utterances still marks the transcript done, with an
-    empty transcript. Rejects retrying silence forever."""
+@pytest.mark.parametrize(
+    ("reading", "expected"),
+    [
+        ({"text": "  Silent between words.  "}, "Silent between words.\n"),
+        (
+            {"segments": [{"text": "Untimed.", "start": None, "end": None}]},
+            "Untimed.\n",
+        ),
+        ({"text": "", "segments": []}, ""),
+    ],
+)
+def test_untimed_and_empty_transcripts_are_done(store, make_stub, reading, expected):
+    """A valid reading can have no timing or no utterances. Rejects retrying
+    silence or requiring timestamps from a text-only route."""
     voice(store)
-    program = tmp_path / "silent-transcriber"
-    program.write_text(
-        "#!/bin/sh\n"
-        'job="$3/local/job"; mkdir -p "$job"\n'
-        'echo \'{"kind": "region-attribution"}\' > "$job/segments.jsonl"\n'
-        'echo "$job/transcript.md"\n'
+    assert (
+        transcriber(store, make_stub(stdout=envelope(**reading)))
+        .attempt(blob())
+        .outcome
+        == "done"
     )
-    program.chmod(0o755)
-    transcriber(store, program).attempt(blob())
-    assert (transcript(store), store.transcript_text(blob())) == ("done", "")
+    assert (transcript(store), store.transcript_text(blob())) == ("done", expected)
+
+
+@pytest.mark.parametrize(
+    ("stdout", "exit", "reason"),
+    [
+        ("", 0, "no valid JSON"),
+        ("private input" * 500, 0, "no valid JSON"),
+        (envelope(schema="unknown", text="private input"), 0, "did not return"),
+        (envelope(operation="plan", text="private input"), 0, "did not return"),
+        (envelope(), 0, "no text or segments"),
+        (
+            envelope(segments=[{"text": "private input", "start": 1}]),
+            0,
+            "segment bounds",
+        ),
+        (
+            envelope(text="private input", cost={"reported_usd": True}),
+            0,
+            "invalid USD amount",
+        ),
+        (envelope(status="refused", text="private input"), 0, "does not match"),
+        (envelope(text="private input"), 1, "does not match"),
+        (envelope(status="partial", text="private input"), 3, "partial (exit 3)"),
+        (
+            envelope(status="cancelled", text="private input"),
+            130,
+            "cancelled (exit 130)",
+        ),
+    ],
+)
+def test_invalid_or_incomplete_results_do_not_publish(
+    store, make_stub, stdout, exit, reason
+):
+    """Only a complete exit-zero run can publish. Rejects accepting partial
+    speech or a mismatched exit, and copying stdout into the retry entry."""
+    voice(store)
+    job = transcriber(store, make_stub(exit=exit, stdout=stdout))
+    assert job.attempt(blob()).outcome == "failed"
+    assert store.transcript_text(blob()) is None and transcript(store) == "failed"
+    retry = store.retry(blob())
+    assert retry["last_exit"] == exit and retry["next_at"] is not None
+    assert reason in retry["last_error"]
+    assert "private input" not in retry["last_error"]
 
 
 def test_invalid_input_fails_for_good_and_other_failures_back_off(store, make_stub):
@@ -233,3 +295,113 @@ def test_the_worker_takes_pending_and_due_items_and_wakes(tmp_path, make_stub):
     finally:
         worker.stop()
     assert not worker.thread.is_alive()
+
+
+def test_replacing_a_legacy_transcript_keeps_the_previous_account_until_success(
+    store, make_stub
+):
+    """A forced failure leaves the saved text and account together. Its
+    retry replaces both for all notes, including when legacy exports exist."""
+    voice(store, text="Keep my words")
+    export = store.path("transcripts", blob())
+    export.mkdir()
+    (export / "segments.jsonl").write_text('{"kind":"utterance","text":"outdated"}')
+    store.path("transcripts", f"{blob()}.txt").write_text("legacy text\n")
+    other = "20261108T120000Z-0002"
+    note(store, "", audio=[recording(ID)], id=other)
+
+    def current(id=ID):
+        reopened = Store(store.root)
+        part = reopened.describe(reopened.get(id))["parts"][0]
+        return part["transcript"], part["transcript_text"], part["transcript_account"]
+
+    assert current() == current(other) == ("done", "legacy text\n", None)
+    charged = transcriber(store, make_stub())
+    assert charged.attempt(blob()).outcome == "skipped"
+    assert charged.attempt(blob(), force=True).outcome == "done"
+    assert current() == current(other) == ("done", FIXTURE_TEXT, ACCOUNT)
+
+    failing = transcriber(store, make_stub(exit=3, name="partial"))
+    assert failing.attempt(blob(), force=True).outcome == "failed"
+    assert current() == current(other) == ("failed", FIXTURE_TEXT, ACCOUNT)
+    assert charged.attempt(blob(), scheduled=True).outcome == "skipped"
+    result = envelope(text="A new reading.", cost={"reported_usd": 0})
+    replacement = Transcriber(
+        store,
+        str(make_stub(stdout=result, name="replacement")),
+        clock=lambda: NOW + timedelta(minutes=1),
+    )
+    assert replacement.attempt(blob(), scheduled=True).outcome == "done"
+    account = {
+        "route": None,
+        "reported_model": None,
+        "cost": {"estimated_usd": None, "reported_usd": 0},
+    }
+    assert current() == current(other) == ("done", "A new reading.\n", account)
+    assert store.get(ID).body == "Keep my words" and store.get(other).body == ""
+    assert store.retries() == {}
+
+    for id in (ID, other):
+        store.triage(id, state="done", now=NOW - timedelta(days=31))
+    assert store.purge(30, now=NOW)["purged"] == [other, ID]
+    assert store.blob_path(blob()) is None and not export.exists()
+    assert current() == current(other) == ("done", "A new reading.\n", account)
+
+
+def test_retry_cleanup_interrupted_after_publish_uses_the_published_pair(
+    tmp_path, tray, make_stub, monkeypatch
+):
+    """Reopening after publication but before retry and note-header cleanup
+    exposes the complete new transcript once and never reruns a stale retry."""
+    store = Store(tmp_path / "ai" / "tray")
+    voice(store)
+    assert transcriber(store, make_stub(exit=1)).attempt(blob()).outcome == "failed"
+    stub = make_stub()
+
+    def interrupt(*args):
+        raise OSError("interrupted after transcript publication")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_set_retry", interrupt)
+        with pytest.raises(OSError, match="interrupted after transcript publication"):
+            transcriber(store, stub).attempt(blob())
+
+    reopened = Store(store.root)
+    item = reopened.get(ID)
+    part = reopened.describe(item)["parts"][0]
+    assert item.parts[0].transcript == part["transcript"] == "done"
+    assert (part["transcript_text"], part["transcript_account"]) == (
+        FIXTURE_TEXT,
+        ACCOUNT,
+    )
+    assert part["transcribe"] is None and reopened.retries() == {}
+    assert '"transcript": "failed"' in reopened.item_path(ID).read_text()
+    shown = tray("show", ID).stdout
+    assert '"transcript": "done"' in shown
+    assert '"transcript": "failed"' not in shown
+    assert transcriber(reopened, stub).attempt(blob()).outcome == "skipped"
+    assert runs(stub) == 2
+
+
+def test_lock_cancellation_and_timeout_keep_the_attempt_boundaries(store, make_stub):
+    """A competing attempt skips while the recording is locked. Cancellation
+    leaves it pending and a timeout records a retry without partial output."""
+    voice(store)
+    stub = make_stub(sleep=20)
+    job = transcriber(store, stub)
+    with ThreadPoolExecutor() as pool:
+        future = pool.submit(job.attempt, blob())
+        try:
+            wait_for(lambda: runs(stub) == 1)
+            assert transcriber(store, stub).attempt(blob()).outcome == "skipped"
+        finally:
+            job.cancel()
+        assert future.result().outcome == "cancelled"
+
+    assert transcript(store) == "pending" and store.retry(blob()) is None
+    timed = transcriber(store, stub, timeout=0.05)
+    assert timed.attempt(blob()).outcome == "failed"
+    retry = store.retry(blob())
+    assert retry["last_exit"] is None
+    assert retry["last_error"].startswith("timed out")
+    assert datetime.fromisoformat(retry["next_at"]) == NOW + timedelta(minutes=1)

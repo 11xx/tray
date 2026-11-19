@@ -78,8 +78,9 @@ what would change; a second run changes nothing.
 - `items/<ID>.md|org`: the notes.
 - `blobs/<hex>.<ext>`: recordings and photos, named by the SHA-256 of their bytes and shared
   by every note that holds the same bytes.
-- `transcripts/<hex>.txt`: a recording's transcript; `transcripts/<hex>/` holds the
-  transcriber's output for it.
+- `transcripts/<hex>.json`: a recording's transcript and transcription account.
+  Older stores can also contain text-only transcripts in `transcripts/<hex>.txt` and
+  transcriber exports in `transcripts/<hex>/`.
 - `state/<hex>.json`: a recording's transcription retry state.
 - `hints.json`: the hint labels (`tray-hints/1`), once the list is first edited.
 
@@ -244,9 +245,9 @@ nothing is. The service takes every note schema it can read from any build.
   - `&before=ID` gives the N newest of those created before that note, whatever its state,
     the next older page within the same states; an ID with no note stands for the time it
     encodes.
-- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/4`), text and
-  each part's `transcript_text` included, without any local path: no `path`, and no part's
-  `path`, `transcriber_output` or `transcribe`. 404 for an unknown ID.
+- `GET /items/<ID>`: the note as `tray show ID --json` prints it (`tray-item/5`), text and
+  each part's `transcript_text` and `transcript_account` included, without any local path:
+  no `path`, and no part's `path`, `transcriber_output` or `transcribe`. 404 for an unknown ID.
 - `POST /items/<ID>/discard` and `POST /items/<ID>/restore`: discard an open note, or reopen
   a discarded one, for the phone app named by the body, `{"schema": "tray-device/1",
   "device"}` as `application/json`. Discard makes the note `discarded`, triaged now and
@@ -814,23 +815,38 @@ read-only buffer; with several, `a` asks which.
 
 A recording's parts start with `transcript` `pending`. A job is one recording, named by its
 blob, so the same recording in several notes is transcribed once, and a note holding a
-recording already transcribed has it at once. The transcriber (`transcriber`, default
-`ai-transcribe`) runs as `<transcriber> <blob> --output-dir <data_dir>/transcripts/<hex>`; its
-own configuration picks the backend, model and cost limits. The transcript is built from the
-`utterance` records of the job's `segments.jsonl`, with a paragraph break at each silence
-over 2 s, and written to `<data_dir>/transcripts/<hex>.txt`. Every part holding the
-recording becomes `done`. No note's text changes.
+recording already transcribed has it at once. The configured program (`transcriber`, default
+`ai-transcribe`) runs as `<transcriber> run <blob> --setup notes --caller-tag tray --json`.
+The notes setup configures routing, zero data retention for cloud speech, and a content-free
+local usage receipt attributable to tray. Tray reads the `ai-transcribe-result/1` run
+document from stdout. Timed segments give a paragraph break at each measured gap over 2 s.
+Untimed text and a complete result with no speech are valid transcripts.
 
-A failure makes the parts `failed`:
+The transcript and its account are published together under the recording's blob digest.
+Every note holding that recording sees the same `transcript_text` and
+`transcript_account` on item reads, and its own text stays as written. The account has
+`route`, `reported_model` and a `cost` object containing `estimated_usd` and
+`reported_usd` for that call. Unknown values are null, while a known zero stays zero.
+A text-only transcript from an older store has a null account. New transcription uses
+the structured result directly. Purging audio removes any legacy export directory and
+keeps the transcript and account.
+
+Only a complete run with status `succeeded` and exit 0 publishes a transcript. A failed
+forced attempt keeps the previous transcript and account while marking the recording
+failed.
 
 - Exit 2 is an invalid request and is not retried automatically.
-- Any other exit, a missing transcriber or a 30-minute timeout is retried after 1 min, 5 min,
-  30 min, 2 h, then every 6 h.
+- Other unsuccessful results, including partial results and producer cancellation, are
+  retried after 1 min, 5 min, 30 min, 2 h, then every 6 h. The same schedule applies to
+  missing or malformed results, a missing executable or a 30-minute timeout.
+- When tray stops a running attempt during shutdown, it leaves the recording's state
+  unchanged.
 
 The retry state lives in `<data_dir>/state/<hex>.json` (`tray-transcribe-state/2`), and `tray
-show ID --json` reports it as each audio part's `transcribe`: `attempts`, `next_at`,
-`last_exit` and `last_error` (the end of the transcriber's stderr), or null. Success clears
-it.
+show ID --json` reports the current retry as each audio part's `transcribe`. It gives
+`attempts`, `next_at`, `last_exit` and `last_error`, with a bounded diagnostic that can
+include the end of stderr. A published transcript supersedes the earlier retry even if
+cleanup is interrupted.
 
 `tray transcribe` attempts every pending recording and every failed one whose retry time has
 come; `tray transcribe ID` attempts that note's pending and failed recordings now, whatever
@@ -843,10 +859,10 @@ transcriber runs per recording at a time.
 Every JSON object tray prints or serves names its schema, which changes version whenever its
 shape does:
 
-- `tray-item/4`: `tray show --json`, `tray triage --json`, `tray archive --json`, `tray
+- `tray-item/5`: `tray show --json`, `tray triage --json`, `tray archive --json`, `tray
   unarchive --json` and `GET /items/<ID>`, with `device`, `discarded_by`, `archived` and
   `unarchived`, and `archived` among its states.
-- `tray-list/4`: `tray list --json`, each item as `tray-item/4` without `text`, and
+- `tray-list/5`: `tray list --json`, each item as `tray-item/5` without `text`, and
   `total`, how many it holds.
 - `tray-recent/6`: `GET /items`, naming the `states` it kept and counting the store's
   `open` notes, each item with `device`, `discarded_by` and `purged`, and `archived` among
@@ -861,7 +877,9 @@ shape does:
 - `tray-purge/2`: `tray purge --json`: `dry_run`, `purged` and `orphans`.
 - `tray-transcribe/2`: `tray transcribe --json`: `results`, each with `blob`, `outcome` and
   `exit`.
-- `tray-transcribe-state/2`: a recording's retry state file.
+- `tray-transcribe-state/2`: a recording's retry state file. A retry against a structured
+  transcript carries that transcript's revision.
+- `tray-transcript/1`: a recording's transcript and account file.
 - `tray-config/6`: `tray config --json`, with `hints`, `undo_seconds`, `discard_hold_ms`,
   `instance_label` and `min_client`.
 - `tray-hints/1`: `tray hints --json`, `POST /hints/add` and `/hints/remove`'s answers, and
@@ -885,7 +903,7 @@ since the latest release, or since the first commit; `.dirty` follows when the t
 changes. Only annotated `v*` tags reachable from HEAD are releases, and a shallow clone has
 no version until it is deepened. Builds order as PEP 440 orders them: by release, a
 development build before the release it leads to, and development builds by `N`; the
-commit and `.dirty` do not count. Schema versions, such as `tray-item/4`, are counted apart
+commit and `.dirty` do not count. Schema versions, such as `tray-item/5`, are counted apart
 and do not follow releases.
 
 The build the service names to the phone app, in `Tray-Version`, `GET /settings` and

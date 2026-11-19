@@ -180,7 +180,12 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
     s = server()
     text = "first line\n\nand the whole rest of it\n"
     note(s.store, text, audio=[AUDIO], source="phone", id=ID, hint="arc")
-    s.store.set_transcript(digest(AUDIO), "spoken words\n")
+    account = {
+        "route": "example:notes",
+        "reported_model": None,
+        "cost": {"estimated_usd": None, "reported_usd": 0},
+    }
+    s.store.set_transcript(digest(AUDIO), "spoken words\n", account=account)
     s.store.triage(ID, state="filed", targets=["arc:tray::x.md"], note="filed")
     status, response, data = request(port_of(s), "GET", f"/items/{ID}")
     assert (status, response["Cache-Control"]) == (200, "no-store")
@@ -192,11 +197,12 @@ def test_one_item_is_its_contract_without_local_paths(server, tmp_path):
             del part[key]
     assert item == local
     assert (item["schema"], item["text"], item["note"]) == (
-        "tray-item/4",
+        "tray-item/5",
         text,
         "filed",
     )
     assert item["parts"][0]["transcript_text"] == "spoken words\n"
+    assert item["parts"][0]["transcript_account"] == account
     assert str(tmp_path) not in data.decode()
     assert request(port_of(s), "GET", f"/items/{ID}", login=None)[0] == 403
     for missing in (LATER, "not-an-id", "20261399T000000Z-aaaa"):

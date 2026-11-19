@@ -1,32 +1,55 @@
-"""Stand-in for ai-transcribe: `stub.py AUDIO --output-dir DIR`.
+"""Executable stand-in for the structured ai-transcribe notes entry point."""
 
-It copies the fixture job beside it into DIR/local/<job>/ and prints the path
-of the job's transcript.md as its last stdout line, as ai-transcribe does.
-
-  STUB_EXIT=N     exit N without writing a job (default 0)
-  STUB_COUNT=F    append one line to F per run
-  STUB_SLEEP=S    sleep S seconds before anything else is written
-  STUB_SILENT=1   print no path, so the caller must find segments.jsonl
-"""
-
+import json
 import os
-import shutil
 import sys
 import time
 from pathlib import Path
 
-audio, flag, output = sys.argv[1:]
-assert flag == "--output-dir" and Path(audio).is_absolute()
-if os.environ.get("STUB_COUNT"):
-    with open(os.environ["STUB_COUNT"], "a") as count:
+operation, audio, *options = sys.argv[1:]
+assert operation == "run" and Path(audio).is_file()
+assert options == ["--setup", "notes", "--caller-tag", "tray", "--json"]
+if count_path := os.environ.get("STUB_COUNT"):
+    with open(count_path, "a") as count:
         count.write(audio + "\n")
 time.sleep(float(os.environ.get("STUB_SLEEP", "0")))
 code = int(os.environ.get("STUB_EXIT", "0"))
+status = {
+    0: "succeeded",
+    1: "failed",
+    2: "refused",
+    3: "partial",
+    4: "unavailable",
+    130: "cancelled",
+}
 if code:
     print(f"stub: failing with exit {code}", file=sys.stderr)
-    sys.exit(code)
-job = Path(output, "local", "user __ 2026-11-08 __ note [stub0001]")
-shutil.copytree(Path(__file__).parent / "job", job, dirs_exist_ok=True)
-print("transcribing")
-if not os.environ.get("STUB_SILENT"):
-    print(job / "transcript.md")
+if "STUB_STDOUT" in os.environ:
+    print(os.environ["STUB_STDOUT"])
+else:
+    segments = (
+        [
+            {"text": " Remember to file the tray note.", "start": 0.0, "end": 3.2},
+            {"text": " It goes to the arc journal. ", "start": 4.1, "end": 6.0},
+            {"text": "  A second thought after a pause.", "start": 8.6, "end": 11.5},
+        ]
+        if not code
+        else None
+    )
+    print(
+        json.dumps(
+            {
+                "schema": "ai-transcribe-result/1",
+                "operation": operation,
+                "status": status[code],
+                "text": " ".join(segment["text"].strip() for segment in segments)
+                if segments
+                else None,
+                "segments": segments,
+                "route": "example:notes",
+                "reported_model": "observed-example",
+                "cost": {"estimated_usd": 0.001, "reported_usd": 0.002},
+            }
+        )
+    )
+sys.exit(code)

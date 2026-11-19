@@ -17,15 +17,23 @@ import sys
 import threading
 from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 
-from .item import iso_time, parse_iso_time
+from .item import check_body, iso_time, parse_iso_time
 from .store import HEX, utc_now
 
 TIMEOUT = 30 * 60
 BACKOFF = (60, 5 * 60, 30 * 60, 2 * 3600)
 BACKOFF_LATER = 6 * 3600
 INVALID_REQUEST = 2
+RESULT_SCHEMA = "ai-transcribe-result/1"
+RESULT_EXITS = {
+    "succeeded": 0,
+    "failed": 1,
+    "refused": INVALID_REQUEST,
+    "partial": 3,
+    "unavailable": 4,
+    "cancelled": 130,
+}
 PARAGRAPH_GAP = 2.0
 STDERR_TAIL = 4096
 RESCAN = 5 * 60
@@ -36,33 +44,26 @@ def backoff(attempts):
     return BACKOFF[attempts - 1] if attempts <= len(BACKOFF) else BACKOFF_LATER
 
 
-def is_number(value):
-    return isinstance(value, int | float) and not isinstance(value, bool)
+def nonnegative_number(value):
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 <= value <= sys.float_info.max
+    )
 
 
-def transcript_text(lines):
-    """The transcript built from segments.jsonl lines: the stripped texts of the
-    utterance records in order, joined by single spaces, with a paragraph
-    break where the silence between two utterances exceeds PARAGRAPH_GAP
-    seconds. Records of other kinds are skipped."""
+def transcript_text(utterances):
+    """Join utterances, breaking paragraphs at measured silences over 2 s."""
     paragraphs, words, previous_end = [], [], None
-    for number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError as error:
-            raise ValueError(f"segments.jsonl line {number}: {error}") from None
-        if not isinstance(record, dict) or record.get("kind") != "utterance":
-            continue
-        text, start, end = record.get("text"), record.get("start"), record.get("end")
-        if not (isinstance(text, str) and is_number(start) and is_number(end)):
-            raise ValueError(
-                f"segments.jsonl line {number}: an utterance needs text, start and end"
-            )
+    for text, start, end in utterances:
         if not text.strip():
             continue
-        if words and start - previous_end > PARAGRAPH_GAP:
+        if (
+            words
+            and previous_end is not None
+            and start is not None
+            and start - previous_end > PARAGRAPH_GAP
+        ):
             paragraphs.append(" ".join(words))
             words = []
         words.append(text.strip())
@@ -72,18 +73,75 @@ def transcript_text(lines):
     return "\n\n".join(paragraphs) + "\n" if paragraphs else ""
 
 
-def find_segments(stdout, output_dir):
-    """segments.jsonl of the job whose transcript.md path the transcriber
-    printed last, or else the newest one under output_dir."""
-    lines = [line.strip() for line in stdout.splitlines() if line.strip()]
-    if lines:
-        printed = Path(lines[-1]).parent / "segments.jsonl"
-        if printed.is_file():
-            return printed
-    found = sorted(output_dir.rglob("segments.jsonl"), key=lambda p: p.stat().st_mtime)
-    if not found:
-        raise ValueError("the transcriber wrote no segments.jsonl")
-    return found[-1]
+def read_result(stdout):
+    """Read the run envelope without retaining stdout in parse errors."""
+    try:
+        result = json.loads(stdout.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise ValueError("the transcriber returned no valid JSON result") from None
+    if (
+        not isinstance(result, dict)
+        or result.get("schema") != RESULT_SCHEMA
+        or result.get("operation") != "run"
+    ):
+        raise ValueError(f"the transcriber did not return a {RESULT_SCHEMA} run")
+    status = result.get("status")
+    if not isinstance(status, str) or status not in RESULT_EXITS:
+        raise ValueError("the transcriber returned an invalid run status")
+    return result
+
+
+def read_transcript(result):
+    """Read a complete projection and its observed attribution and cost."""
+    text = result.get("text")
+    segments = result.get("segments")
+    if text is not None and not isinstance(text, str):
+        raise ValueError("the transcriber returned invalid text")
+    if segments is not None and not isinstance(segments, list):
+        raise ValueError("the transcriber returned invalid segments")
+    if text is None and segments is None:
+        raise ValueError("the transcriber returned no text or segments")
+
+    utterances = []
+    for segment in segments or ():
+        if not isinstance(segment, dict):
+            raise TypeError("the transcriber returned an invalid segment")
+        words = segment.get("text")
+        if not isinstance(words, str):
+            raise TypeError("the transcriber returned a segment without text")
+        start, end = segment.get("start"), segment.get("end")
+        untimed = start is None and end is None
+        if not untimed and not (
+            nonnegative_number(start) and nonnegative_number(end) and start <= end
+        ):
+            raise ValueError("the transcriber returned invalid segment bounds")
+        utterances.append((words, start, end))
+
+    timed = any(words.strip() and start is not None for words, start, _ in utterances)
+    joined = transcript_text(utterances)
+    if text is not None and (not timed or not joined):
+        text = text.strip()
+        joined = text + "\n" if text else joined
+
+    account = {key: result.get(key) for key in ("route", "reported_model")}
+    if any(
+        value is not None
+        and (not isinstance(value, str) or not value.strip() or not value.isprintable())
+        for value in account.values()
+    ):
+        raise ValueError("the transcriber returned invalid route or model attribution")
+    cost = result.get("cost")
+    if cost is not None and not isinstance(cost, dict):
+        raise ValueError("the transcriber returned an invalid cost")
+    account["cost"] = {
+        key: (cost or {}).get(key) for key in ("estimated_usd", "reported_usd")
+    }
+    if any(
+        value is not None and not nonnegative_number(value)
+        for value in account["cost"].values()
+    ):
+        raise ValueError("the transcriber returned an invalid USD amount")
+    return joined, account
 
 
 def is_due(state, entry, now):
@@ -144,20 +202,11 @@ class Transcriber:
             if self._process is not None:
                 kill_group(self._process)
 
-    def state(self, hex):
-        """The recording's transcript state: pending while any note's part
-        holding it is, else what its files say."""
-        states = recordings(self.store.scan(on_error=lambda _: None))
-        if states.get(hex) == "pending":
-            return "pending"
-        return self.store.transcript_state(hex)
-
     def attempt(self, hex, scheduled=False, force=False):
         """Transcribe one recording. A scheduled attempt runs only when it is
         due; an explicit one runs on a pending or failed recording at once,
         and on a done one only with force. Another attempt holding the
-        recording's lock, or the recording changing under it, gives skipped.
-        A transcript already written only marks the parts holding it done."""
+        recording's lock gives skipped."""
         if not HEX.fullmatch(hex):
             raise ValueError(f"invalid blob digest {hex!r}")
         with self.store.locked():
@@ -172,13 +221,7 @@ class Transcriber:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return Result(hex, "skipped")
-            state = self.state(hex)
-            written = self.store.transcript_text(hex)
-            if written is not None and not force:
-                if state == "done":
-                    return Result(hex, "skipped")
-                self.store.set_transcript(hex, written)
-                return Result(hex, "done")
+            state = self.store.transcript_state(hex)
             if scheduled:
                 runnable = is_due(state, self.store.retry(hex), self.clock())
             else:
@@ -193,9 +236,16 @@ class Transcriber:
         audio = self.store.blob_path(hex)
         if audio is None:
             return self._fail(hex, None, "the recording is missing", retry=False)
-        output = self.store.path("transcripts", hex)
-        output.mkdir(mode=0o700, exist_ok=True)
-        argv = [self.program, str(audio), "--output-dir", str(output)]
+        argv = [
+            self.program,
+            "run",
+            str(audio),
+            "--setup",
+            "notes",
+            "--caller-tag",
+            "tray",
+            "--json",
+        ]
         with self._guard:
             if self._cancelled:
                 return Result(hex, "cancelled")
@@ -232,15 +282,23 @@ class Transcriber:
             reason = f"timed out after {self.timeout} s"
             return self._fail(hex, None, f"{reason}\n{tail}" if tail else reason)
         code = process.returncode
-        if code != 0:
-            reason = tail or f"exit {code}"
-            return self._fail(hex, code, reason, retry=code != INVALID_REQUEST)
         try:
-            segments = find_segments(stdout.decode("utf-8", "replace"), output)
-            text = transcript_text(segments.read_text("utf-8").splitlines())
-            self.store.set_transcript(hex, text)
-        except (OSError, ValueError) as error:
-            return self._fail(hex, code, str(error))
+            result = read_result(stdout)
+            status = result["status"]
+            if code != RESULT_EXITS[status]:
+                raise ValueError(
+                    f"transcriber status {status} does not match exit {code}"
+                )
+            if status != "succeeded":
+                raise ValueError(f"transcriber status {status} (exit {code})")
+            if result.get("partial", False) is not False:
+                raise ValueError("the transcriber returned a partial or invalid result")
+            text, account = read_transcript(result)
+            check_body(text)
+        except (TypeError, ValueError) as error:
+            reason = f"{error}\n{tail}" if tail else str(error)
+            return self._fail(hex, code, reason, retry=code != INVALID_REQUEST)
+        self.store.set_transcript(hex, text, account=account)
         return Result(hex, "done", code)
 
     def _fail(self, hex, code, error, retry=True):
@@ -255,7 +313,7 @@ class Transcriber:
                 "attempts": attempts,
                 "next_at": next_at,
                 "last_exit": code,
-                "last_error": error,
+                "last_error": error[-STDERR_TAIL:],
             },
         )
         return Result(hex, "failed", code)

@@ -56,7 +56,7 @@ from tray.store import (
     manifest_digest,
     sync_dir,
 )
-from tray.transcribe import find_segments, transcript_text
+from tray.transcribe import nonnegative_number, transcript_text
 
 V1_ENTRIES = {".lock", "items", "audio", "state"}
 # What an interrupted run leaves beside them.
@@ -165,8 +165,22 @@ def machine_text(output):
     if not output.is_dir():
         return None
     try:
-        segments = find_segments("", output)
-        return transcript_text(segments.read_text("utf-8").splitlines())
+        segments = max(output.rglob("segments.jsonl"), key=lambda p: p.stat().st_mtime)
+        utterances = []
+        for line in segments.read_text("utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if isinstance(row, dict) and row.get("kind") == "utterance":
+                text, start, end = row.get("text"), row.get("start"), row.get("end")
+                if not (
+                    isinstance(text, str)
+                    and nonnegative_number(start)
+                    and nonnegative_number(end)
+                ):
+                    return None
+                utterances.append((text, start, end))
+        return transcript_text(utterances)
     except (OSError, ValueError):
         return None
 

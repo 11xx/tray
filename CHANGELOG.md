@@ -2,6 +2,13 @@
 
 Dated progress, newest first. Each day's bullets summarize changes for people using tray.
 
+## 2026.11.19
+
+- Recorded notes use the structured ai-transcribe notes result, including untimed text and
+  silence. A recording's transcript, reading route, observed model and USD costs are shared
+  by every note holding it and are available on item reads (`tray-item/5`, `tray-list/5`).
+  Older text-only transcripts remain readable.
+
 ## 2026.11.17
 
 - A read of the store while its first note is being written, by `tray` or the service, reads

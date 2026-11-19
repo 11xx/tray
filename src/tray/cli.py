@@ -18,7 +18,9 @@ from .item import (
     format_duration,
     holds,
     one_line,
+    parse,
     placeholder,
+    render,
 )
 from .media import MAX_BLOB, sniff
 from .store import (
@@ -118,7 +120,7 @@ def list_items(store, args, _config):
             row = store.describe(item)
             del row["text"]
             rows.append(row)
-        emit({"schema": "tray-list/4", "items": rows, "total": len(rows)})
+        emit({"schema": "tray-list/5", "items": rows, "total": len(rows)})
         return
     for item in items:
         held = holds(item.body, item.parts) or "-"
@@ -169,6 +171,8 @@ def show(store, args, _config):
     if args.json:
         emit(store.describe(item))
         return
+    if item.parts and parse(raw, item.format).parts != item.parts:
+        raw = render(item)
     sys.stdout.buffer.write(raw)
     if item.parts:
         lines = [] if raw.endswith(b"\n") else [""]

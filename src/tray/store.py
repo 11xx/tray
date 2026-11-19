@@ -5,8 +5,9 @@ Its layout, tray-store/2, is named by the version file at its root:
 
 - items/<ID>.md|org: the notes;
 - blobs/<hex>.<ext>: recordings and photos, by the SHA-256 of their bytes;
-- transcripts/<hex>.txt: a recording's transcript, and transcripts/<hex>/
-  the transcriber's output for it;
+- transcripts/<hex>.json: a recording's transcript and transcription account.
+  A text-only transcript may be in transcripts/<hex>.txt, with legacy
+  transcriber output in transcripts/<hex>/;
 - state/<hex>.json: a recording's transcription retry state, and
   state/<hex>.lock the lock its attempts hold;
 - hints.json: the hint labels, once the list is first edited; until then
@@ -60,6 +61,7 @@ EXTENSIONS = {extension: type for type, (_, extension) in TYPES.items()}
 TAIL = re.compile(r"[0-9a-z]{4}", re.IGNORECASE)
 # The Crockford look-alikes a person may type for a digit.
 LOOK_ALIKES = str.maketrans("oil", "011")
+TRANSCRIPT_SCHEMA = "tray-transcript/1"
 RETRY_SCHEMA = "tray-transcribe-state/2"
 RETRY_KEYS = ("attempts", "next_at", "last_exit", "last_error")
 NOTE_SCHEMA = "tray-note/2"
@@ -444,7 +446,7 @@ class Store:
             raise UnknownItem(f"no item {id}")
         return path, *self._load(path)
 
-    def _load(self, path):
+    def _load(self, path, *, transcript_states=True):
         raw = path.read_bytes()
         try:
             item = parse(raw, path.suffix[1:])
@@ -452,6 +454,16 @@ class Store:
             raise Damaged(f"{path}: {error}") from error
         if item.id != path.stem:
             raise Damaged(f"{path}: the ID property is {item.id}")
+        if transcript_states:
+            parts = tuple(
+                replace(part, transcript=state)
+                if part.kind == "audio"
+                and (state := self.transcript_state(part.hex)) != part.transcript
+                else part
+                for part in item.parts
+            )
+            if parts != item.parts:
+                item = replace(item, parts=parts)
         return raw, item
 
     def get(self, id):
@@ -467,13 +479,13 @@ class Store:
             if ITEM_FILE.fullmatch(path.name)
         )
 
-    def scan(self, on_error=None):
+    def scan(self, on_error=None, *, transcript_states=True):
         """Every item, oldest first. A malformed file raises, or is passed to
         on_error as a message and skipped."""
         found = []
         for path in self._item_files():
             try:
-                found.append(self._load(path)[1])
+                found.append(self._load(path, transcript_states=transcript_states)[1])
             except (ValueError, OSError) as error:
                 if on_error is None:
                     raise
@@ -832,10 +844,10 @@ class Store:
             if dry_run:
                 return result
             for hex in sorted(doomed & set(held)) + orphans:
-                held[hex].unlink()
                 output = self.path("transcripts", hex)
                 if output.is_dir():
                     shutil.rmtree(output)
+                held[hex].unlink()
             sync_dir(self.path("blobs"))
             sync_dir(self.path("transcripts"))
             for item in purged:
@@ -846,27 +858,61 @@ class Store:
     # Transcripts
 
     def transcript_state(self, hex):
-        """A recording's transcript state from its files: done once its
-        transcript is written, failed while a retry entry is recorded, and
-        pending before either."""
-        if self.path("transcripts", f"{hex}.txt").is_file():
+        """The state of a recording's current transcript and retry."""
+        if self.retry(hex) is not None:
+            return "failed"
+        if any(
+            self.path("transcripts", f"{hex}.{ext}").is_file()
+            for ext in ("json", "txt")
+        ):
             return "done"
-        return "failed" if self.retry(hex) is not None else "pending"
+        return "pending"
 
-    def transcript_text(self, hex):
-        """A recording's transcript, or None before it is written."""
+    def _structured_transcript(self, hex):
+        path = self.path("transcripts", f"{hex}.json")
+        try:
+            record = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except ValueError as error:
+            raise Damaged(f"{path}: invalid transcript JSON") from error
+        if (
+            not isinstance(record, dict)
+            or record.get("schema") != TRANSCRIPT_SCHEMA
+            or not isinstance(record.get("revision"), str)
+            or not isinstance(record.get("text"), str)
+            or "account" not in record
+        ):
+            raise Damaged(f"{path}: expected schema {TRANSCRIPT_SCHEMA}")
+        return record
+
+    def _legacy_text(self, hex):
         try:
             return self.path("transcripts", f"{hex}.txt").read_text("utf-8")
         except FileNotFoundError:
             return None
 
-    def set_transcript(self, hex, text):
-        """Write a recording's transcript, drop its retry entry and mark its
-        part done in every note holding it. No note's body changes. Returns
-        the IDs of the notes rewritten."""
+    def transcript_text(self, hex):
+        """A recording's transcript, or None before it is written."""
+        record = self._structured_transcript(hex)
+        return self._legacy_text(hex) if record is None else record["text"]
+
+    def set_transcript(self, hex, text, *, account=None):
+        """Publish the transcript and account in one replacement. Its revision
+        supersedes retries for the previous transcript, even if cleanup or
+        updating the note headers is interrupted. No note's body changes."""
         check_body(text)
         with self.locked():
-            self.write(self.path("transcripts", f"{hex}.txt"), text.encode("utf-8"))
+            path = self.path("transcripts", f"{hex}.json")
+            record = {
+                "schema": TRANSCRIPT_SCHEMA,
+                "revision": secrets.token_hex(16),
+                "text": text,
+                "account": account,
+            }
+            self.write(
+                path, (json.dumps(record, allow_nan=False) + "\n").encode("utf-8")
+            )
             self._set_retry(hex, None)
             return self._mark(hex, "done")
 
@@ -877,13 +923,15 @@ class Store:
         if sorted(entry) != sorted(RETRY_KEYS):
             raise ValueError(f"a retry entry has exactly {', '.join(RETRY_KEYS)}")
         with self.locked():
-            self._set_retry(hex, entry)
+            record = self._structured_transcript(hex)
+            revision = record and record["revision"]
+            self._set_retry(hex, entry, revision)
             return self._mark(hex, "failed")
 
     def _mark(self, hex, state):
         """Set the transcript state of the audio parts holding hex."""
         changed = []
-        for item in self.scan(on_error=lambda _: None):
+        for item in self.scan(on_error=lambda _: None, transcript_states=False):
             parts = tuple(
                 replace(part, transcript=state)
                 if part.kind == "audio" and part.hex == hex
@@ -897,6 +945,12 @@ class Store:
 
     def retry(self, hex):
         """A recording's transcription retry entry, or None."""
+        entry = self._retry_record(hex)
+        if entry is None:
+            return None
+        return self._matching_retry(entry, self._structured_transcript(hex))
+
+    def _retry_record(self, hex):
         path = self.path("state", f"{hex}.json")
         try:
             state = json.loads(path.read_bytes())
@@ -906,7 +960,15 @@ class Store:
             raise Damaged(f"{path}: {error}") from error
         if not isinstance(state, dict) or state.get("schema") != RETRY_SCHEMA:
             raise Damaged(f"{path}: expected schema {RETRY_SCHEMA}")
-        return {key: state.get(key) for key in RETRY_KEYS}
+        return state
+
+    @staticmethod
+    def _matching_retry(entry, record):
+        if entry is None or entry.get("transcript_revision") != (
+            record and record["revision"]
+        ):
+            return None
+        return {key: entry.get(key) for key in RETRY_KEYS}
 
     def retries(self):
         """Every recording's retry entry, by hex digest."""
@@ -916,11 +978,15 @@ class Store:
         found = {}
         for path in sorted(directory.iterdir()):
             hex = path.name.removesuffix(".json")
-            if path.suffix == ".json" and HEX.fullmatch(hex):
-                found[hex] = self.retry(hex)
+            if (
+                path.suffix == ".json"
+                and HEX.fullmatch(hex)
+                and (entry := self.retry(hex)) is not None
+            ):
+                found[hex] = entry
         return found
 
-    def _set_retry(self, hex, entry):
+    def _set_retry(self, hex, entry, revision=None):
         path = self.path("state", f"{hex}.json")
         if entry is None:
             if path.exists():
@@ -928,6 +994,8 @@ class Store:
                 sync_dir(path.parent)
             return
         state = {"schema": RETRY_SCHEMA, **{key: entry[key] for key in RETRY_KEYS}}
+        if revision is not None:
+            state["transcript_revision"] = revision
         data = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
         self.write(path, data.encode("utf-8"))
 
@@ -945,10 +1013,25 @@ class Store:
         return line
 
     def describe_part(self, part, local=True):
-        """A part as the reads give it: with its transcript's text, and with
-        local, its blob's path, the transcriber's output and the retry
-        entry."""
+        """A part with its transcript and account, and with local, its
+        paths and retry entry."""
         audio = part.kind == "audio"
+        state = text = account = retry = None
+        if audio:
+            entry = self._retry_record(part.hex)
+            record = self._structured_transcript(part.hex)
+            retry = self._matching_retry(entry, record)
+            if record is None:
+                text = self._legacy_text(part.hex)
+            else:
+                text, account = record["text"], record["account"]
+            state = (
+                "failed"
+                if retry is not None
+                else "done"
+                if text is not None
+                else "pending"
+            )
         described = {
             "kind": part.kind,
             "blob": part.blob,
@@ -957,8 +1040,9 @@ class Store:
             "duration": part.duration,
             "width": part.width,
             "height": part.height,
-            "transcript": part.transcript,
-            "transcript_text": self.transcript_text(part.hex) if audio else None,
+            "transcript": state,
+            "transcript_text": text,
+            "transcript_account": account,
         }
         if local:
             path = self.blob_path(part.hex)
@@ -967,13 +1051,23 @@ class Store:
             described["transcriber_output"] = (
                 str(output) if audio and output.is_dir() else None
             )
-            described["transcribe"] = self.retry(part.hex) if audio else None
+            described["transcribe"] = retry
         return described
 
     def describe(self, item, local=True):
-        """The tray-item/4 contract: show --json's object, and with local
+        """The tray-item/5 contract: show --json's object, and with local
         false, what the service answers, which names no local path."""
-        described = {"schema": "tray-item/4", "id": item.id}
+        parts = [self.describe_part(part, local) for part in item.parts]
+        line = first_line(item.body) or next(
+            (
+                opening
+                for part in parts
+                if part["transcript"] == "done"
+                and (opening := first_line(part["transcript_text"]))
+            ),
+            "",
+        )
+        described = {"schema": "tray-item/5", "id": item.id}
         if local:
             described["path"] = str(self.path("items", f"{item.id}.{item.format}"))
         described.update(
@@ -992,8 +1086,8 @@ class Store:
                 "note": item.note,
                 "purged": item.purged and iso_time(item.purged),
                 "digest": item.digest,
-                "first_line": self.first_line(item),
-                "parts": [self.describe_part(part, local) for part in item.parts],
+                "first_line": line,
+                "parts": parts,
                 "text": item.body,
             }
         )

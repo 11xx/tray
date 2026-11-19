@@ -203,7 +203,7 @@ def recent_row(store, item):
             {
                 key: value
                 for key, value in store.describe_part(part, local=False).items()
-                if key != "transcript_text"
+                if key not in ("transcript_text", "transcript_account")
             }
             for part in item.parts
         ],
