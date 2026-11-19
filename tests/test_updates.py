@@ -95,8 +95,8 @@ def wheel_version(path):
         [meta] = [n for n in wheel.namelist() if n.endswith("METADATA")]
         return wheel.read(meta).decode().split("Version: ")[-1].strip()
 def serve(version):
-    # The service comes up a moment after the restart returns.
-    (stub / "served").write_text(json.dumps({"version": version, "at": time.time() + 0.5}))
+    delay = float(os.environ.get("STUB_START_DELAY", "0.5"))
+    (stub / "served").write_text(json.dumps({"version": version, "at": time.time() + delay}))
 """
 
 
@@ -272,6 +272,8 @@ def test_dev_update_waits_for_the_build_of_its_dirty_checkout(machine):
     machine.server.current = ""
     other = f"2026.11.10a0.dev1+g{'b' * 40}.dirty.0123456789ab"
     (machine.stub / "dev_build").write_text(other)
-    result = machine.script("update_dev.py", STUB_DEV="1")
+    result = machine.script(
+        "update_dev.py", "--timeout", "0", STUB_DEV="1", STUB_START_DELAY="0"
+    )
     assert result.returncode == 1
     assert f"answered with {other}, not {dirty}" in result.stderr
