@@ -4,6 +4,8 @@ Dated progress, newest first. Each day's bullets summarize changes for people us
 
 ## 2026.11.19
 
+- New installations transcribe recorded notes with `depose`. Existing transcriber settings,
+  including an explicit `ai-transcribe` command, continue to work.
 - Recorded notes use the structured ai-transcribe notes result, including untimed text and
   silence. A recording's transcript, reading route, observed model and USD costs are shared
   by every note holding it and are available on item reads (`tray-item/5`, `tray-list/5`).
