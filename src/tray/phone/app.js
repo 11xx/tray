@@ -664,19 +664,107 @@ function refuse(refused) {
 
 // Settings
 
+// Hint snapshot reconciliation state for this page visit. Responses carrying
+// the store's monotonic hint revision order by it; responses from older
+// services without a revision fall back to request-start order and schedule at
+// most one bounded refresh once overlapping unversioned requests settle.
+let hintEpoch = 0;
+let hintApplyCount = 0;
+let hintRevision = null;
+let hintSeq = 0;
+let appliedHintSeq = 0;
+let appliedSettingsSeq = 0;
+let activeHintRequests = 0;
+let pendingHintReconcile = false;
+let reconcilingHints = false;
+// Monotonic token for occurrences and edits of the native Add hint field.
+let hintEdit = 0;
+
+const hintRevisionOf = (value) =>
+  Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+function startHintRequest() {
+  activeHintRequests += 1;
+  return {seq: ++hintSeq, epoch: hintEpoch, seenApply: hintApplyCount};
+}
+
+function finishHintRequest() {
+  activeHintRequests = Math.max(0, activeHintRequests - 1);
+  if (activeHintRequests === 0 && pendingHintReconcile) {
+    pendingHintReconcile = false;
+    reconcilingHints = true;
+    refreshSettings().finally(() => { reconcilingHints = false; });
+  }
+}
+
+// Reconciles an incoming hint snapshot against the latest accepted one.
+// Returns true when installed, false when a stale reply is ignored.
+function acceptHintSnapshot(hints, revision, token) {
+  if (token.epoch !== hintEpoch) return false;
+  const concurrent = token.seenApply < hintApplyCount;
+  if (revision !== null) {
+    if (hintRevision !== null) {
+      if (revision < hintRevision) {
+        if (concurrent) return false;
+        // A request started strictly after the last apply returned a lower
+        // revision (store reset, seed change, or legacy writer): adopt it and
+        // advance the epoch so any earlier in-flight replies drop.
+        hintEpoch += 1;
+      } else if (revision === hintRevision && token.seq < appliedHintSeq) {
+        return false;
+      }
+    }
+    hintRevision = revision;
+    hintApplyCount += 1;
+    appliedHintSeq = Math.max(appliedHintSeq, token.seq);
+    keepHints(hints);
+    return true;
+  }
+  const overlapped = concurrent || token.seq < hintSeq;
+  if (hintRevision !== null) {
+    if (concurrent) return false;
+    hintEpoch += 1;
+    hintRevision = null;
+  }
+  if (token.seq < appliedHintSeq) {
+    if (!reconcilingHints) pendingHintReconcile = true;
+    return false;
+  }
+  if (overlapped && !reconcilingHints) pendingHintReconcile = true;
+  hintApplyCount += 1;
+  appliedHintSeq = token.seq;
+  keepHints(hints);
+  return true;
+}
+
 async function refreshSettings() {
+  const token = startHintRequest();
   try {
     const response = await ask("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
-      const {bitrate, hints, undo_seconds, discard_hold_ms, version, instance_label} = await response.json();
-      app.settings = {...FALLBACK_SETTINGS, bitrate, hints: hints ?? [], version, instance_label: instance_label ?? "",
-                      ...(undo_seconds ? {undo_seconds} : {}), ...(discard_hold_ms ? {discard_hold_ms} : {})};
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
+      const {bitrate, hints, destinations, undo_seconds, discard_hold_ms, version,
+             instance_label, hints_revision} = await response.json();
+      let updated = false;
+      if (token.seq >= appliedSettingsSeq) {
+        appliedSettingsSeq = token.seq;
+        app.settings = {...FALLBACK_SETTINGS, bitrate, hints: app.settings.hints, version,
+                        instance_label: instance_label ?? "",
+                        ...(undo_seconds ? {undo_seconds} : {}),
+                        ...(discard_hold_ms ? {discard_hold_ms} : {})};
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
+        updated = true;
+      }
+      const list = Array.isArray(hints) ? hints : Array.isArray(destinations) ? destinations : [];
+      if (!acceptHintSnapshot(list, hintRevisionOf(hints_revision), token) && updated) render();
+      return;
     }
   } catch {
     // Offline: the last settings seen stay in use.
+  } finally {
+    finishHintRequest();
   }
-  keepHints(app.settings.hints);
+  if (!app.settings.hints.includes(app.hint)) app.hint = null;
+  render();
 }
 
 // Shows HINTS, the service's hint labels in their order, and keeps them;
@@ -695,20 +783,29 @@ function keepHints(hints) {
 const labelOf = (text) => text.replace(/[\s\p{C}]+/gu, " ").trim();
 
 // Asks the service to add or remove, as ACTION says, the label BODY names:
-// {ok, hints, error}, or null when the service cannot be reached.
+// {ok, hints, error}, or null when the service cannot be reached. Reconciles
+// any accepted list snapshot before releasing the request slot.
 async function changeHints(action, body) {
-  let response;
+  const token = startHintRequest();
   try {
-    response = await ask(`/hints/${action}`, {
-      method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
-      body: JSON.stringify({schema: HINT_SCHEMA, ...body}), signal: AbortSignal.timeout(10000),
-    });
-  } catch {
-    return null;
+    let response;
+    try {
+      response = await ask(`/hints/${action}`, {
+        method: "POST", headers: {"Content-Type": "application/json"}, cache: "no-store",
+        body: JSON.stringify({schema: HINT_SCHEMA, ...body}), signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      return null;
+    }
+    const answer = await response.json().catch(() => null);
+    if (response.ok && Array.isArray(answer?.hints)) {
+      acceptHintSnapshot(answer.hints, hintRevisionOf(answer.revision), token);
+      return {ok: true, hints: answer.hints, error: null};
+    }
+    return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};
+  } finally {
+    finishHintRequest();
   }
-  const answer = await response.json().catch(() => null);
-  if (response.ok && Array.isArray(answer?.hints)) return {ok: true, hints: answer.hints, error: null};
-  return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};
 }
 
 // Opens the field that adds a label, in Add's place, with the keyboard.
@@ -718,6 +815,7 @@ async function openAdding() {
     return;
   }
   app.adding = true;
+  hintEdit += 1;
   render();
   await app.host.shown();
   if (app.adding) $("hint").focus();
@@ -727,6 +825,7 @@ async function openAdding() {
 function closeAdding() {
   if (!app.adding) return;
   app.adding = false;
+  hintEdit += 1;
   const field = $("hint");
   field.value = "";
   if (document.activeElement === field) field.blur();
@@ -736,7 +835,10 @@ function closeAdding() {
 // Adds the label typed into the field at the row's end; an empty one, or
 // one the row holds in any case, is refused with a word, the field kept.
 async function addHint() {
-  const label = labelOf($("hint").value);
+  const field = $("hint");
+  const raw = field.value;
+  const edit = hintEdit;
+  const label = labelOf(raw);
   const held = app.settings.hints.find((name) => name.toLowerCase() === label.toLowerCase());
   if (!label) {
     say("Type a label to add", "error");
@@ -750,12 +852,13 @@ async function addHint() {
   if (answer === null) say("Adding a label needs the service, which cannot be reached", "error");
   else if (!answer.ok) say(`Could not add the label: ${answer.error}`, "error");
   else {
-    closeAdding();
-    keepHints(answer.hints);
+    if (app.adding && hintEdit === edit && field.value === raw) closeAdding();
     say(`${label} added`);
-    // The row shows its end, where the label went.
-    await app.host.shown();
-    document.querySelector("#tree .scrolls")?.scrollTo({left: 1e6});
+    // The row shows its end, where the label went, when the field is closed.
+    if (!app.adding) {
+      await app.host.shown();
+      if (!app.adding) document.querySelector("#tree .scrolls")?.scrollTo({left: 1e6});
+    }
   }
 }
 
@@ -767,10 +870,7 @@ async function removeHint(name) {
   const answer = await changeHints("remove", {hint: name});
   if (answer === null) say("Removing a label needs the service, which cannot be reached", "error");
   else if (!answer.ok) say(`Could not remove the label: ${answer.error}`, "error");
-  else {
-    keepHints(answer.hints);
-    offerUndo("Label removed", name, {kind: "hint", name, place});
-  }
+  else offerUndo("Label removed", name, {kind: "hint", name, place});
 }
 
 async function renderMics() {
@@ -1334,10 +1434,7 @@ async function undo() {
       const answer = await changeHints("add", {hint: offered.name, at: offered.place});
       if (answer === null) say("Undo needs the service, which cannot be reached. The label stays removed", "error");
       else if (!answer.ok) say(`Could not undo: ${answer.error}`, "error");
-      else {
-        keepHints(answer.hints);
-        say(`${offered.name} is back`);
-      }
+      else say(`${offered.name} is back`);
       return;
     }
     if (offered.kind === "discard" || offered.kind === "archive") {
@@ -1985,7 +2082,10 @@ function bind() {
       closeAdding();
     }
   });
-  hint.addEventListener("input", () => app.status.error && say(""));
+  hint.addEventListener("input", () => {
+    hintEdit += 1;
+    if (app.status.error) say("");
+  });
   // Left empty, the field closes as it loses the focus; holding a label
   // being typed, it stays open for it.
   hint.addEventListener("blur", () => !labelOf(hint.value) && closeAdding());

@@ -97,7 +97,7 @@ HEARTBEAT = 15
 DEPARTURE = 1.0
 EVENTS_SCHEMA = "tray-events/2"
 RECENT_SCHEMA = "tray-recent/6"
-SETTINGS_SCHEMA = "tray-phone-settings/5"
+SETTINGS_SCHEMA = "tray-phone-settings/6"
 DEVICE_SCHEMA = "tray-device/1"
 HINT_SCHEMA = "tray-hint/1"
 CLIENT_REFUSED_SCHEMA = "tray-client-refused/1"
@@ -505,16 +505,20 @@ class Handler(BaseHTTPRequestHandler):
         store, seed = self.server.store, self.server.hint_seed
         try:
             if action == "add":
-                labels = store.add_hint(asked["hint"], seed, asked.get("at"))
+                labels, revision = store.add_hint_snapshot(
+                    asked["hint"], seed, asked.get("at")
+                )
             else:
-                labels = store.remove_hint(asked["hint"], seed)
+                labels, revision = store.remove_hint_snapshot(asked["hint"], seed)
         except UnknownHint as error:
             raise HTTPError(404, str(error)) from None
         except HintConflict as error:
             raise HTTPError(409, str(error)) from None
         except HintRefused as error:
             raise HTTPError(400, str(error)) from None
-        self.send_json(200, {"schema": HINTS_SCHEMA, "hints": labels})
+        self.send_json(
+            200, {"schema": HINTS_SCHEMA, "hints": labels, "revision": revision}
+        )
 
     def device_action(self, id, action):
         """Discard or restore a note for the device a tray-device/1 body
@@ -779,13 +783,14 @@ class Server(ThreadingHTTPServer):
     def settings(self):
         """GET /settings's answer: the phone's settings and the hint labels,
         as hints and, for a copy of the app that reads them by that name,
-        destinations."""
-        labels = self.store.hints(self.hint_seed)
+        destinations, with the store's hints_revision bound to that read."""
+        labels, revision = self.store.hints_snapshot(self.hint_seed)
         return {
             **self.phone_settings,
             "version": self.version,
             "hints": labels,
             "destinations": labels,
+            "hints_revision": revision,
         }
 
     def serve_forever(self, poll_interval=0.5):

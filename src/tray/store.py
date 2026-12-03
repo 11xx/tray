@@ -682,63 +682,82 @@ class Store:
 
     # Hints
 
-    def hints(self, seed=()):
-        """The hint labels in their order: the store's list once it has
-        one, else the configured list SEED's (seed_hints)."""
+    def hints_snapshot(self, seed=()):
+        """The hint labels in their order and their monotonic store revision:
+        0 while the configured SEED stands for the list, and 1 upward once
+        hints.json exists (an existing file without a revision reads as 1)."""
         path = self.path(HINTS_FILE)
         if not self._check():
-            return seed_hints(seed)
+            return seed_hints(seed), 0
         try:
             held = json.loads(path.read_bytes())
         except FileNotFoundError:
-            return seed_hints(seed)
+            return seed_hints(seed), 0
         except ValueError as error:
             raise Damaged(f"{path}: {error}") from error
         if not isinstance(held, dict):
             held = {}
         labels = held.get("hints")
+        revision = held.get("revision", 1)
         if (
             held.get("schema") != HINTS_SCHEMA
             or not isinstance(labels, list)
             or not all(isinstance(label, str) and label for label in labels)
             or any(label != one_line(label) for label in labels)
+            or not is_count(revision, 1)
         ):
             raise Damaged(f"{path}: expected {HINTS_SCHEMA}, a list of labels")
-        return labels
+        return labels, revision
 
-    def add_hint(self, label, seed=(), at=None):
+    def hints(self, seed=()):
+        """The hint labels in their order: the store's list once it has
+        one, else the configured list SEED's (seed_hints)."""
+        return self.hints_snapshot(seed)[0]
+
+    def add_hint_snapshot(self, label, seed=(), at=None):
         """Add LABEL to the hint labels, at index AT or at the end; answers
-        the list. Raises HintRefused for an empty label or a place that is
-        not a whole number, and HintConflict for a label the list holds in
-        any case, or one past MAX_HINTS."""
+        (labels, revision). Raises HintRefused for an empty label or a place
+        that is not a whole number, and HintConflict for a label the list
+        holds in any case, or one past MAX_HINTS."""
         label = hint_label(label)
         if at is not None and not is_count(at):
             raise HintRefused("a hint's place is a whole number from 0")
         with self.locked():
-            labels = self.hints(seed)
+            labels, revision = self.hints_snapshot(seed)
             if label.casefold() in {held.casefold() for held in labels}:
                 raise HintConflict(f"{label} is already a hint")
             if len(labels) >= MAX_HINTS:
                 raise HintConflict(f"the list holds at most {MAX_HINTS} hints")
             labels.insert(len(labels) if at is None else at, label)
-            self._write_hints(labels)
-            return labels
+            revision += 1
+            self._write_hints(labels, revision)
+            return labels, revision
 
-    def remove_hint(self, label, seed=()):
-        """Take LABEL out of the hint labels; answers the list. Raises
-        UnknownHint for a label the list does not hold. Notes that carry it
-        keep it."""
+    def add_hint(self, label, seed=(), at=None):
+        """Add LABEL to the hint labels, at index AT or at the end; answers
+        the list."""
+        return self.add_hint_snapshot(label, seed, at)[0]
+
+    def remove_hint_snapshot(self, label, seed=()):
+        """Take LABEL out of the hint labels; answers (labels, revision).
+        Raises UnknownHint for a label the list does not hold. Notes that
+        carry it keep it."""
         label = one_line(label) if isinstance(label, str) else ""
         with self.locked():
-            labels = self.hints(seed)
+            labels, revision = self.hints_snapshot(seed)
             if label not in labels:
                 raise UnknownHint(f"{label or 'that'} is not a hint")
             labels.remove(label)
-            self._write_hints(labels)
-            return labels
+            revision += 1
+            self._write_hints(labels, revision)
+            return labels, revision
 
-    def _write_hints(self, labels):
-        held = {"schema": HINTS_SCHEMA, "hints": labels}
+    def remove_hint(self, label, seed=()):
+        """Take LABEL out of the hint labels; answers the list."""
+        return self.remove_hint_snapshot(label, seed)[0]
+
+    def _write_hints(self, labels, revision):
+        held = {"schema": HINTS_SCHEMA, "hints": labels, "revision": revision}
         data = json.dumps(held, ensure_ascii=False, indent=2) + "\n"
         self.write(self.path(HINTS_FILE), data.encode("utf-8"))
 

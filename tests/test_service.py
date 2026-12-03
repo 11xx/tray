@@ -537,10 +537,11 @@ def test_settings_give_the_phone_its_bitrate_and_hints(service):
     assert (status, response["Cache-Control"]) == (200, "no-store")
     assert response["Content-Type"] == "application/json"
     assert json.loads(data) == {
-        "schema": "tray-phone-settings/5",
+        "schema": "tray-phone-settings/6",
         "bitrate": 16000,
         "hints": ["arc", "été"],
         "destinations": ["arc", "été"],
+        "hints_revision": 0,
         "undo_seconds": 5,
         "discard_hold_ms": 2000,
         "version": app_build(version(), app_files(PHONE)),
@@ -585,7 +586,7 @@ def test_settings_carry_the_instance_label_only_when_set(service):
     label = "Test copy: notes here are not kept"
     _, port, _ = service(config={**defaults(), "instance_label": label})
     settings = json.loads(request(port, "GET", "/settings")[2])
-    assert settings["schema"] == "tray-phone-settings/5"
+    assert settings["schema"] == "tray-phone-settings/6"
     assert settings["instance_label"] == label
     _, plain, _ = service()
     assert "instance_label" not in json.loads(request(plain, "GET", "/settings")[2])

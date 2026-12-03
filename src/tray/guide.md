@@ -266,10 +266,10 @@ nothing is. The service takes every note schema it can read from any build.
 - `POST /hints/add` and `POST /hints/remove`: add a hint label, or take one out (see
   Hints), as the body names it, `{"schema": "tray-hint/1", "hint", "at"}` as
   `application/json`, `at` being, for an addition alone and only when given, the label's
-  place from 0, else the end. The answer is the list, `{"schema": "tray-hints/1",
-  "hints"}`. An empty label, a place that is not a whole number and any other body are
-  400; a label the list holds in any case, or one past its 16, is 409; removing a label it
-  does not hold is 404.
+  place from 0, else the end. The answer is the list and its monotonic store revision,
+  `{"schema": "tray-hints/1", "hints", "revision"}`. An empty label, a place that is not a
+  whole number and any other body are 400; a label the list holds in any case, or one past
+  its 16, is 409; removing a label it does not hold is 404.
 - `GET /events`: a `text/event-stream` that sends the store's generation and the service's
   version on connect and again whenever an item or the hint list changes, through the
   service, `tray` in a shell or an editor. Each event's data is `{"schema": "tray-events/2",
@@ -279,10 +279,11 @@ nothing is. The service takes every note schema it can read from any build.
   line every 15 s keeps proxies from closing an idle stream. A stream ends when its client
   leaves or the service stops.
 - `GET /settings`: what the phone app needs from the configuration, as
-  `tray-phone-settings/5`: `bitrate`, `undo_seconds` and `discard_hold_ms`, `version`, the
-  build the service runs, `instance_label` when the configuration sets it, and the hint labels
+  `tray-phone-settings/6`: `bitrate`, `undo_seconds` and `discard_hold_ms`, `version`, the
+  build the service runs, `instance_label` when the configuration sets it, the hint labels
   as `hints` and again as `destinations`, for a copy of the app that reads them by that
-  name.
+  name, and `hints_revision`, the store's hint-list revision for that snapshot (0 while the
+  configured seed stands for the list, moving up by 1 on each edit persisted in `hints.json`).
 - `GET /readyz`: `ready`.
 - Any other `GET` serves the phone app's files; `/` and `/share` serve `index.html`. Each
   answer names the build the service runs in a `Tray-Version` header, and the service
@@ -883,11 +884,12 @@ shape does:
 - `tray-config/6`: `tray config --json`, with `hints`, `undo_seconds`, `discard_hold_ms`,
   `instance_label` and `min_client`.
 - `tray-hints/1`: `tray hints --json`, `POST /hints/add` and `/hints/remove`'s answers, and
-  the store's `hints.json`: `hints`, the labels in order.
+  the store's `hints.json`: `hints`, the labels in order, with `revision` persisted in
+  `hints.json` and returned on service hint edits.
 - `tray-hint/1`: the body of `POST /hints/add` and `/hints/remove`.
 - `tray-events/2`: `GET /events`, with `generation` and `version`.
-- `tray-phone-settings/5`: `GET /settings`, with `version`, `hints` and, when set,
-  `instance_label`.
+- `tray-phone-settings/6`: `GET /settings`, with `version`, `hints`, `hints_revision` and,
+  when set, `instance_label`.
 - `tray-client-refused/1`: the 426 answer of the client gate, with `min_client` and
   `version`.
 - `tray-store/2`: the store's layout, named in `<data_dir>/version`.
