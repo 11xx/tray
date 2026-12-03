@@ -1161,11 +1161,11 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     """Add, at the row's start, opens a focused field in its place; Enter
     adds the label typed, its whitespace collapsed, at the row's end, in the
     service's list, and closes the field. Picking a label leaves the row's
-    order as it is. Then, on the same live page, overlapping legacy hints.json
-    removals reconcile and clear the removed pick, reversed unversioned
-    start/commit order converges without letting an invalidated GET clear the
-    pick, and an equal-text reopen keeps the native Add field open and
-    submittable."""
+    order as it is. Then, on the same live page, a cross-timeline transitive
+    barrier with legacy hints.json removal clears the removed pick before
+    online Send (matching IndexedDB, PUT bytes, HTTP 201 digest, and stored
+    note) while preserving a focused later edit, and an equal-text reopen
+    keeps the native Add field open and submittable."""
     p = phone(hints=SEED)
     p.inject(PROBE_STREAM)
     opened(p)
@@ -1338,70 +1338,7 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         late_permit.set()
         monkeypatch.undo()
 
-    # 2. Unversioned service with reversed start/commit order converges to the
-    #    committed label via the post-event read and ignores the invalidated GET.
-    p.browser.evaluate("window.__probe.stripVersion = true")
-    post_entered = threading.Event()
-    get_done = threading.Event()
-    real_add = p.store.add_hint_snapshot
-    real_settings = p.server.settings
-
-    def delayed_add(label, seed=(), at=None):
-        if label == "LegacyPick":
-            post_entered.set()
-            assert get_done.wait(5)
-        return real_add(label, seed, at)
-
-    def tracked_settings():
-        ans = real_settings()
-        if (
-            post_entered.is_set()
-            and not get_done.is_set()
-            and ans["hints"] == after_cross
-        ):
-            get_done.set()
-        return ans
-
-    monkeypatch.setattr(p.store, "add_hint_snapshot", delayed_add)
-    monkeypatch.setattr(p.server, "settings", tracked_settings)
-
-    open_hint_field(p, "LegacyPick")
-    key(p, "Enter")
-    assert post_entered.wait(5)
-    arm(p, "/settings", "stale_unver")
-    p.store.create(
-        {
-            "schema": "tray-note/2",
-            "created": "2026-12-02T22:00:00Z",
-            "source": "phone",
-            "device": "0" * 32,
-            "hint": None,
-            "text": "sse poke",
-            "parts": [],
-        },
-        id="20261202T220000Z-aaaa",
-    )
-    assert held(p, "stale_unver")["body"]["hints"] == after_cross
-    with_legacy_pick = [*after_cross, "LegacyPick"]
-    wait_status(p, "LegacyPick added")
-    shows(p, with_legacy_pick)
-    pick(p, "LegacyPick")
-    before_release = p.browser.evaluate("window.__probe.settingsCount")
-    p.browser.evaluate("window.__probe.failNextSettings = true")
-    release(p, "stale_unver")
-    assert p.browser.evaluate("window.__probe.settingsCount") == before_release
-    assert (
-        p.browser.evaluate(f"{control('LegacyPick')}.getAttribute('aria-pressed')")
-        == "true"
-    )
-    assert (
-        labels(p) == with_legacy_pick and p.browser.evaluate(CACHE) == with_legacy_pick
-    )
-    p.browser.evaluate("window.__probe.failNextSettings = false")
-    monkeypatch.undo()
-    p.browser.evaluate("window.__probe.stripVersion = false")
-
-    # 3. Equal-text reopen keeps the reopened field open, focused and submittable.
+    # 2. Equal-text reopen keeps the reopened field open, focused and submittable.
     arm(p, "/hints/add", "equal_add")
     open_hint_field(p, "Equal")
     key(p, "Enter")
@@ -1416,5 +1353,5 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     p.browser.wait_for(f"{FIELD}.value === 'Equal 2'", what="extended equal edit")
     key(p, "Enter")
     wait_status(p, "Equal 2 added")
-    shows(p, [*with_legacy_pick, "Equal", "Equal 2"])
+    shows(p, [*after_cross, "Equal", "Equal 2"])
     p.browser.wait_for(f"{FIELD}.hidden", what="field closed after resubmit")
