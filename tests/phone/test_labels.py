@@ -146,7 +146,8 @@ function harness(initial = ["General", "Straße"]) {
   };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+const settle = () =>
+  new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
 
 (async () => {
   // 1. Unversioned reversed start/commit: confirm succeeds -> keeps pick & cache.
@@ -265,8 +266,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     assert.strictEqual(h.api.getState().hintRevision, 1);
   }
 
-  // 7. Store reset to seed (rev 0, no timeline) while overlapping reconciles cleanly.
-  {
+  // 7. Store reset to seed (rev 0, no timeline): an overlapping read at an
+  //    already-observed revision proves reset immediately with zero extra GETs;
+  //    an unseen higher revision on the old timeline still reconciles via GET.
+  for (const [g1Rev, expectedCalls] of [[3, 0], [4, 1]]) {
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Extra"], "aaaa000000000001", 3, init);
@@ -274,13 +277,14 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     h.app.hint = "Extra";
     const g1 = h.api.startHintRequest();
     const g2 = h.api.startHintRequest();
-    h.api.acceptHintSnapshot(["General", "Straße", "Extra"], "aaaa000000000001", 3, g1);
+    h.api.acceptHintSnapshot(["General", "Straße", "Extra"], "aaaa000000000001", g1Rev, g1);
     h.api.finishHintRequest(g1);
-    h.queueOk({hints: ["General", "Straße"], hints_revision: 0});
+    if (expectedCalls > 0) h.queueOk({hints: ["General", "Straße"], hints_revision: 0});
+    else h.queueFail();
     h.api.acceptHintSnapshot(["General", "Straße"], null, 0, g2);
     h.api.finishHintRequest(g2);
     await settle();
-    assert.strictEqual(h.calls(), 1);
+    assert.strictEqual(h.calls(), expectedCalls);
     assert.strictEqual(h.app.hint, null);
     assert.deepStrictEqual(h.cache(), ["General", "Straße"]);
     assert.strictEqual(h.api.getState().hintTimeline, null);
@@ -375,46 +379,46 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
   }
 
   // Inverse case: a mutation started before a store notice commits after the
-  // post-event GET read the old list. Both arrival orders converge to the new
-  // label once settled, for both versioned and unversioned services.
+  // post-event GET read the old list. Versioned same-timeline order proves the
+  // winner in both arrival orders with zero extra fetches even offline;
+  // unversioned still confirms via one bounded GET.
   for (const versioned of [true, false]) {
     for (const postFirst of [true, false]) {
-      const h = harness();
-      const tl = versioned ? "aaaa000000000001" : null;
-      const init = h.api.startHintRequest();
-      h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, init);
-      h.api.finishHintRequest(init);
-      const post = h.api.startHintRequest({mutation: true});
-      h.api.changed();
-      const afterNotice = h.api.startHintRequest();
-      // Clear scheduled handle as if the timer had already started afterNotice.
-      h.clearScheduled();
-      h.queueOk(
-        versioned
-          ? {hints: ["One", "Added"], hints_timeline: tl, hints_revision: 2}
-          : {hints: ["One", "Added"]},
-      );
-      if (postFirst) {
-        assert.strictEqual(
-          h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post),
-          false,
+      for (const failFuture of versioned ? [false, true] : [false]) {
+        const h = harness();
+        const tl = versioned ? "aaaa000000000001" : null;
+        const init = h.api.startHintRequest();
+        h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, init);
+        h.api.finishHintRequest(init);
+        const post = h.api.startHintRequest({mutation: true});
+        h.api.changed();
+        const afterNotice = h.api.startHintRequest();
+        h.clearScheduled();
+        if (failFuture) h.queueFail();
+        else h.queueOk(
+          versioned
+            ? {hints: ["One", "Added"], hints_timeline: tl, hints_revision: 2}
+            : {hints: ["One", "Added"]},
         );
-        h.api.finishHintRequest(post);
-        assert.deepStrictEqual(h.cache(), ["One"]);
-        h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
-        h.api.finishHintRequest(afterNotice);
-      } else {
-        h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
-        h.api.finishHintRequest(afterNotice);
-        assert.strictEqual(
-          h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post),
-          false,
-        );
-        h.api.finishHintRequest(post);
+        if (postFirst) {
+          assert.strictEqual(
+            h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post),
+            false,
+          );
+          h.api.finishHintRequest(post);
+          assert.deepStrictEqual(h.cache(), ["One"]);
+          h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
+          h.api.finishHintRequest(afterNotice);
+        } else {
+          h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
+          h.api.finishHintRequest(afterNotice);
+          h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post);
+          h.api.finishHintRequest(post);
+        }
+        await settle();
+        assert.strictEqual(h.calls(), versioned ? 0 : 1);
+        assert.deepStrictEqual(h.cache(), ["One", "Added"]);
       }
-      await settle();
-      assert.strictEqual(h.calls(), 1);
-      assert.deepStrictEqual(h.cache(), ["One", "Added"]);
     }
   }
 
@@ -452,36 +456,240 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepStrictEqual(h.cache(), ["One", "Another"]);
   }
 
-  // A live in-flight mutation still counts as overlap for a post-event GET
-  // removing the current pick, deferring clearance until settled confirmation.
+  // Same-timeline read/mutation permutations:
+  // read-before-ack vs ack-before-read, mutation rev below / equal / above read,
+  // removed pick ("Target") vs unrelated preserved pick ("Keep") vs null, and
+  // successful vs failed future connectivity. Order is proven with 0 extra GETs.
+  for (const readFirst of [true, false]) {
+    for (const relation of ["below", "equal", "above"]) {
+      for (const initialPick of ["Target", "Keep", null]) {
+        for (const failFuture of [false, true]) {
+          const h = harness();
+          const tl = "aaaa000000000001";
+          const init = h.api.startHintRequest();
+          h.api.acceptHintSnapshot(["Keep", "Target"], tl, 1, init);
+          h.api.finishHintRequest(init);
+          h.app.hint = initialPick;
+          const mut = h.api.startHintRequest({mutation: true});
+          if (relation === "below") {
+            // Event GET already installed rev 2 while mut (rev 2) is held;
+            // later post-event GET removes Target at rev 3.
+            h.api.changed();
+            h.clearScheduled();
+            const g2 = h.api.startHintRequest();
+            h.api.acceptHintSnapshot(["Keep", "Target", "Side"], tl, 2, g2);
+            h.api.finishHintRequest(g2);
+          }
+          h.api.changed();
+          h.clearScheduled();
+          const read = h.api.startHintRequest();
+          const readSpec =
+            relation === "below"
+              ? {hints: ["Keep", "Side"], rev: 3}
+              : relation === "equal"
+                ? {hints: ["Keep", "Side"], rev: 2}
+                : {hints: ["Keep", "Marker"], rev: 2};
+          const mutSpec =
+            relation === "below"
+              ? {hints: ["Keep", "Target", "Side"], rev: 2}
+              : relation === "equal"
+                ? {hints: ["Keep", "Side"], rev: 2}
+                : {hints: ["Keep", "Marker", "Late"], rev: 3};
+          if (failFuture) h.queueFail();
+          else h.queueOk({hints: ["UNEXPECTED"], hints_timeline: tl, hints_revision: 99});
+          const deliverRead = () => {
+            h.api.acceptHintSnapshot(readSpec.hints, tl, readSpec.rev, read);
+            h.api.finishHintRequest(read);
+          };
+          const deliverMut = () => {
+            h.api.acceptHintSnapshot(mutSpec.hints, tl, mutSpec.rev, mut);
+            h.api.finishHintRequest(mut);
+          };
+          if (readFirst) {
+            deliverRead();
+            if (initialPick === "Target") {
+              // While mut is unresolved, a read omitting Target must not clear it yet.
+              assert.strictEqual(h.app.hint, "Target");
+            }
+            deliverMut();
+          } else {
+            deliverMut();
+            deliverRead();
+          }
+          await settle();
+          const winner = relation === "above" ? mutSpec : readSpec;
+          assert.strictEqual(h.calls(), 0);
+          assert.deepStrictEqual(h.cache(), winner.hints);
+          assert.strictEqual(h.api.getState().hintTimeline, tl);
+          assert.strictEqual(h.api.getState().hintRevision, winner.rev);
+          assert.strictEqual(
+            h.app.hint,
+            initialPick && winner.hints.includes(initialPick) ? initialPick : null,
+          );
+        }
+      }
+    }
+  }
+
+  // Renewed notification discards staged removal and pre-event mutation so a
+  // pre-event Add cannot resurrect without a current anchor, and cross-timeline
+  // recovery installs the newer timeline once the older Add resolves.
+  for (const failFuture of [false, true]) {
+    const h = harness();
+    const tl1 = "aaaa000000000001";
+    const tl2 = "bbbb000000000002";
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Target"], tl1, 1, init);
+    h.api.finishHintRequest(init);
+    h.app.hint = "Target";
+    const oldAdd = h.api.startHintRequest({mutation: true});
+    h.api.changed();
+    h.clearScheduled();
+    const g2 = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Target", "Side"], tl1, 2, g2);
+    h.api.finishHintRequest(g2);
+    h.api.changed();
+    h.clearScheduled();
+    const stagedRm = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Side"], tl1, 3, stagedRm);
+    h.api.finishHintRequest(stagedRm);
+    assert.strictEqual(h.app.hint, "Target");
+    // Renewed notification for legacy restore then new timeline supersedes stagedRm.
+    h.api.changed();
+    h.clearScheduled();
+    const legacyRestore = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Side", "Target"], null, null, legacyRestore);
+    h.api.finishHintRequest(legacyRestore);
+    h.api.changed();
+    h.clearScheduled();
+    const nextTimeline = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Side", "Target", "Fresh"], tl2, 1, nextTimeline);
+    h.api.finishHintRequest(nextTimeline);
+    if (failFuture) h.queueFail();
+    else h.queueOk({hints: ["Keep", "Side", "Target", "Fresh"], hints_timeline: tl2, hints_revision: 1});
+    h.api.acceptHintSnapshot(["Keep", "Target", "Side"], tl1, 2, oldAdd);
+    h.api.finishHintRequest(oldAdd);
+    await settle();
+    assert.strictEqual(h.calls(), 0);
+    assert.strictEqual(h.app.hint, "Target");
+    assert.deepStrictEqual(h.cache(), ["Keep", "Side", "Target", "Fresh"]);
+    assert.strictEqual(h.api.getState().hintTimeline, tl2);
+    assert.strictEqual(h.api.getState().hintRevision, 1);
+  }
+
+  // Renewed notification after a pre-event mutation arrives (before any read)
+  // prevents resurrection even if the later post-event read fails.
   {
     const h = harness();
     const tl = "aaaa000000000001";
     const init = h.api.startHintRequest();
-    h.api.acceptHintSnapshot(["One", "Target"], tl, 1, init);
+    h.api.acceptHintSnapshot(["Keep"], tl, 1, init);
     h.api.finishHintRequest(init);
-    h.app.hint = "Target";
-    const liveMutation = h.api.startHintRequest({mutation: true});
+    h.app.hint = "Keep";
+    const ghost = h.api.startHintRequest({mutation: true});
     h.api.changed();
     h.clearScheduled();
-    const postEventGet = h.api.startHintRequest();
-    assert.strictEqual(
-      h.api.acceptHintSnapshot(["One"], tl, 2, postEventGet),
-      false,
-    );
-    h.api.finishHintRequest(postEventGet);
-    assert.strictEqual(h.app.hint, "Target");
-    assert.deepStrictEqual(h.cache(), ["One", "Target"]);
-    h.queueOk({hints: ["One", "Target"], hints_timeline: tl, hints_revision: 3});
-    assert.strictEqual(
-      h.api.acceptHintSnapshot(["One", "Target"], tl, 3, liveMutation),
-      false,
-    );
-    h.api.finishHintRequest(liveMutation);
+    const firstRead = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Ghost"], tl, 2, ghost);
+    h.api.finishHintRequest(ghost);
+    assert.deepStrictEqual(h.cache(), ["Keep"]);
+    // Newer notification arrives before firstRead finishes; firstRead is now stale.
+    h.api.changed();
+    h.api.acceptHintSnapshot(["Keep"], tl, 1, firstRead);
+    h.api.finishHintRequest(firstRead);
+    assert.deepStrictEqual(h.cache(), ["Keep"]);
+    h.queueFail();
+    h.runScheduled();
     await settle();
     assert.strictEqual(h.calls(), 1);
+    assert.strictEqual(h.app.hint, "Keep");
+    assert.deepStrictEqual(h.cache(), ["Keep"]);
+  }
+
+  // Multiple overlapping writers: all 6 arrival permutations of one post-event
+  // read (rev 2) and two pre-event mutations (rev 3 omitting Target, rev 4
+  // restoring Target or adding B) converge to rev 4 with 0 extra GETs offline.
+  const perms3 = [
+    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+  ];
+  for (const order of perms3) {
+    for (const restoresTarget of [true, false]) {
+      const h = harness();
+      const tl = "aaaa000000000001";
+      const init = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(["Keep", "Target"], tl, 1, init);
+      h.api.finishHintRequest(init);
+      h.app.hint = "Target";
+      const m1 = h.api.startHintRequest({mutation: true});
+      const m2 = h.api.startHintRequest({mutation: true});
+      h.api.changed();
+      h.clearScheduled();
+      const r = h.api.startHintRequest();
+      h.queueFail();
+      const finalHints = restoresTarget ? ["Keep", "Target", "M2"] : ["Keep", "M1", "M2"];
+      const steps = [
+        () => {
+          h.api.acceptHintSnapshot(["Keep", "Marker"], tl, 2, r);
+          h.api.finishHintRequest(r);
+        },
+        () => {
+          h.api.acceptHintSnapshot(["Keep", "Marker", "M1"], tl, 3, m1);
+          h.api.finishHintRequest(m1);
+        },
+        () => {
+          h.api.acceptHintSnapshot(finalHints, tl, 4, m2);
+          h.api.finishHintRequest(m2);
+        },
+      ];
+      for (const idx of order) steps[idx]();
+      await settle();
+      assert.strictEqual(h.calls(), 0);
+      assert.deepStrictEqual(h.cache(), finalHints);
+      assert.strictEqual(h.app.hint, restoresTarget ? "Target" : null);
+      assert.strictEqual(h.api.getState().hintRevision, 4);
+    }
+  }
+
+  // Overlapping writer outcomes: a 409/noop refusal lets a staged rev 3 removal
+  // settle immediately offline, while an unknown network failure keeps Target
+  // protected and triggers one bounded confirmation GET.
+  for (const [m2Kind, confirmOk] of [["noop", false], ["unknown", true], ["unknown", false]]) {
+    const h = harness();
+    const tl = "aaaa000000000001";
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Target"], tl, 1, init);
+    h.api.finishHintRequest(init);
+    h.app.hint = "Target";
+    const m1 = h.api.startHintRequest({mutation: true});
+    const m2 = h.api.startHintRequest({mutation: true});
+    h.api.changed();
+    h.clearScheduled();
+    const g2 = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Target", "Side"], tl, 2, g2);
+    h.api.finishHintRequest(g2);
+    h.api.changed();
+    h.clearScheduled();
+    const rm = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["Keep", "Side"], tl, 3, rm);
+    h.api.finishHintRequest(rm);
     assert.strictEqual(h.app.hint, "Target");
-    assert.deepStrictEqual(h.cache(), ["One", "Target"]);
+    h.api.acceptHintSnapshot(["Keep", "Target", "Side"], tl, 2, m1);
+    h.api.finishHintRequest(m1);
+    assert.strictEqual(h.app.hint, "Target");
+    if (confirmOk) h.queueOk({hints: ["Keep", "Side"], hints_timeline: tl, hints_revision: 3});
+    else h.queueFail();
+    if (m2Kind === "noop") m2.outcome = {kind: "noop"};
+    h.api.finishHintRequest(m2);
+    await settle();
+    if (m2Kind === "noop") {
+      assert.strictEqual(h.calls(), 0);
+      assert.strictEqual(h.app.hint, null);
+      assert.deepStrictEqual(h.cache(), ["Keep", "Side"]);
+    } else {
+      assert.strictEqual(h.calls(), 1);
+      assert.strictEqual(h.app.hint, confirmOk ? null : "Target");
+      assert.deepStrictEqual(h.cache(), confirmOk ? ["Keep", "Side"] : ["Keep", "Target", "Side"]);
+    }
   }
 
   // Same-timeline stale reply (read or pre-event mutation) drops with zero fetches.

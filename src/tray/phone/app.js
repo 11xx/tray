@@ -667,19 +667,23 @@ function refuse(refused) {
 // Hint snapshot reconciliation state for this page visit. Snapshots sharing a
 // store timeline order by their monotonic revision. A store event marks every
 // earlier request pre-event: pre-event reads are discarded, and pre-event
-// mutations keep their operation status while deferring snapshot installation
-// to a post-event read. Only live requests (in-flight mutations, or reads
-// started after the latest store event) count as overlap; once live requests
-// settle, a bounded fresh GET confirms any ambiguous or cross-timeline state
-// before updating the row or clearing a valid selection.
+// mutations keep their operation status while requiring either a current
+// post-event anchor proving a later same-timeline commit or a post-event read.
+// Deferred post-event reads and versioned mutations are retained only while
+// active requests or a pending event settle are unresolved, and settle as soon
+// as peer commit evidence proves order without waiting on an extra GET.
 let hintTimeline = null;
 let hintRevision = null;
 let hintInstalled = false;
+let hintAnchorSeq = 0;
 let hintApplyCount = 0;
 let hintSeq = 0;
 let hintsInvalidatedThrough = 0;
 let appliedSettingsSeq = 0;
 const activeHintRequests = new Set();
+const seenHintRevisions = new Map();
+let stagedRead = null;
+const stagedMutations = new Map();
 let pendingHintReconcile = false;
 let reconcileStreak = 0;
 let settling = null;
@@ -692,95 +696,352 @@ const hintRevisionOf = (value) =>
 const hintTimelineOf = (value) =>
   typeof value === "string" && value.length > 0 ? value : null;
 
-const sameHints = (a, b) =>
-  Array.isArray(a) && Array.isArray(b) &&
-  a.length === b.length && a.every((label, index) => label === b[index]);
-
 // A request is live while it can still change the store (any in-flight
 // mutation) or install a snapshot (any read started after the latest event).
+const isLiveHintRequest = (request) =>
+  request.mutation || request.seq > hintsInvalidatedThrough;
+
 function hasLiveHintRequest(except = null) {
   for (const request of activeHintRequests) {
-    if (request === except) continue;
-    if (request.mutation || request.seq > hintsInvalidatedThrough) return true;
+    if (request !== except && isLiveHintRequest(request)) return true;
   }
   return false;
 }
 
+function recordSeenRevision(timeline, revision) {
+  if (timeline !== null && revision !== null && revision >= 1) {
+    const prev = seenHintRevisions.get(timeline) ?? 0;
+    if (revision > prev) seenHintRevisions.set(timeline, revision);
+  }
+}
+
+function pruneSeenRevisions() {
+  if (activeHintRequests.size > 0 || stagedRead !== null || stagedMutations.size > 0) return;
+  seenHintRevisions.clear();
+  if (hintTimeline !== null && hintRevision !== null && hintRevision >= 1) {
+    seenHintRevisions.set(hintTimeline, hintRevision);
+  }
+}
+
 function startHintRequest({mutation = false, reconcile = false} = {}) {
-  const overlappedAtStart = hasLiveHintRequest();
   if (!reconcile) reconcileStreak = 0;
   const token = {
     seq: ++hintSeq,
-    overlappedAtStart,
     seenApply: hintApplyCount,
     mutation,
+    seenAtStart: new Map(seenHintRevisions),
+    peers: new Set(),
+    outcome: null,
   };
+  for (const other of activeHintRequests) {
+    if (isLiveHintRequest(other)) {
+      token.peers.add(other);
+      other.peers.add(token);
+    }
+  }
+  if (stagedRead !== null) stagedRead.token.peers.add(token);
+  for (const staged of stagedMutations.values()) staged.token.peers.add(token);
   activeHintRequests.add(token);
   return token;
 }
 
-function finishHintRequest(token) {
-  if (token) activeHintRequests.delete(token);
-  if (!hasLiveHintRequest() && pendingHintReconcile) {
-    pendingHintReconcile = false;
-    if (settling === null && reconcileStreak < 3) {
-      reconcileStreak += 1;
-      refreshSettings({reconcile: true});
+function isProvenBeforeOrAt(peer, candidate) {
+  if (peer === candidate.token) return true;
+  if (peer.outcome === null) return false;
+  if (peer.outcome.kind === "noop") return true;
+  if (peer.outcome.kind === "snapshot" && peer.outcome.versioned) {
+    if (candidate.versioned &&
+        peer.outcome.timeline === candidate.timeline &&
+        peer.outcome.revision <= candidate.revision) {
+      return true;
     }
+    const seen = candidate.token.seenAtStart.get(peer.outcome.timeline);
+    if (seen !== undefined && peer.outcome.revision <= seen) return true;
+  }
+  return false;
+}
+
+function peerDisposition(candidate, ignore = null) {
+  let pending = false;
+  for (const peer of candidate.token.peers) {
+    if (peer === ignore) continue;
+    if (!peer.mutation && peer.seq <= hintsInvalidatedThrough) continue;
+    if (peer.outcome === null) {
+      if (isLiveHintRequest(peer)) pending = true;
+      continue;
+    }
+    if (!isProvenBeforeOrAt(peer, candidate)) return "ambiguous";
+  }
+  return pending ? "pending" : "proven";
+}
+
+function stageReadCandidate(candidate) {
+  if (stagedRead !== null && stagedRead.versioned && candidate.versioned &&
+      stagedRead.timeline === candidate.timeline && candidate.revision < stagedRead.revision) {
+    return;
+  }
+  stagedRead = candidate;
+}
+
+function stageMutationCandidate(candidate) {
+  const prev = stagedMutations.get(candidate.timeline);
+  if (!prev || candidate.revision > prev.revision) {
+    stagedMutations.set(candidate.timeline, candidate);
   }
 }
 
-function installHintSnapshot(hints, timeline, revision) {
+function currentPostEventAnchor() {
+  if (stagedRead !== null && stagedRead.seq > hintsInvalidatedThrough) {
+    return stagedRead;
+  }
+  if (hintInstalled && hintAnchorSeq > hintsInvalidatedThrough) {
+    const versioned = hintTimeline !== null && hintRevision !== null && hintRevision >= 1;
+    return {timeline: hintTimeline, revision: hintRevision, versioned, seq: hintAnchorSeq};
+  }
+  return null;
+}
+
+function retireSupersededMutations(winner) {
+  for (const [tl, staged] of stagedMutations) {
+    if (isProvenBeforeOrAt(staged.token, winner)) stagedMutations.delete(tl);
+  }
+}
+
+function installHintSnapshot(hints, timeline, revision, anchorSeq = 0) {
   hintTimeline = timeline;
   hintRevision = revision;
   hintInstalled = true;
+  if (anchorSeq > hintAnchorSeq) hintAnchorSeq = anchorSeq;
   hintApplyCount += 1;
+  recordSeenRevision(timeline, revision);
+  if (stagedRead !== null && stagedRead.versioned && timeline !== null &&
+      revision !== null && revision >= 1 &&
+      stagedRead.timeline === timeline && stagedRead.revision <= revision) {
+    stagedRead = null;
+  }
   keepHints(hints);
   return true;
 }
 
-// Reconciles an incoming hint snapshot against the latest accepted one.
-// Returns true when installed, false when a stale or ambiguous reply is
-// ignored or deferred pending confirmation.
+function settleHints() {
+  if (stagedRead !== null && (
+    stagedRead.seq <= hintsInvalidatedThrough ||
+    (stagedRead.versioned && stagedRead.timeline === hintTimeline && stagedRead.revision <= hintRevision)
+  )) {
+    stagedRead = null;
+  }
+
+  const anchor = currentPostEventAnchor();
+  if (anchor !== null && anchor.versioned) {
+    const mutation = stagedMutations.get(anchor.timeline);
+    if (mutation) {
+      if (mutation.revision <= anchor.revision) {
+        stagedMutations.delete(anchor.timeline);
+      } else {
+        const disp = peerDisposition(mutation);
+        if (disp === "proven") {
+          stagedRead = null;
+          retireSupersededMutations(mutation);
+          pendingHintReconcile = false;
+          installHintSnapshot(mutation.hints, mutation.timeline, mutation.revision, anchor.seq);
+          return;
+        }
+        if (disp === "pending") {
+          const dropsPick = app.hint !== null && !mutation.hints.includes(app.hint);
+          if (!dropsPick && !pendingHintReconcile && mutation.timeline === hintTimeline &&
+              mutation.revision > hintRevision) {
+            stagedRead = null;
+            stagedMutations.delete(anchor.timeline);
+            installHintSnapshot(mutation.hints, mutation.timeline, mutation.revision, anchor.seq);
+          }
+          return;
+        }
+        stagedMutations.delete(anchor.timeline);
+        stagedRead = null;
+        pendingHintReconcile = true;
+        return;
+      }
+    }
+  }
+
+  if (stagedRead !== null) {
+    const disp = peerDisposition(stagedRead);
+    if (disp === "proven") {
+      const winner = stagedRead;
+      stagedRead = null;
+      retireSupersededMutations(winner);
+      pendingHintReconcile = false;
+      installHintSnapshot(winner.hints, winner.timeline, winner.revision, winner.seq);
+      return;
+    }
+    if (disp === "pending") return;
+    stagedRead = null;
+    pendingHintReconcile = true;
+    return;
+  }
+
+  for (const [tl, mutation] of stagedMutations) {
+    if (mutation.seq <= hintsInvalidatedThrough) continue;
+    const disp = peerDisposition(mutation);
+    if (disp === "proven") {
+      retireSupersededMutations(mutation);
+      pendingHintReconcile = false;
+      installHintSnapshot(mutation.hints, mutation.timeline, mutation.revision, mutation.seq);
+      return;
+    }
+    if (disp === "ambiguous") {
+      stagedMutations.delete(tl);
+      pendingHintReconcile = true;
+    }
+  }
+}
+
+function finishHintRequest(token) {
+  if (token) {
+    if (token.outcome === null) {
+      token.outcome = {kind: token.mutation ? "unknown" : "noop"};
+    }
+    activeHintRequests.delete(token);
+  }
+  settleHints();
+  if (!hasLiveHintRequest()) {
+    if (settling === null && stagedMutations.size > 0) {
+      stagedMutations.clear();
+      pendingHintReconcile = true;
+    }
+    if (pendingHintReconcile) {
+      pendingHintReconcile = false;
+      if (settling === null && reconcileStreak < 3) {
+        reconcileStreak += 1;
+        refreshSettings({reconcile: true});
+      }
+    }
+    pruneSeenRevisions();
+  }
+}
+
+// Reconciles an incoming hint snapshot against the latest accepted one and
+// any overlapping requests. Returns true when installed immediately, false
+// when ignored or staged pending commit-order proof or confirmation.
 function acceptHintSnapshot(hints, timeline, revision, token) {
   const versioned = revision !== null && revision >= 1 && timeline !== null;
   const seed = revision === 0 && timeline === null;
   const nextTimeline = versioned ? timeline : null;
   const nextRevision = versioned || seed ? revision : null;
-  const sameTimeline = versioned && timeline === hintTimeline;
-  if (sameTimeline && revision <= hintRevision) return false;
-
   const predatesChange = token.seq <= hintsInvalidatedThrough;
+
+  if (predatesChange && !token.mutation) {
+    token.outcome = {kind: "noop"};
+    return false;
+  }
+
+  token.outcome = {
+    kind: "snapshot",
+    timeline: nextTimeline,
+    revision: nextRevision,
+    versioned,
+    seed,
+  };
+  recordSeenRevision(nextTimeline, nextRevision);
+
+  const candidate = {
+    hints,
+    timeline: nextTimeline,
+    revision: nextRevision,
+    versioned,
+    seed,
+    seq: token.seq,
+    mutation: token.mutation,
+    token,
+  };
+  const sameAsInstalled = versioned && nextTimeline === hintTimeline;
+
+  if (sameAsInstalled && nextRevision <= hintRevision) {
+    if (!token.mutation && !predatesChange && token.seq > hintAnchorSeq) {
+      hintAnchorSeq = token.seq;
+    }
+    return false;
+  }
+
+  // Never let a lower-revision reply on the same timeline discard an already
+  // staged higher-revision read or mutation; a post-event read still anchors.
+  if (versioned) {
+    const higherMutation = stagedMutations.get(nextTimeline);
+    if (higherMutation && higherMutation.revision > nextRevision) {
+      if (!token.mutation && !predatesChange) stageReadCandidate(candidate);
+      return false;
+    }
+    if (stagedRead !== null && stagedRead.versioned && stagedRead.timeline === nextTimeline &&
+        (token.mutation ? nextRevision <= stagedRead.revision : nextRevision < stagedRead.revision)) {
+      return false;
+    }
+  }
+
   if (predatesChange) {
-    if (token.mutation && settling === null) pendingHintReconcile = true;
+    const anchor = currentPostEventAnchor();
+    const provenAfterAnchor =
+      anchor !== null &&
+      versioned &&
+      anchor.versioned &&
+      nextTimeline === anchor.timeline &&
+      nextRevision > anchor.revision;
+
+    if (!provenAfterAnchor) {
+      if (versioned) stageMutationCandidate(candidate);
+      else if (settling === null) pendingHintReconcile = true;
+      return false;
+    }
+
+    const disp = peerDisposition(candidate, token);
+    const dropsPick = app.hint !== null && !hints.includes(app.hint);
+    if (disp === "proven") {
+      stagedRead = null;
+      retireSupersededMutations(candidate);
+      pendingHintReconcile = false;
+      return installHintSnapshot(hints, nextTimeline, nextRevision, anchor.seq);
+    }
+    if (disp === "pending") {
+      if (!dropsPick && !pendingHintReconcile && sameAsInstalled) {
+        stagedRead = null;
+        stagedMutations.delete(nextTimeline);
+        return installHintSnapshot(hints, nextTimeline, nextRevision, anchor.seq);
+      }
+      stageMutationCandidate(candidate);
+      return false;
+    }
+    stagedRead = null;
+    stagedMutations.delete(nextTimeline);
+    pendingHintReconcile = true;
     return false;
   }
 
+  const disp = peerDisposition(candidate, token);
+  const dropsPick = app.hint !== null && !hints.includes(app.hint);
   const hadApplySinceStart = token.seenApply < hintApplyCount;
-  const strictlyFresh =
-    !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
 
-  // Let a fresh snapshot settle overlapping replies before releasing a pick.
-  if (!strictlyFresh &&
-      (pendingHintReconcile || (app.hint !== null && !hints.includes(app.hint)))) {
-    pendingHintReconcile = true;
+  if (disp === "proven") {
+    stagedRead = null;
+    retireSupersededMutations(candidate);
+    pendingHintReconcile = false;
+    return installHintSnapshot(hints, nextTimeline, nextRevision, token.seq);
+  }
+
+  if (disp === "pending") {
+    if (
+      !dropsPick &&
+      !pendingHintReconcile &&
+      (!hintInstalled || sameAsInstalled || (token.mutation && !hadApplySinceStart))
+    ) {
+      return installHintSnapshot(hints, nextTimeline, nextRevision, token.seq);
+    }
+    if (!token.mutation) stageReadCandidate(candidate);
+    else if (versioned) stageMutationCandidate(candidate);
+    else pendingHintReconcile = true;
     return false;
   }
-  if (!hintInstalled || sameTimeline || strictlyFresh) {
-    if (strictlyFresh) pendingHintReconcile = false;
-    return installHintSnapshot(hints, nextTimeline, nextRevision);
-  }
-  if (token.mutation && !hadApplySinceStart) {
-    return installHintSnapshot(hints, nextTimeline, nextRevision);
-  }
-  if (
-    hasLiveHintRequest(token) ||
-    !sameHints(hints, app.settings.hints) ||
-    nextTimeline !== hintTimeline ||
-    nextRevision !== hintRevision
-  ) {
-    pendingHintReconcile = true;
-  }
+
+  stagedRead = null;
+  pendingHintReconcile = true;
   return false;
 }
 
@@ -823,11 +1084,13 @@ function keepHints(hints) {
   render();
 }
 
-// Coalesce store notifications while marking earlier requests pre-event as
-// soon as the event arrives.
+// Coalesce store notifications while marking earlier requests pre-event and
+// retiring staged evidence as soon as the event arrives.
 function changed() {
   hintsInvalidatedThrough = hintSeq;
   pendingHintReconcile = false;
+  stagedRead = null;
+  stagedMutations.clear();
   settling ??= setTimeout(() => {
     settling = null;
     renderRecent();
@@ -866,6 +1129,9 @@ async function changeHints(action, body) {
         token,
       );
       return {ok: true, hints: answer.hints, error: null};
+    }
+    if (response.status >= 400 && response.status < 500) {
+      token.outcome = {kind: "noop"};
     }
     return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};
   } finally {
