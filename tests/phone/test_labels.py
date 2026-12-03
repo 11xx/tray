@@ -270,7 +270,33 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     assert.strictEqual(h.api.getState().hintRevision, 0);
   }
 
-  // 8. Same-timeline stale reply drops immediately with zero reconcile calls.
+  // A legacy writer restores the pick while a versioned removal reply is in flight.
+  for (const legacyFirst of [true, false]) {
+    for (const confirmed of [["One", "Restored"], ["One"], null]) {
+      const h = harness();
+      const current = ["One", "Restored"];
+      const timeline = "aaaa000000000001";
+      h.api.acceptHintSnapshot(current, timeline, 2, h.api.startHintRequest());
+      h.api.finishHintRequest();
+      h.app.hint = "Restored";
+      const removal = [["One"], timeline, 3, h.api.startHintRequest()];
+      const restoration = [current, null, null, h.api.startHintRequest()];
+      if (confirmed) h.queueOk({hints: confirmed});
+      else h.queueFail();
+      for (const reply of legacyFirst ? [restoration, removal] : [removal, restoration]) {
+        h.api.acceptHintSnapshot(...reply);
+        assert.strictEqual(h.app.hint, "Restored");
+        assert.deepStrictEqual(h.cache(), current);
+        h.api.finishHintRequest();
+      }
+      await settle();
+      assert.strictEqual(h.calls(), 1);
+      assert.strictEqual(h.app.hint, confirmed?.length === 1 ? null : "Restored");
+      assert.deepStrictEqual(h.cache(), confirmed ?? current);
+    }
+  }
+
+  // Same-timeline stale reply drops immediately with zero reconcile calls.
   {
     const h = harness();
     const init = h.api.startHintRequest();

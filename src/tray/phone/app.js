@@ -737,16 +737,15 @@ function acceptHintSnapshot(hints, timeline, revision, token) {
   const strictlyFresh =
     !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
 
-  if (!hintInstalled) {
-    return installHintSnapshot(hints, nextTimeline, nextRevision);
-  }
-  if (versioned && hintTimeline !== null && timeline === hintTimeline) {
-    if (revision > hintRevision) {
-      return installHintSnapshot(hints, timeline, revision);
-    }
+  const sameTimeline = versioned && timeline === hintTimeline;
+  if (sameTimeline && revision <= hintRevision) return false;
+  // Let a fresh snapshot settle overlapping replies before releasing a pick.
+  if (!strictlyFresh &&
+      (pendingHintReconcile || (app.hint !== null && !hints.includes(app.hint)))) {
+    pendingHintReconcile = true;
     return false;
   }
-  if (strictlyFresh) {
+  if (!hintInstalled || sameTimeline || strictlyFresh) {
     return installHintSnapshot(hints, nextTimeline, nextRevision);
   }
   if (token.mutation && !hadApplySinceStart) {
