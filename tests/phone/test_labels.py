@@ -1215,6 +1215,10 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         key(p, "Enter")
         wait_status(p, "Early added")
         shows(p, [*SEED, "mahaf", "Early"])
+        p.browser.wait_for(
+            "window.__probe.replies.some((r) => r.path === '/settings' && r.body?.hints_revision === 2 && r.delivered)",
+            what="Early settings refresh",
+        )
         open_hint_field(p, "Later edit")
 
         arm(p, "/settings", "legacy_rm")
