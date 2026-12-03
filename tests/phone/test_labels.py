@@ -2,12 +2,16 @@
 its end, a label held past a tap is removed with Undo, and a note keeps the
 hint it was made with, in a headless browser against the real service."""
 
+import hashlib
 import json
 import subprocess
 import threading
 from pathlib import Path
+from unittest.mock import patch
 
 from conftest import control
+
+from tray.service import Handler
 
 SEED = ["arc", "karst", "garden"]
 APP_JS = Path(__file__).parents[2] / "src" / "tray" / "phone" / "app.js"
@@ -15,6 +19,33 @@ FIELD = "document.getElementById('hint')"
 SHOWN = "[...document.querySelectorAll('#tree .scrolls > button[aria-pressed]')]"
 CACHE = "JSON.parse(localStorage.getItem('tray.settings'))?.hints"
 FRAME = "new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+
+PROBE_STREAM = """
+(() => {
+  const realAdd = EventSource.prototype.addEventListener;
+  window.__stream = {
+    held: false,
+    buffered: [],
+    drain() {
+      this.held = false;
+      while (this.buffered.length) this.buffered.shift()();
+    },
+  };
+  EventSource.prototype.addEventListener = function (type, cb, opts) {
+    if (type !== "message") return realAdd.call(this, type, cb, opts);
+    return realAdd.call(
+      this,
+      type,
+      function (event) {
+        const deliver = () => cb.call(this, event);
+        if (window.__stream.held) window.__stream.buffered.push(deliver);
+        else deliver();
+      },
+      opts,
+    );
+  };
+})();
+"""
 
 PROBE_FETCH = """
 (() => {
@@ -122,7 +153,7 @@ function harness(initial = ["General", "Straße"]) {
     },
   };
   vm.runInNewContext(
-    snippet + "\nthis.__api = {changed, startHintRequest, finishHintRequest, acceptHintSnapshot, clearSettling: () => { settling = null; }, getState: () => ({hintTimeline, hintRevision})};",
+    snippet + "\nthis.__api = {changed, startHintRequest, finishHintRequest, acceptHintSnapshot, clearSettling: () => { settling = null; }, getState: () => ({hintTimeline, hintRevision}), inspectRetention: () => ({active: activeHintRequests.size, seen: seenHintRevisions.size, stagedMuts: stagedMutations.size, hasStagedRead: stagedRead !== null, hasGraphLinks: [...activeHintRequests].some((t) => 'peers' in t || 'seenAtStart' in t)})};",
     ctx,
   );
   return {
@@ -488,13 +519,13 @@ const settle = () =>
               ? {hints: ["Keep", "Side"], rev: 3}
               : relation === "equal"
                 ? {hints: ["Keep", "Side"], rev: 2}
-                : {hints: ["Keep", "Marker"], rev: 2};
+                : {hints: ["Keep"], rev: 2};
           const mutSpec =
             relation === "below"
               ? {hints: ["Keep", "Target", "Side"], rev: 2}
               : relation === "equal"
                 ? {hints: ["Keep", "Side"], rev: 2}
-                : {hints: ["Keep", "Marker", "Late"], rev: 3};
+                : {hints: ["Keep", "Late"], rev: 3};
           if (failFuture) h.queueFail();
           else h.queueOk({hints: ["UNEXPECTED"], hints_timeline: tl, hints_revision: 99});
           const deliverRead = () => {
@@ -626,14 +657,14 @@ const settle = () =>
       h.clearScheduled();
       const r = h.api.startHintRequest();
       h.queueFail();
-      const finalHints = restoresTarget ? ["Keep", "Target", "M2"] : ["Keep", "M1", "M2"];
+      const finalHints = restoresTarget ? ["Keep", "M1", "Target"] : ["Keep", "M1", "M2"];
       const steps = [
         () => {
-          h.api.acceptHintSnapshot(["Keep", "Marker"], tl, 2, r);
+          h.api.acceptHintSnapshot(["Keep"], tl, 2, r);
           h.api.finishHintRequest(r);
         },
         () => {
-          h.api.acceptHintSnapshot(["Keep", "Marker", "M1"], tl, 3, m1);
+          h.api.acceptHintSnapshot(["Keep", "M1"], tl, 3, m1);
           h.api.finishHintRequest(m1);
         },
         () => {
@@ -714,6 +745,290 @@ const settle = () =>
     assert.strictEqual(h.calls(), 0);
     assert.strictEqual(h.app.hint, "Picked");
     assert.deepStrictEqual(h.cache(), ["General", "Straße", "Picked"]);
+  }
+
+  // Simple sequential reference store mirroring shared-store single-step
+  // semantics (versioned adds/removes advance revision on the current
+  // timeline; legacy writes clear version metadata so the next versioned
+  // write begins a fresh timeline at revision 1).
+  function makeStore(initial) {
+    let hints = [...initial];
+    let timeline = null;
+    let revision = 0;
+    let nextId = 1;
+    const snap = () => ({hints: [...hints], timeline, revision});
+    const bump = () => {
+      if (timeline === null || revision === null || revision === 0) {
+        timeline = `tl${String(nextId++).padStart(14, "0")}`;
+        revision = 1;
+      } else {
+        revision += 1;
+      }
+    };
+    return {
+      read: snap,
+      add(label) {
+        hints.push(label);
+        bump();
+        return snap();
+      },
+      remove(label) {
+        hints = hints.filter((x) => x !== label);
+        bump();
+        return snap();
+      },
+      legacyRemove(label) {
+        hints = hints.filter((x) => x !== label);
+        timeline = null;
+        revision = null;
+        return snap();
+      },
+    };
+  }
+
+  // Transitive cross-timeline ordering against the sequential reference:
+  // Late starts first, Early completes on T1, legacy writer removes Target,
+  // current writer starts T2 rev 1, post-event anchor read starts after Early
+  // completed and sees T2 rev 1, then Late commits T2 rev 2. In both arrival
+  // orders (anchor before Late, and Late before anchor), the settled pick
+  // clears immediately with 0 extra GETs even if future settings fail.
+  for (const lateBeforeAnchor of [false, true]) {
+    for (const failFuture of [false, true]) {
+      const store = makeStore(["General", "Straße"]);
+      const s1 = store.add("Target");
+      const h = harness(s1.hints);
+      const init = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(s1.hints, s1.timeline, s1.revision, init);
+      h.api.finishHintRequest(init);
+      h.app.hint = "Target";
+
+      const late = h.api.startHintRequest({mutation: true});
+      const early = h.api.startHintRequest({mutation: true});
+      const sEarly = store.add("Early");
+      h.api.acceptHintSnapshot(sEarly.hints, sEarly.timeline, sEarly.revision, early);
+      h.api.finishHintRequest(early);
+
+      const sLegacy = store.legacyRemove("Target");
+      h.api.changed();
+      h.clearScheduled();
+      const gLegacy = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(sLegacy.hints, sLegacy.timeline, sLegacy.revision, gLegacy);
+      h.api.finishHintRequest(gLegacy);
+
+      const sMarker = store.add("Marker");
+      h.api.changed();
+      h.clearScheduled();
+      const anchor = h.api.startHintRequest();
+      const sLate = store.add("Late");
+
+      if (failFuture) h.queueFail();
+      else h.queueOk({hints: ["UNEXPECTED"], hints_timeline: sLate.timeline, hints_revision: 99});
+
+      if (lateBeforeAnchor) {
+        assert.strictEqual(h.api.acceptHintSnapshot(sLate.hints, sLate.timeline, sLate.revision, late), false);
+        h.api.finishHintRequest(late);
+        assert.strictEqual(h.app.hint, "Target");
+        h.api.acceptHintSnapshot(sMarker.hints, sMarker.timeline, sMarker.revision, anchor);
+        h.api.finishHintRequest(anchor);
+      } else {
+        assert.strictEqual(h.api.acceptHintSnapshot(sMarker.hints, sMarker.timeline, sMarker.revision, anchor), false);
+        h.api.finishHintRequest(anchor);
+        assert.strictEqual(h.app.hint, "Target");
+        assert.strictEqual(h.api.acceptHintSnapshot(sLate.hints, sLate.timeline, sLate.revision, late), true);
+        h.api.finishHintRequest(late);
+      }
+      await settle();
+      const ref = store.read();
+      assert.strictEqual(h.calls(), 0);
+      assert.strictEqual(h.app.hint, null);
+      assert.deepStrictEqual(h.cache(), ref.hints);
+      assert.strictEqual(h.api.getState().hintTimeline, ref.timeline);
+      assert.strictEqual(h.api.getState().hintRevision, ref.revision);
+    }
+  }
+
+  // Single-timeline acknowledged-incomplete (HTTP 200 with truncated body)
+  // vs unknown-outcome (network disconnect/5xx):
+  // - After acked-incomplete Early, a complete read started strictly after
+  //   Early's 200 header followed by a later same-timeline Late commit proves
+  //   order with 0 extra GETs.
+  // - After unknown-outcome Early (which might still execute on the server),
+  //   Late remains ambiguous and requires one confirmation GET (tested for
+  //   both successful and failed confirmation).
+  for (const [earlyKind, confirmOk] of [
+    ["acked", false],
+    ["unknown", true],
+    ["unknown", false],
+  ]) {
+    const store = makeStore(["General", "Straße"]);
+    const s1 = store.add("Target");
+    const h = harness(s1.hints);
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(s1.hints, s1.timeline, s1.revision, init);
+    h.api.finishHintRequest(init);
+    h.app.hint = "Target";
+
+    const late = h.api.startHintRequest({mutation: true});
+    const early = h.api.startHintRequest({mutation: true});
+    if (earlyKind === "acked") {
+      store.add("Early");
+      early.outcome = {kind: "acked"};
+    }
+    h.api.finishHintRequest(early);
+
+    const sRm = store.remove("Target");
+    h.api.changed();
+    h.clearScheduled();
+    const read = h.api.startHintRequest();
+    assert.strictEqual(h.api.acceptHintSnapshot(sRm.hints, sRm.timeline, sRm.revision, read), false);
+    h.api.finishHintRequest(read);
+    assert.strictEqual(h.app.hint, "Target");
+
+    const sLate = store.add("Late");
+    if (confirmOk) {
+      h.queueOk({hints: sLate.hints, hints_timeline: sLate.timeline, hints_revision: sLate.revision});
+    } else {
+      h.queueFail();
+    }
+    h.api.acceptHintSnapshot(sLate.hints, sLate.timeline, sLate.revision, late);
+    h.api.finishHintRequest(late);
+    await settle();
+    if (earlyKind === "acked") {
+      assert.strictEqual(h.calls(), 0);
+      assert.strictEqual(h.app.hint, null);
+      assert.deepStrictEqual(h.cache(), sLate.hints);
+    } else {
+      assert.strictEqual(h.calls(), 1);
+      assert.strictEqual(h.app.hint, confirmOk ? null : "Target");
+      assert.deepStrictEqual(h.cache(), confirmOk ? sLate.hints : s1.hints);
+    }
+  }
+
+  // Genuinely ambiguous barrier violation: the read began BEFORE Early
+  // finished, so Early could have committed after Late even with HTTP 200
+  // headers (or on another timeline). Both confirm-ok and confirm-fail
+  // must issue one bounded confirmation GET and never drop Target on failure.
+  for (const earlyKind of ["acked", "other-timeline"]) {
+    for (const confirmOk of [true, false]) {
+      const store = makeStore(["General", "Straße"]);
+      const s1 = store.add("Target");
+      const h = harness(s1.hints);
+      const init = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(s1.hints, s1.timeline, s1.revision, init);
+      h.api.finishHintRequest(init);
+      h.app.hint = "Target";
+
+      const late = h.api.startHintRequest({mutation: true});
+      const readBeforeEarly = h.api.startHintRequest();
+      const early = h.api.startHintRequest({mutation: true});
+      if (earlyKind === "acked") {
+        early.outcome = {kind: "acked"};
+        h.api.finishHintRequest(early);
+        const sRm = store.remove("Target");
+        h.api.acceptHintSnapshot(sRm.hints, sRm.timeline, sRm.revision, readBeforeEarly);
+        h.api.finishHintRequest(readBeforeEarly);
+        const sLate = store.add("Late");
+        if (confirmOk) h.queueOk({hints: sLate.hints, hints_timeline: sLate.timeline, hints_revision: sLate.revision});
+        else h.queueFail();
+        h.api.acceptHintSnapshot(sLate.hints, sLate.timeline, sLate.revision, late);
+        h.api.finishHintRequest(late);
+        await settle();
+        assert.strictEqual(h.calls(), 1);
+        assert.strictEqual(h.app.hint, confirmOk ? null : "Target");
+        assert.deepStrictEqual(h.cache(), confirmOk ? sLate.hints : s1.hints);
+      } else {
+        const sEarly = store.add("Early");
+        h.api.acceptHintSnapshot(sEarly.hints, sEarly.timeline, sEarly.revision, early);
+        h.api.finishHintRequest(early);
+        store.legacyRemove("Target");
+        const sMarker = store.add("Marker");
+        h.api.acceptHintSnapshot(sMarker.hints, sMarker.timeline, sMarker.revision, readBeforeEarly);
+        h.api.finishHintRequest(readBeforeEarly);
+        const sLate = store.add("Late");
+        if (confirmOk) h.queueOk({hints: sLate.hints, hints_timeline: sLate.timeline, hints_revision: sLate.revision});
+        else h.queueFail();
+        h.api.acceptHintSnapshot(sLate.hints, sLate.timeline, sLate.revision, late);
+        h.api.finishHintRequest(late);
+        await settle();
+        assert.strictEqual(h.calls(), 1);
+        assert.strictEqual(h.app.hint, confirmOk ? null : "Target");
+        assert.deepStrictEqual(h.cache(), confirmOk ? sLate.hints : sEarly.hints);
+      }
+    }
+  }
+
+  // Bounded retained state across slow-request handovers, repeated Remove/Add
+  // cycles on one timeline, and repeated timeline resets: no token graph links
+  // exist, active count tracks only live requests, and seen/staged maps stay
+  // strictly bounded and release once settled.
+  {
+    const store = makeStore(["General", "Straße"]);
+    const s0 = store.add("Initial");
+    const h = harness(s0.hints);
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(s0.hints, s0.timeline, s0.revision, init);
+    h.api.finishHintRequest(init);
+
+    const slowA = h.api.startHintRequest({mutation: true});
+    for (let i = 0; i < 20; i++) {
+      const mAdd = h.api.startHintRequest({mutation: true});
+      const sa = store.add("Cycle");
+      h.api.acceptHintSnapshot(sa.hints, sa.timeline, sa.revision, mAdd);
+      h.api.finishHintRequest(mAdd);
+      const mRm = h.api.startHintRequest({mutation: true});
+      const sr = store.remove("Cycle");
+      h.api.acceptHintSnapshot(sr.hints, sr.timeline, sr.revision, mRm);
+      h.api.finishHintRequest(mRm);
+    }
+    const slowB = h.api.startHintRequest({mutation: true});
+    const sSlowA = store.add("SlowA");
+    h.api.acceptHintSnapshot(sSlowA.hints, sSlowA.timeline, sSlowA.revision, slowA);
+    h.api.finishHintRequest(slowA);
+    assert.deepStrictEqual({...h.api.inspectRetention()}, {
+      active: 1,
+      seen: 1,
+      stagedMuts: 0,
+      hasStagedRead: false,
+      hasGraphLinks: false,
+    });
+
+    // 40 timeline resets while slowB is still active (handing over to slowC).
+    for (let i = 0; i < 40; i++) {
+      store.legacyRemove("Initial");
+      const mNew = h.api.startHintRequest({mutation: true});
+      const sn = store.add("Initial");
+      h.api.acceptHintSnapshot(sn.hints, sn.timeline, sn.revision, mNew);
+      h.api.finishHintRequest(mNew);
+      const ret = h.api.inspectRetention();
+      assert.strictEqual(ret.active, 1);
+      assert.strictEqual(ret.hasGraphLinks, false);
+      assert(ret.seen <= 16, "seenHintRevisions exceeded cap: " + ret.seen);
+      assert(ret.stagedMuts <= 16, "stagedMutations exceeded cap: " + ret.stagedMuts);
+    }
+    const slowC = h.api.startHintRequest({mutation: true});
+    const sSlowB = store.add("SlowB");
+    h.api.acceptHintSnapshot(sSlowB.hints, sSlowB.timeline, sSlowB.revision, slowB);
+    h.api.finishHintRequest(slowB);
+
+    h.api.changed();
+    h.clearScheduled();
+    const gFinal = h.api.startHintRequest();
+    const sRead = store.read();
+    h.api.acceptHintSnapshot(sRead.hints, sRead.timeline, sRead.revision, gFinal);
+    h.api.finishHintRequest(gFinal);
+    const sSlowC = store.add("SlowC");
+    h.api.acceptHintSnapshot(sSlowC.hints, sSlowC.timeline, sSlowC.revision, slowC);
+    h.api.finishHintRequest(slowC);
+    await settle();
+    assert.strictEqual(h.calls(), 0);
+    assert.deepStrictEqual(h.cache(), store.read().hints);
+    assert.deepStrictEqual({...h.api.inspectRetention()}, {
+      active: 0,
+      seen: 1,
+      stagedMuts: 0,
+      hasStagedRead: false,
+      hasGraphLinks: false,
+    });
   }
 })().catch((error) => {
   console.error(error);
@@ -851,6 +1166,7 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     pick, and an equal-text reopen keeps the native Add field open and
     submittable."""
     p = phone(hints=SEED)
+    p.inject(PROBE_STREAM)
     opened(p)
     assert p.browser.evaluate(
         "[...document.querySelectorAll('#tree .scrolls > button')][0].textContent"
@@ -983,3 +1299,146 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     wait_status(p, "Equal 2 added")
     shows(p, [*with_legacy_pick, "Equal", "Equal 2"])
     p.browser.wait_for(f"{FIELD}.hidden", what="field closed after resubmit")
+
+    # 4. Cross-timeline transitive barrier: an earlier completed Add does not
+    #    gate a later Add after a post-event read on a fresh timeline; online
+    #    Send before any later refresh settles persists null with matching
+    #    IndexedDB manifest, PUT wire bytes, HTTP 201 digest and stored note.
+    pick(p, "Equal 2")
+    late_entered = threading.Event()
+    late_permit = threading.Event()
+    real_add_4 = p.store.add_hint_snapshot
+
+    def hold_late(label, seed=(), at=None):
+        if label == "Late":
+            late_entered.set()
+            assert late_permit.wait(6)
+        return real_add_4(label, seed, at)
+
+    monkeypatch.setattr(p.store, "add_hint_snapshot", hold_late)
+    try:
+        open_hint_field(p, "Late")
+        key(p, "Enter")
+        assert late_entered.wait(5)
+        key(p, "Escape")
+        p.browser.wait_for(f"{FIELD}.hidden", what="field closed before Early")
+        open_hint_field(p, "Early")
+        key(p, "Enter")
+        wait_status(p, "Early added")
+        shows(p, [*with_legacy_pick, "Equal", "Equal 2", "Early"])
+        open_hint_field(p, "Later edit")
+
+        arm(p, "/settings", "legacy_rm")
+        after_rm = [*with_legacy_pick, "Equal", "Early"]
+        with p.store.locked():
+            p.store.write(
+                p.store.path("hints.json"),
+                json.dumps(
+                    {"schema": "tray-hints/1", "hints": after_rm},
+                    ensure_ascii=False,
+                ).encode("utf-8"),
+            )
+        assert "hints_revision" not in held(p, "legacy_rm")["body"]
+        release(p, "legacy_rm")
+
+        arm(p, "/settings", "anchor_new")
+        p.store.add_hint("Marker", SEED)
+        anchor_reply = held(p, "anchor_new")["body"]
+        assert anchor_reply["hints_revision"] == 1
+        assert anchor_reply["hints"] == [*after_rm, "Marker"]
+        release(p, "anchor_new")
+        assert (
+            p.browser.evaluate(f"{control('Equal 2')}.getAttribute('aria-pressed')")
+            == "true"
+        )
+
+        # Hold Late's own SSE notification across Late's HTTP 200 delivery and
+        # the subsequent online Send so Send executes strictly before any later
+        # refresh settles, while verifying zero extra /settings GETs.
+        p.browser.evaluate("window.__stream.held = true")
+        before_late = p.browser.evaluate("window.__probe.settingsCount")
+        late_permit.set()
+        wait_status(p, "Late added")
+        expected_final = [*after_rm, "Marker", "Late"]
+        shows(p, expected_final)
+        assert p.browser.evaluate(CACHE) == expected_final
+        assert not p.browser.evaluate(
+            f"{SHOWN}.some((e) => e.getAttribute('aria-pressed') === 'true')"
+        )
+        assert field_state(p) == [False, "Later edit", True]
+        assert p.browser.evaluate("window.__probe.settingsCount") == before_late
+
+        put_entered = threading.Event()
+        put_permit = threading.Event()
+        puts, receipts = [], []
+        real_read_body = Handler.read_body
+        real_send_json = Handler.send_json
+
+        def spy_read(handler, limit, what):
+            data = real_read_body(handler, limit, what)
+            if handler.command == "PUT" and handler.path.startswith("/items/"):
+                puts.append((handler.path, data))
+            return data
+
+        def spy_send(handler, code, value):
+            if handler.command == "PUT" and handler.path.startswith("/items/"):
+                receipts.append((handler.path, code, value))
+            return real_send_json(handler, code, value)
+
+        orig_before = p.proxy.before
+
+        def gate_put(method, path):
+            if method == "PUT" and path.startswith("/items/"):
+                put_entered.set()
+                assert put_permit.wait(6)
+            if orig_before:
+                orig_before(method, path)
+
+        with (
+            patch.object(Handler, "read_body", spy_read),
+            patch.object(Handler, "send_json", spy_send),
+        ):
+            p.proxy.before = gate_put
+            try:
+                note_text = "online send after transitive cross-timeline settle"
+                type_into(p, "document.getElementById('text')", note_text)
+                p.press("Send")
+                assert put_entered.wait(5)
+                [entry] = p.browser.evaluate(
+                    "import('/queue.js').then((q) => q.list())"
+                )
+                manifest = {
+                    "schema": "tray-note/2",
+                    "source": "phone",
+                    "created": entry["created"],
+                    "device": entry["device"],
+                    "hint": entry["hint"],
+                    "text": entry["text"],
+                    "parts": entry["parts"],
+                }
+                assert manifest["hint"] is None and manifest["text"] == note_text
+                put_permit.set()
+                items = p.wait_items(2, timeout=5)
+                [stored] = [item for item in items if item.id == entry["id"]]
+                p.browser.wait_for(
+                    "import('/queue.js').then((q) => q.list()).then((es) => !es.length)",
+                    timeout=5,
+                )
+            finally:
+                put_permit.set()
+                p.proxy.before = orig_before
+
+        [(put_path, put_bytes)] = puts
+        [(receipt_path, code, receipt)] = receipts
+        canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        digest = "sha256:" + hashlib.sha256(put_bytes).hexdigest()
+        assert put_path == receipt_path == f"/items/{entry['id']}"
+        assert code == 201 and receipt["schema"] == "tray-receipt/3"
+        assert put_bytes == canonical
+        assert digest == receipt["digest"] == stored.digest
+        assert stored.hint is None and stored.body == note_text
+        assert field_state(p)[:2] == [False, "Later edit"]
+    finally:
+        p.browser.evaluate("window.__stream.drain()")
+        late_permit.set()
+        monkeypatch.undo()
