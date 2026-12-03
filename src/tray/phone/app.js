@@ -664,86 +664,112 @@ function refuse(refused) {
 
 // Settings
 
-// Hint snapshot reconciliation state for this page visit. Responses carrying
-// the store's monotonic hint revision order by it; responses from older
-// services without a revision fall back to request-start order and schedule at
-// most one bounded refresh once overlapping unversioned requests settle.
-let hintEpoch = 0;
-let hintApplyCount = 0;
+// Hint snapshot reconciliation state for this page visit. Snapshots sharing a
+// store timeline order by their monotonic revision. Cross-timeline replies
+// (seed resets, legacy writers rewriting hints.json without version metadata)
+// and unversioned service responses never overwrite newer observed state while
+// overlapping; once in-flight hint requests settle, a bounded fresh GET
+// confirms the authoritative store list before removing chips or clearing a
+// valid selection.
+let hintTimeline = null;
 let hintRevision = null;
+let hintInstalled = false;
+let hintApplyCount = 0;
 let hintSeq = 0;
-let appliedHintSeq = 0;
 let appliedSettingsSeq = 0;
 let activeHintRequests = 0;
 let pendingHintReconcile = false;
-let reconcilingHints = false;
+let reconcileStreak = 0;
 // Monotonic token for occurrences and edits of the native Add hint field.
 let hintEdit = 0;
 
 const hintRevisionOf = (value) =>
   Number.isSafeInteger(value) && value >= 0 ? value : null;
 
-function startHintRequest() {
+const hintTimelineOf = (value) =>
+  typeof value === "string" && value.length > 0 ? value : null;
+
+const sameHints = (a, b) =>
+  Array.isArray(a) && Array.isArray(b) &&
+  a.length === b.length && a.every((label, index) => label === b[index]);
+
+function startHintRequest({mutation = false, reconcile = false} = {}) {
+  const overlappedAtStart = activeHintRequests > 0;
   activeHintRequests += 1;
-  return {seq: ++hintSeq, epoch: hintEpoch, seenApply: hintApplyCount};
+  if (!reconcile) reconcileStreak = 0;
+  return {
+    seq: ++hintSeq,
+    overlappedAtStart,
+    seenApply: hintApplyCount,
+    mutation,
+  };
 }
 
 function finishHintRequest() {
   activeHintRequests = Math.max(0, activeHintRequests - 1);
   if (activeHintRequests === 0 && pendingHintReconcile) {
     pendingHintReconcile = false;
-    reconcilingHints = true;
-    refreshSettings().finally(() => { reconcilingHints = false; });
+    if (reconcileStreak < 3) {
+      reconcileStreak += 1;
+      refreshSettings({reconcile: true});
+    }
   }
 }
 
-// Reconciles an incoming hint snapshot against the latest accepted one.
-// Returns true when installed, false when a stale reply is ignored.
-function acceptHintSnapshot(hints, revision, token) {
-  if (token.epoch !== hintEpoch) return false;
-  const concurrent = token.seenApply < hintApplyCount;
-  if (revision !== null) {
-    if (hintRevision !== null) {
-      if (revision < hintRevision) {
-        if (concurrent) return false;
-        // A request started strictly after the last apply returned a lower
-        // revision (store reset, seed change, or legacy writer): adopt it and
-        // advance the epoch so any earlier in-flight replies drop.
-        hintEpoch += 1;
-      } else if (revision === hintRevision && token.seq < appliedHintSeq) {
-        return false;
-      }
-    }
-    hintRevision = revision;
-    hintApplyCount += 1;
-    appliedHintSeq = Math.max(appliedHintSeq, token.seq);
-    keepHints(hints);
-    return true;
-  }
-  const overlapped = concurrent || token.seq < hintSeq;
-  if (hintRevision !== null) {
-    if (concurrent) return false;
-    hintEpoch += 1;
-    hintRevision = null;
-  }
-  if (token.seq < appliedHintSeq) {
-    if (!reconcilingHints) pendingHintReconcile = true;
-    return false;
-  }
-  if (overlapped && !reconcilingHints) pendingHintReconcile = true;
+function installHintSnapshot(hints, timeline, revision) {
+  hintTimeline = timeline;
+  hintRevision = revision;
+  hintInstalled = true;
   hintApplyCount += 1;
-  appliedHintSeq = token.seq;
   keepHints(hints);
   return true;
 }
 
-async function refreshSettings() {
-  const token = startHintRequest();
+// Reconciles an incoming hint snapshot against the latest accepted one.
+// Returns true when installed, false when a stale or ambiguous reply is
+// ignored or deferred pending confirmation.
+function acceptHintSnapshot(hints, timeline, revision, token) {
+  const versioned = revision !== null && revision >= 1 && timeline !== null;
+  const seed = revision === 0 && timeline === null;
+  const nextTimeline = versioned ? timeline : null;
+  const nextRevision = versioned || seed ? revision : null;
+  const hadApplySinceStart = token.seenApply < hintApplyCount;
+  const strictlyFresh =
+    !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
+
+  if (!hintInstalled) {
+    return installHintSnapshot(hints, nextTimeline, nextRevision);
+  }
+  if (versioned && hintTimeline !== null && timeline === hintTimeline) {
+    if (revision > hintRevision) {
+      return installHintSnapshot(hints, timeline, revision);
+    }
+    return false;
+  }
+  if (strictlyFresh) {
+    return installHintSnapshot(hints, nextTimeline, nextRevision);
+  }
+  if (token.mutation && !hadApplySinceStart) {
+    return installHintSnapshot(hints, nextTimeline, nextRevision);
+  }
+  if (
+    activeHintRequests > 1 ||
+    !sameHints(hints, app.settings.hints) ||
+    nextTimeline !== hintTimeline ||
+    nextRevision !== hintRevision
+  ) {
+    pendingHintReconcile = true;
+  }
+  return false;
+}
+
+async function refreshSettings({reconcile = false} = {}) {
+  const token = startHintRequest({reconcile});
   try {
     const response = await ask("/settings", {cache: "no-store", signal: AbortSignal.timeout(5000)});
     if (response.ok) {
       const {bitrate, hints, destinations, undo_seconds, discard_hold_ms, version,
-             instance_label, hints_revision} = await response.json();
+             instance_label, hints_revision, hints_timeline} = await response.json();
       let updated = false;
       if (token.seq >= appliedSettingsSeq) {
         appliedSettingsSeq = token.seq;
@@ -755,7 +781,7 @@ async function refreshSettings() {
         updated = true;
       }
       const list = Array.isArray(hints) ? hints : Array.isArray(destinations) ? destinations : [];
-      if (!acceptHintSnapshot(list, hintRevisionOf(hints_revision), token) && updated) render();
+      if (!acceptHintSnapshot(list, hintTimelineOf(hints_timeline), hintRevisionOf(hints_revision), token) && updated) render();
       return;
     }
   } catch {
@@ -786,7 +812,7 @@ const labelOf = (text) => text.replace(/[\s\p{C}]+/gu, " ").trim();
 // {ok, hints, error}, or null when the service cannot be reached. Reconciles
 // any accepted list snapshot before releasing the request slot.
 async function changeHints(action, body) {
-  const token = startHintRequest();
+  const token = startHintRequest({mutation: true});
   try {
     let response;
     try {
@@ -799,7 +825,12 @@ async function changeHints(action, body) {
     }
     const answer = await response.json().catch(() => null);
     if (response.ok && Array.isArray(answer?.hints)) {
-      acceptHintSnapshot(answer.hints, hintRevisionOf(answer.revision), token);
+      acceptHintSnapshot(
+        answer.hints,
+        hintTimelineOf(answer.timeline),
+        hintRevisionOf(answer.revision),
+        token,
+      );
       return {ok: true, hints: answer.hints, error: null};
     }
     return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};

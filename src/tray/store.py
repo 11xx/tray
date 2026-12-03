@@ -72,6 +72,7 @@ NOTE_PART_KEYS = ("kind", "blob", "type", "duration", "width", "height")
 MAX_PARTS = 32
 HINTS_SCHEMA = "tray-hints/1"
 HINTS_FILE = "hints.json"
+HINTS_TIMELINE = re.compile(r"[0-9a-f]{16}")
 # The most hint labels the list holds: as many as the phone's row shows.
 MAX_HINTS = 16
 # How long a blob no note holds is kept: room for its note to arrive.
@@ -683,31 +684,41 @@ class Store:
     # Hints
 
     def hints_snapshot(self, seed=()):
-        """The hint labels in their order and their monotonic store revision:
-        0 while the configured SEED stands for the list, and 1 upward once
-        hints.json exists (an existing file without a revision reads as 1)."""
+        """The hint labels in their order and their store snapshot identity
+        (labels, revision, timeline):
+        - (seed_hints(seed), 0, None) while the configured SEED stands for the list;
+        - (labels, revision, timeline) for a versioned hints.json, where revision
+          moves up by 1 within a timeline on each persisted edit;
+        - (labels, None, None) for a legacy hints.json without revision metadata."""
         path = self.path(HINTS_FILE)
         if not self._check():
-            return seed_hints(seed), 0
+            return seed_hints(seed), 0, None
         try:
             held = json.loads(path.read_bytes())
         except FileNotFoundError:
-            return seed_hints(seed), 0
+            return seed_hints(seed), 0, None
         except ValueError as error:
             raise Damaged(f"{path}: {error}") from error
         if not isinstance(held, dict):
             held = {}
         labels = held.get("hints")
-        revision = held.get("revision", 1)
+        has_version = "revision" in held or "timeline" in held
+        revision = held.get("revision") if has_version else None
+        timeline = held.get("timeline") if has_version else None
+        version_ok = not has_version or (
+            is_count(revision, 1)
+            and isinstance(timeline, str)
+            and HINTS_TIMELINE.fullmatch(timeline) is not None
+        )
         if (
             held.get("schema") != HINTS_SCHEMA
             or not isinstance(labels, list)
             or not all(isinstance(label, str) and label for label in labels)
             or any(label != one_line(label) for label in labels)
-            or not is_count(revision, 1)
+            or not version_ok
         ):
             raise Damaged(f"{path}: expected {HINTS_SCHEMA}, a list of labels")
-        return labels, revision
+        return labels, revision, timeline
 
     def hints(self, seed=()):
         """The hint labels in their order: the store's list once it has
@@ -716,22 +727,22 @@ class Store:
 
     def add_hint_snapshot(self, label, seed=(), at=None):
         """Add LABEL to the hint labels, at index AT or at the end; answers
-        (labels, revision). Raises HintRefused for an empty label or a place
-        that is not a whole number, and HintConflict for a label the list
-        holds in any case, or one past MAX_HINTS."""
+        (labels, revision, timeline). Raises HintRefused for an empty label or
+        a place that is not a whole number, and HintConflict for a label the
+        list holds in any case, or one past MAX_HINTS."""
         label = hint_label(label)
         if at is not None and not is_count(at):
             raise HintRefused("a hint's place is a whole number from 0")
         with self.locked():
-            labels, revision = self.hints_snapshot(seed)
+            labels, revision, timeline = self.hints_snapshot(seed)
             if label.casefold() in {held.casefold() for held in labels}:
                 raise HintConflict(f"{label} is already a hint")
             if len(labels) >= MAX_HINTS:
                 raise HintConflict(f"the list holds at most {MAX_HINTS} hints")
             labels.insert(len(labels) if at is None else at, label)
-            revision += 1
-            self._write_hints(labels, revision)
-            return labels, revision
+            revision, timeline = self._next_hints_version(revision, timeline)
+            self._write_hints(labels, revision, timeline)
+            return labels, revision, timeline
 
     def add_hint(self, label, seed=(), at=None):
         """Add LABEL to the hint labels, at index AT or at the end; answers
@@ -739,25 +750,36 @@ class Store:
         return self.add_hint_snapshot(label, seed, at)[0]
 
     def remove_hint_snapshot(self, label, seed=()):
-        """Take LABEL out of the hint labels; answers (labels, revision).
+        """Take LABEL out of the hint labels; answers (labels, revision, timeline).
         Raises UnknownHint for a label the list does not hold. Notes that
         carry it keep it."""
         label = one_line(label) if isinstance(label, str) else ""
         with self.locked():
-            labels, revision = self.hints_snapshot(seed)
+            labels, revision, timeline = self.hints_snapshot(seed)
             if label not in labels:
                 raise UnknownHint(f"{label or 'that'} is not a hint")
             labels.remove(label)
-            revision += 1
-            self._write_hints(labels, revision)
-            return labels, revision
+            revision, timeline = self._next_hints_version(revision, timeline)
+            self._write_hints(labels, revision, timeline)
+            return labels, revision, timeline
 
     def remove_hint(self, label, seed=()):
         """Take LABEL out of the hint labels; answers the list."""
         return self.remove_hint_snapshot(label, seed)[0]
 
-    def _write_hints(self, labels, revision):
-        held = {"schema": HINTS_SCHEMA, "hints": labels, "revision": revision}
+    @staticmethod
+    def _next_hints_version(revision, timeline):
+        if timeline is None or revision is None or revision == 0:
+            return 1, secrets.token_hex(8)
+        return revision + 1, timeline
+
+    def _write_hints(self, labels, revision, timeline):
+        held = {
+            "schema": HINTS_SCHEMA,
+            "hints": labels,
+            "revision": revision,
+            "timeline": timeline,
+        }
         data = json.dumps(held, ensure_ascii=False, indent=2) + "\n"
         self.write(self.path(HINTS_FILE), data.encode("utf-8"))
 

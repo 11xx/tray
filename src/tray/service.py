@@ -505,11 +505,13 @@ class Handler(BaseHTTPRequestHandler):
         store, seed = self.server.store, self.server.hint_seed
         try:
             if action == "add":
-                labels, revision = store.add_hint_snapshot(
+                labels, revision, timeline = store.add_hint_snapshot(
                     asked["hint"], seed, asked.get("at")
                 )
             else:
-                labels, revision = store.remove_hint_snapshot(asked["hint"], seed)
+                labels, revision, timeline = store.remove_hint_snapshot(
+                    asked["hint"], seed
+                )
         except UnknownHint as error:
             raise HTTPError(404, str(error)) from None
         except HintConflict as error:
@@ -517,7 +519,13 @@ class Handler(BaseHTTPRequestHandler):
         except HintRefused as error:
             raise HTTPError(400, str(error)) from None
         self.send_json(
-            200, {"schema": HINTS_SCHEMA, "hints": labels, "revision": revision}
+            200,
+            {
+                "schema": HINTS_SCHEMA,
+                "hints": labels,
+                "revision": revision,
+                "timeline": timeline,
+            },
         )
 
     def device_action(self, id, action):
@@ -783,15 +791,20 @@ class Server(ThreadingHTTPServer):
     def settings(self):
         """GET /settings's answer: the phone's settings and the hint labels,
         as hints and, for a copy of the app that reads them by that name,
-        destinations, with the store's hints_revision bound to that read."""
-        labels, revision = self.store.hints_snapshot(self.hint_seed)
-        return {
+        destinations, with hints_revision and hints_timeline bound to that read
+        when the store has a versioned snapshot or configured seed."""
+        labels, revision, timeline = self.store.hints_snapshot(self.hint_seed)
+        answer = {
             **self.phone_settings,
             "version": self.version,
             "hints": labels,
             "destinations": labels,
-            "hints_revision": revision,
         }
+        if revision is not None:
+            answer["hints_revision"] = revision
+        if timeline is not None:
+            answer["hints_timeline"] = timeline
+        return answer
 
     def serve_forever(self, poll_interval=0.5):
         self.changes.start()

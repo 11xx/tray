@@ -157,99 +157,85 @@ def test_an_edit_moves_the_generation(service):
     assert fingerprint(store) != before
 
 
-def test_hint_revision_persists_across_restarts_and_legacy_files(tmp_path):
-    """The store's hint revision starts at 0 while the configured seed stands
-    for the list, moves up by 1 on each persisted edit (add, remove, or undo
-    at a place), survives service and store restarts, and reads a legacy
-    hints.json without a revision field as revision 1. Refused edits leave the
-    revision alone, and malformed revisions are rejected as damaged."""
+def test_hint_snapshot_timeline_and_revision_persist_across_restarts_and_legacy_files(
+    tmp_path,
+):
+    """The store's hint snapshot identity starts at (seed, 0, None), mints a
+    timeline and moves revision up by 1 on each persisted edit, survives store
+    restarts, treats legacy hints.json without version fields as unversioned
+    (minting a fresh timeline on the next edit), resets to (seed, 0, None) when
+    hints.json is removed, and rejects malformed version fields as damaged."""
     store = Store(tmp_path / "data")
-    assert store.hints_snapshot(SEED) == (SEED, 0)
+    assert store.hints_snapshot(SEED) == (SEED, 0, None)
+    with pytest.raises(HintConflict):
+        store.add_hint_snapshot("garden", SEED)
+    assert store.hints_snapshot(SEED) == (SEED, 0, None)
+    assert not store.path("hints.json").exists()
 
-    def serve(s):
-        srv = Server(
-            ("127.0.0.1", 0),
-            s,
-            [LOGIN],
-            log=lambda line: None,
-            config={**defaults(), "hints": SEED},
-        )
-        threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
-        return srv
+    labels, rev1, t1 = store.add_hint_snapshot("tray", SEED)
+    assert (labels, rev1) == ([*SEED, "tray"], 1)
+    assert isinstance(t1, str) and len(t1) == 16
 
-    server = serve(store)
-    try:
-        port = server.server_address[1]
-        initial = json.loads(request(port, "GET", "/settings")[2])
-        assert initial["schema"] == "tray-phone-settings/6"
-        assert (initial["hints"], initial["hints_revision"]) == (SEED, 0)
+    labels, rev2, t1_b = store.remove_hint_snapshot("karst", SEED)
+    assert (labels, rev2, t1_b) == (["arc", "garden", "tray"], 2, t1)
 
-        assert post(port, "add", hint("garden"))[0] == 409
-        assert json.loads(request(port, "GET", "/settings")[2])["hints_revision"] == 0
-        assert not store.path("hints.json").exists()
+    labels, rev3, t1_c = store.add_hint_snapshot("karst", SEED, at=1)
+    assert (labels, rev3, t1_c) == ([*SEED, "tray"], 3, t1)
 
-        status, added = post(port, "add", hint("tray"))
-        assert (status, added["hints"], added["revision"]) == (200, [*SEED, "tray"], 1)
-
-        status, removed = post(port, "remove", hint("karst"))
-        assert (status, removed["hints"], removed["revision"]) == (
-            200,
-            ["arc", "garden", "tray"],
-            2,
-        )
-
-        status, undone = post(port, "add", hint("karst", at=1))
-        assert (status, undone["hints"], undone["revision"]) == (
-            200,
-            [*SEED, "tray"],
-            3,
-        )
-    finally:
-        server.shutdown()
-        server.server_close()
-
-    restarted_store = Store(tmp_path / "data")
-    assert restarted_store.hints_snapshot(SEED) == ([*SEED, "tray"], 3)
-    restarted = serve(restarted_store)
-    try:
-        port = restarted.server_address[1]
-        after = json.loads(request(port, "GET", "/settings")[2])
-        assert (after["hints"], after["hints_revision"]) == ([*SEED, "tray"], 3)
-        status, next_edit = post(port, "add", hint("notes"))
-        assert (status, next_edit["revision"]) == (200, 4)
-    finally:
-        restarted.shutdown()
-        restarted.server_close()
-
-    legacy = tmp_path / "legacy"
-    legacy_store = Store(legacy)
-    with legacy_store.locked():
-        legacy_store.write(
-            legacy_store.path("hints.json"),
-            json.dumps({"schema": "tray-hints/1", "hints": ["arc", "mahaf"]}).encode(),
-        )
-    assert legacy_store.hints_snapshot(SEED) == (["arc", "mahaf"], 1)
-    assert legacy_store.add_hint_snapshot("idea", SEED) == (
-        ["arc", "mahaf", "idea"],
-        2,
+    restarted = Store(tmp_path / "data")
+    assert restarted.hints_snapshot(SEED) == ([*SEED, "tray"], 3, t1)
+    assert restarted.add_hint_snapshot("notes", SEED) == (
+        [*SEED, "tray", "notes"],
+        4,
+        t1,
     )
 
-    for bad in (0, -1, True, "2"):
-        legacy_store.write(
-            legacy_store.path("hints.json"),
-            json.dumps(
-                {"schema": "tray-hints/1", "hints": ["arc"], "revision": bad}
-            ).encode(),
+    # A legacy hints.json written without revision/timeline reads as unversioned,
+    # and the next versioned edit starts a new timeline at revision 1.
+    with restarted.locked():
+        restarted.write(
+            restarted.path("hints.json"),
+            json.dumps({"schema": "tray-hints/1", "hints": ["arc", "mahaf"]}).encode(),
+        )
+    assert restarted.hints_snapshot(SEED) == (["arc", "mahaf"], None, None)
+    labels, legacy_rev, t2 = restarted.add_hint_snapshot("idea", SEED)
+    assert (labels, legacy_rev) == (["arc", "mahaf", "idea"], 1)
+    assert t2 != t1 and len(t2) == 16
+
+    # Removing hints.json resets to seed; the next edit starts another timeline.
+    restarted.path("hints.json").unlink()
+    assert restarted.hints_snapshot(SEED) == (SEED, 0, None)
+    _, reset_rev, t3 = restarted.add_hint_snapshot("fresh", SEED)
+    assert reset_rev == 1 and t3 not in (t1, t2)
+
+    for bad in (
+        {"revision": 0, "timeline": t1},
+        {"revision": -1, "timeline": t1},
+        {"revision": True, "timeline": t1},
+        {"revision": "2", "timeline": t1},
+        {"revision": 1},
+        {"timeline": t1},
+        {"revision": 1, "timeline": ""},
+        {"revision": 1, "timeline": "not-hex"},
+    ):
+        restarted.write(
+            restarted.path("hints.json"),
+            json.dumps({"schema": "tray-hints/1", "hints": ["arc"], **bad}).encode(),
         )
         with pytest.raises(Damaged):
-            legacy_store.hints_snapshot(SEED)
+            restarted.hints_snapshot(SEED)
 
 
-def test_overlapping_hint_edits_bind_revisions_to_store_order(service, monkeypatch):
-    """When an earlier-started mutation runs on the store after a later-started
-    mutation, each reply's revision reflects the store's true serialization
-    order and matches the exact list it returns."""
+def test_service_binds_hint_timeline_and_revision_in_store_order(service, monkeypatch):
+    """GET /settings and POST /hints/* report the snapshot's timeline and
+    revision bound to the store's true serialization order, and omit version
+    fields when reading an unversioned legacy hints.json."""
     store, port = service
+    initial = json.loads(request(port, "GET", "/settings")[2])
+    assert initial["schema"] == "tray-phone-settings/6"
+    assert (initial["hints"], initial["hints_revision"]) == (SEED, 0)
+    assert "hints_timeline" not in initial
+
     first_entered = threading.Event()
     second_done = threading.Event()
     real_add = store.add_hint_snapshot
@@ -275,17 +261,48 @@ def test_overlapping_hint_edits_bind_revisions_to_store_order(service, monkeypat
     t2.start()
     t2.join(5)
     t1.join(5)
+    monkeypatch.undo()
 
-    assert results["Second"] == (
-        200,
-        {"schema": "tray-hints/1", "hints": [*SEED, "Second"], "revision": 1},
-    )
-    assert results["First"] == (
-        200,
-        {"schema": "tray-hints/1", "hints": [*SEED, "Second", "First"], "revision": 2},
-    )
+    s_status, second = results["Second"]
+    f_status, first = results["First"]
+    timeline = second["timeline"]
+    assert s_status == 200 and f_status == 200
+    assert second == {
+        "schema": "tray-hints/1",
+        "hints": [*SEED, "Second"],
+        "revision": 1,
+        "timeline": timeline,
+    }
+    assert first == {
+        "schema": "tray-hints/1",
+        "hints": [*SEED, "Second", "First"],
+        "revision": 2,
+        "timeline": timeline,
+    }
     current = json.loads(request(port, "GET", "/settings")[2])
-    assert (current["hints"], current["hints_revision"]) == (
-        [*SEED, "Second", "First"],
-        2,
+    assert (
+        current["hints"],
+        current["hints_revision"],
+        current["hints_timeline"],
+    ) == ([*SEED, "Second", "First"], 2, timeline)
+
+    status, removed = post(port, "remove", hint("First"))
+    assert (status, removed["revision"], removed["timeline"]) == (200, 3, timeline)
+
+    # A legacy hints.json without revision/timeline reads unversioned on /settings;
+    # the next service edit starts a new timeline at revision 1.
+    with store.locked():
+        store.write(
+            store.path("hints.json"),
+            json.dumps({"schema": "tray-hints/1", "hints": ["arc", "legacy"]}).encode(),
+        )
+    legacy = json.loads(request(port, "GET", "/settings")[2])
+    assert legacy["hints"] == ["arc", "legacy"]
+    assert "hints_revision" not in legacy and "hints_timeline" not in legacy
+    status, after = post(port, "add", hint("modern"))
+    assert (status, after["hints"], after["revision"]) == (
+        200,
+        ["arc", "legacy", "modern"],
+        1,
     )
+    assert after["timeline"] != timeline
