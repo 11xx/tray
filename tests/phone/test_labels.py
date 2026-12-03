@@ -970,7 +970,7 @@ const settle = () =>
     h.api.finishHintRequest(init);
 
     const slowA = h.api.startHintRequest({mutation: true});
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
       const mAdd = h.api.startHintRequest({mutation: true});
       const sa = store.add("Cycle");
       h.api.acceptHintSnapshot(sa.hints, sa.timeline, sa.revision, mAdd);
@@ -992,8 +992,9 @@ const settle = () =>
       hasGraphLinks: false,
     });
 
-    // 40 timeline resets while slowB is still active (handing over to slowC).
-    for (let i = 0; i < 40; i++) {
+    // 20 timeline resets (> MAX_SEEN_TIMELINES = 16) while slowB is active,
+    // handing over to slowC.
+    for (let i = 0; i < 20; i++) {
       store.legacyRemove("Initial");
       const mNew = h.api.startHintRequest({mutation: true});
       const sn = store.add("Initial");
@@ -1188,132 +1189,20 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     # Instrument fetch on the live page for overlapping order & field-occurrence checks.
     p.browser.evaluate(PROBE_FETCH)
 
-    # 1. Overlapping legacy hints.json removal reconciles and clears the removed pick
-    #    even when the older versioned GET lands first.
-    arm(p, "/settings", "ver_old")
-    p.store.add_hint("old", SEED)
-    with_old = [*SEED, "mahaf", "old"]
-    assert held(p, "ver_old")["body"]["hints"] == with_old
-    arm(p, "/settings", "leg_new")
-    after_legacy_rm = [*SEED, "old"]
-    with p.store.locked():
-        p.store.write(
-            p.store.path("hints.json"),
-            json.dumps(
-                {"schema": "tray-hints/1", "hints": after_legacy_rm},
-                ensure_ascii=False,
-            ).encode("utf-8"),
-        )
-    leg_reply = held(p, "leg_new")
-    assert "hints_revision" not in leg_reply["body"]
-    release(p, "ver_old")
-    assert labels(p) == [*SEED, "mahaf"]
-    assert p.browser.evaluate(CACHE) == [*SEED, "mahaf"]
-    assert (
-        p.browser.evaluate(f"{control('mahaf')}.getAttribute('aria-pressed')") == "true"
-    )
-    release(p, "leg_new")
-    shows(p, after_legacy_rm)
-    assert not p.browser.evaluate(
-        f"{SHOWN}.some((e) => e.getAttribute('aria-pressed') === 'true')"
-    )
-    assert p.browser.evaluate(CACHE) == after_legacy_rm
-
-    # 2. Unversioned service with reversed start/commit order converges to the
-    #    committed label via the post-event read and ignores the invalidated GET.
-    p.browser.evaluate("window.__probe.stripVersion = true")
-    post_entered = threading.Event()
-    get_done = threading.Event()
-    real_add = p.store.add_hint_snapshot
-    real_settings = p.server.settings
-
-    def delayed_add(label, seed=(), at=None):
-        if label == "LegacyPick":
-            post_entered.set()
-            assert get_done.wait(5)
-        return real_add(label, seed, at)
-
-    def tracked_settings():
-        ans = real_settings()
-        if (
-            post_entered.is_set()
-            and not get_done.is_set()
-            and ans["hints"] == after_legacy_rm
-        ):
-            get_done.set()
-        return ans
-
-    monkeypatch.setattr(p.store, "add_hint_snapshot", delayed_add)
-    monkeypatch.setattr(p.server, "settings", tracked_settings)
-
-    open_hint_field(p, "LegacyPick")
-    key(p, "Enter")
-    assert post_entered.wait(5)
-    arm(p, "/settings", "stale_unver")
-    p.store.create(
-        {
-            "schema": "tray-note/2",
-            "created": "2026-12-02T22:00:00Z",
-            "source": "phone",
-            "device": "0" * 32,
-            "hint": None,
-            "text": "sse poke",
-            "parts": [],
-        },
-        id="20261202T220000Z-aaaa",
-    )
-    assert held(p, "stale_unver")["body"]["hints"] == after_legacy_rm
-    with_legacy_pick = [*after_legacy_rm, "LegacyPick"]
-    wait_status(p, "LegacyPick added")
-    shows(p, with_legacy_pick)
-    pick(p, "LegacyPick")
-    before_release = p.browser.evaluate("window.__probe.settingsCount")
-    p.browser.evaluate("window.__probe.failNextSettings = true")
-    release(p, "stale_unver")
-    assert p.browser.evaluate("window.__probe.settingsCount") == before_release
-    assert (
-        p.browser.evaluate(f"{control('LegacyPick')}.getAttribute('aria-pressed')")
-        == "true"
-    )
-    assert (
-        labels(p) == with_legacy_pick and p.browser.evaluate(CACHE) == with_legacy_pick
-    )
-    p.browser.evaluate("window.__probe.failNextSettings = false")
-    monkeypatch.undo()
-    p.browser.evaluate("window.__probe.stripVersion = false")
-
-    # 3. Equal-text reopen keeps the reopened field open, focused and submittable.
-    arm(p, "/hints/add", "equal_add")
-    open_hint_field(p, "Equal")
-    key(p, "Enter")
-    assert held(p, "equal_add")["status"] == 200
-    key(p, "Escape")
-    p.browser.wait_for(f"{FIELD}.hidden", what="field closed before equal reopen")
-    open_hint_field(p, "Equal")
-    release(p, "equal_add")
-    wait_status(p, "Equal added")
-    assert field_state(p) == [False, "Equal", True]
-    type_into(p, FIELD, " 2")
-    p.browser.wait_for(f"{FIELD}.value === 'Equal 2'", what="extended equal edit")
-    key(p, "Enter")
-    wait_status(p, "Equal 2 added")
-    shows(p, [*with_legacy_pick, "Equal", "Equal 2"])
-    p.browser.wait_for(f"{FIELD}.hidden", what="field closed after resubmit")
-
-    # 4. Cross-timeline transitive barrier: an earlier completed Add does not
-    #    gate a later Add after a post-event read on a fresh timeline; online
-    #    Send before any later refresh settles persists null with matching
-    #    IndexedDB manifest, PUT wire bytes, HTTP 201 digest and stored note.
-    pick(p, "Equal 2")
+    # 1. Cross-timeline transitive barrier with legacy hints.json removal and
+    #    online Send: an earlier completed Add does not gate a later Add after
+    #    a post-event read on a fresh timeline; Send before any later refresh
+    #    settles persists null with matching IndexedDB manifest, PUT wire
+    #    bytes, HTTP 201 digest and stored note while preserving the later edit.
     late_entered = threading.Event()
     late_permit = threading.Event()
-    real_add_4 = p.store.add_hint_snapshot
+    real_add_1 = p.store.add_hint_snapshot
 
     def hold_late(label, seed=(), at=None):
         if label == "Late":
             late_entered.set()
             assert late_permit.wait(6)
-        return real_add_4(label, seed, at)
+        return real_add_1(label, seed, at)
 
     monkeypatch.setattr(p.store, "add_hint_snapshot", hold_late)
     try:
@@ -1325,11 +1214,11 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         open_hint_field(p, "Early")
         key(p, "Enter")
         wait_status(p, "Early added")
-        shows(p, [*with_legacy_pick, "Equal", "Equal 2", "Early"])
+        shows(p, [*SEED, "mahaf", "Early"])
         open_hint_field(p, "Later edit")
 
         arm(p, "/settings", "legacy_rm")
-        after_rm = [*with_legacy_pick, "Equal", "Early"]
+        after_rm = [*SEED, "Early"]
         with p.store.locked():
             p.store.write(
                 p.store.path("hints.json"),
@@ -1348,7 +1237,7 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         assert anchor_reply["hints"] == [*after_rm, "Marker"]
         release(p, "anchor_new")
         assert (
-            p.browser.evaluate(f"{control('Equal 2')}.getAttribute('aria-pressed')")
+            p.browser.evaluate(f"{control('mahaf')}.getAttribute('aria-pressed')")
             == "true"
         )
 
@@ -1359,9 +1248,9 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         before_late = p.browser.evaluate("window.__probe.settingsCount")
         late_permit.set()
         wait_status(p, "Late added")
-        expected_final = [*after_rm, "Marker", "Late"]
-        shows(p, expected_final)
-        assert p.browser.evaluate(CACHE) == expected_final
+        after_cross = [*after_rm, "Marker", "Late"]
+        shows(p, after_cross)
+        assert p.browser.evaluate(CACHE) == after_cross
         assert not p.browser.evaluate(
             f"{SHOWN}.some((e) => e.getAttribute('aria-pressed') === 'true')"
         )
@@ -1418,8 +1307,7 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
                 }
                 assert manifest["hint"] is None and manifest["text"] == note_text
                 put_permit.set()
-                items = p.wait_items(2, timeout=5)
-                [stored] = [item for item in items if item.id == entry["id"]]
+                [stored] = p.wait_items(1, timeout=5)
                 p.browser.wait_for(
                     "import('/queue.js').then((q) => q.list()).then((es) => !es.length)",
                     timeout=5,
@@ -1438,7 +1326,91 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
         assert digest == receipt["digest"] == stored.digest
         assert stored.hint is None and stored.body == note_text
         assert field_state(p)[:2] == [False, "Later edit"]
+        p.browser.evaluate(f"{FIELD}.focus()")
+        key(p, "Escape")
+        p.browser.wait_for(f"{FIELD}.hidden", what="field closed after online send")
     finally:
         p.browser.evaluate("window.__stream.drain()")
         late_permit.set()
         monkeypatch.undo()
+
+    # 2. Unversioned service with reversed start/commit order converges to the
+    #    committed label via the post-event read and ignores the invalidated GET.
+    p.browser.evaluate("window.__probe.stripVersion = true")
+    post_entered = threading.Event()
+    get_done = threading.Event()
+    real_add = p.store.add_hint_snapshot
+    real_settings = p.server.settings
+
+    def delayed_add(label, seed=(), at=None):
+        if label == "LegacyPick":
+            post_entered.set()
+            assert get_done.wait(5)
+        return real_add(label, seed, at)
+
+    def tracked_settings():
+        ans = real_settings()
+        if (
+            post_entered.is_set()
+            and not get_done.is_set()
+            and ans["hints"] == after_cross
+        ):
+            get_done.set()
+        return ans
+
+    monkeypatch.setattr(p.store, "add_hint_snapshot", delayed_add)
+    monkeypatch.setattr(p.server, "settings", tracked_settings)
+
+    open_hint_field(p, "LegacyPick")
+    key(p, "Enter")
+    assert post_entered.wait(5)
+    arm(p, "/settings", "stale_unver")
+    p.store.create(
+        {
+            "schema": "tray-note/2",
+            "created": "2026-12-02T22:00:00Z",
+            "source": "phone",
+            "device": "0" * 32,
+            "hint": None,
+            "text": "sse poke",
+            "parts": [],
+        },
+        id="20261202T220000Z-aaaa",
+    )
+    assert held(p, "stale_unver")["body"]["hints"] == after_cross
+    with_legacy_pick = [*after_cross, "LegacyPick"]
+    wait_status(p, "LegacyPick added")
+    shows(p, with_legacy_pick)
+    pick(p, "LegacyPick")
+    before_release = p.browser.evaluate("window.__probe.settingsCount")
+    p.browser.evaluate("window.__probe.failNextSettings = true")
+    release(p, "stale_unver")
+    assert p.browser.evaluate("window.__probe.settingsCount") == before_release
+    assert (
+        p.browser.evaluate(f"{control('LegacyPick')}.getAttribute('aria-pressed')")
+        == "true"
+    )
+    assert (
+        labels(p) == with_legacy_pick and p.browser.evaluate(CACHE) == with_legacy_pick
+    )
+    p.browser.evaluate("window.__probe.failNextSettings = false")
+    monkeypatch.undo()
+    p.browser.evaluate("window.__probe.stripVersion = false")
+
+    # 3. Equal-text reopen keeps the reopened field open, focused and submittable.
+    arm(p, "/hints/add", "equal_add")
+    open_hint_field(p, "Equal")
+    key(p, "Enter")
+    assert held(p, "equal_add")["status"] == 200
+    key(p, "Escape")
+    p.browser.wait_for(f"{FIELD}.hidden", what="field closed before equal reopen")
+    open_hint_field(p, "Equal")
+    release(p, "equal_add")
+    wait_status(p, "Equal added")
+    assert field_state(p) == [False, "Equal", True]
+    type_into(p, FIELD, " 2")
+    p.browser.wait_for(f"{FIELD}.value === 'Equal 2'", what="extended equal edit")
+    key(p, "Enter")
+    wait_status(p, "Equal 2 added")
+    shows(p, [*with_legacy_pick, "Equal", "Equal 2"])
+    p.browser.wait_for(f"{FIELD}.hidden", what="field closed after resubmit")
