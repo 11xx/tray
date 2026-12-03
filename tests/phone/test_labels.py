@@ -91,6 +91,7 @@ function harness(initial = ["General", "Straße"]) {
   const storage = {};
   const queued = [];
   let calls = 0;
+  let scheduled = null;
   const app = {settings: {hints: [...initial]}, hint: null};
   const ctx = {
     FALLBACK_SETTINGS: {
@@ -105,6 +106,13 @@ function harness(initial = ["General", "Straße"]) {
     },
     AbortSignal: {timeout: () => undefined},
     render() {},
+    renderRecent() {},
+    SETTLE: 150,
+    setTimeout(callback) {
+      assert.strictEqual(scheduled, null);
+      scheduled = callback;
+      return 1;
+    },
     ask(path) {
       assert.strictEqual(path, "/settings");
       calls += 1;
@@ -114,7 +122,7 @@ function harness(initial = ["General", "Straße"]) {
     },
   };
   vm.runInNewContext(
-    snippet + "\nthis.__api = {startHintRequest, finishHintRequest, acceptHintSnapshot, getState: () => ({hintTimeline, hintRevision})};",
+    snippet + "\nthis.__api = {changed, startHintRequest, finishHintRequest, acceptHintSnapshot, getState: () => ({hintTimeline, hintRevision})};",
     ctx,
   );
   return {
@@ -122,6 +130,11 @@ function harness(initial = ["General", "Straße"]) {
     api: ctx.__api,
     cache: () => JSON.parse(storage["tray.settings"]).hints,
     calls: () => calls,
+    runScheduled() {
+      const callback = scheduled;
+      scheduled = null;
+      callback();
+    },
     queueOk: (body) => queued.push(async () => ({
       ok: true, async json() { return {bitrate: 16000, version: "v1", ...body}; },
     })),
@@ -294,6 +307,37 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
       assert.strictEqual(h.app.hint, confirmed?.length === 1 ? null : "Restored");
       assert.deepStrictEqual(h.cache(), confirmed ?? current);
     }
+  }
+
+  // An announced change precedes its coalesced GET. A pick made during that
+  // interval survives an earlier response until the scheduled read settles.
+  for (const [pick, current] of [
+    ["Restored", ["One", "Restored"]],
+    ["Restored", ["One"]],
+    ["Restored", null],
+    [null, ["One", "Restored"]],
+  ]) {
+    const h = harness();
+    const timeline = "aaaa000000000001";
+    const initial = ["One", "Restored"];
+    h.api.acceptHintSnapshot(initial, timeline, 2, h.api.startHintRequest());
+    h.api.finishHintRequest();
+    const old = h.api.startHintRequest();
+    h.api.changed();
+    h.api.changed();
+    h.app.hint = pick;
+    h.api.acceptHintSnapshot(["One"], timeline, 3, old);
+    h.api.finishHintRequest();
+    assert.strictEqual(h.calls(), 0);
+    assert.strictEqual(h.app.hint, pick);
+    assert.deepStrictEqual(h.cache(), initial);
+    if (current) h.queueOk({hints: current});
+    else h.queueFail();
+    h.runScheduled();
+    await settle();
+    assert.strictEqual(h.calls(), 1);
+    assert.strictEqual(h.app.hint, current?.length === 1 ? null : pick);
+    assert.deepStrictEqual(h.cache(), current ?? initial);
   }
 
   // Same-timeline stale reply drops immediately with zero reconcile calls.

@@ -676,10 +676,12 @@ let hintRevision = null;
 let hintInstalled = false;
 let hintApplyCount = 0;
 let hintSeq = 0;
+let hintsInvalidatedThrough = 0;
 let appliedSettingsSeq = 0;
 let activeHintRequests = 0;
 let pendingHintReconcile = false;
 let reconcileStreak = 0;
+let settling = null;
 // Monotonic token for occurrences and edits of the native Add hint field.
 let hintEdit = 0;
 
@@ -709,7 +711,7 @@ function finishHintRequest() {
   activeHintRequests = Math.max(0, activeHintRequests - 1);
   if (activeHintRequests === 0 && pendingHintReconcile) {
     pendingHintReconcile = false;
-    if (reconcileStreak < 3) {
+    if (settling === null && reconcileStreak < 3) {
       reconcileStreak += 1;
       refreshSettings({reconcile: true});
     }
@@ -729,13 +731,15 @@ function installHintSnapshot(hints, timeline, revision) {
 // Returns true when installed, false when a stale or ambiguous reply is
 // ignored or deferred pending confirmation.
 function acceptHintSnapshot(hints, timeline, revision, token) {
+  const predatesChange = token.seq <= hintsInvalidatedThrough;
+  if (predatesChange && !token.mutation) return false;
   const versioned = revision !== null && revision >= 1 && timeline !== null;
   const seed = revision === 0 && timeline === null;
   const nextTimeline = versioned ? timeline : null;
   const nextRevision = versioned || seed ? revision : null;
   const hadApplySinceStart = token.seenApply < hintApplyCount;
   const strictlyFresh =
-    !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
+    !predatesChange && !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
 
   const sameTimeline = versioned && timeline === hintTimeline;
   if (sameTimeline && revision <= hintRevision) return false;
@@ -799,6 +803,18 @@ function keepHints(hints) {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(app.settings));
   if (!hints.includes(app.hint)) app.hint = null;
   render();
+}
+
+// Coalesce store notifications while marking older settings requests stale
+// as soon as the event arrives.
+function changed() {
+  hintsInvalidatedThrough = hintSeq;
+  settling ??= setTimeout(() => {
+    settling = null;
+    renderRecent();
+    refreshSettings();
+    if (app.expanded) loadBody(app.expanded, true);
+  }, SETTLE);
 }
 
 // Hint labels
@@ -1926,19 +1942,6 @@ async function applyUpdate() {
     done();
     say(`Could not update: ${error.message}`, "error");
   }
-}
-
-// Something changed, or may have: fetch the list and the opened row again,
-// once a burst has settled.
-let settling = null;
-
-function changed() {
-  settling ??= setTimeout(() => {
-    settling = null;
-    renderRecent();
-    refreshSettings();
-    if (app.expanded) loadBody(app.expanded, true);
-  }, SETTLE);
 }
 
 // The service's event stream, open while the page is visible: its
