@@ -533,7 +533,11 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     leg_reply = held(p, "leg_new")
     assert "hints_revision" not in leg_reply["body"]
     release(p, "ver_old")
-    shows(p, with_old)
+    assert labels(p) == [*SEED, "mahaf"]
+    assert p.browser.evaluate(CACHE) == [*SEED, "mahaf"]
+    assert (
+        p.browser.evaluate(f"{control('mahaf')}.getAttribute('aria-pressed')") == "true"
+    )
     release(p, "leg_new")
     shows(p, after_legacy_rm)
     assert not p.browser.evaluate(
