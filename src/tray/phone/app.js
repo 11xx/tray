@@ -665,12 +665,13 @@ function refuse(refused) {
 // Settings
 
 // Hint snapshot reconciliation state for this page visit. Snapshots sharing a
-// store timeline order by their monotonic revision. Cross-timeline replies
-// (seed resets, legacy writers rewriting hints.json without version metadata)
-// and unversioned service responses never overwrite newer observed state while
-// overlapping; once in-flight hint requests settle, a bounded fresh GET
-// confirms the authoritative store list before removing chips or clearing a
-// valid selection.
+// store timeline order by their monotonic revision. A store event marks every
+// earlier request pre-event: pre-event reads are discarded, and pre-event
+// mutations keep their operation status while deferring snapshot installation
+// to a post-event read. Only live requests (in-flight mutations, or reads
+// started after the latest store event) count as overlap; once live requests
+// settle, a bounded fresh GET confirms any ambiguous or cross-timeline state
+// before updating the row or clearing a valid selection.
 let hintTimeline = null;
 let hintRevision = null;
 let hintInstalled = false;
@@ -678,7 +679,7 @@ let hintApplyCount = 0;
 let hintSeq = 0;
 let hintsInvalidatedThrough = 0;
 let appliedSettingsSeq = 0;
-let activeHintRequests = 0;
+const activeHintRequests = new Set();
 let pendingHintReconcile = false;
 let reconcileStreak = 0;
 let settling = null;
@@ -695,21 +696,32 @@ const sameHints = (a, b) =>
   Array.isArray(a) && Array.isArray(b) &&
   a.length === b.length && a.every((label, index) => label === b[index]);
 
+// A request is live while it can still change the store (any in-flight
+// mutation) or install a snapshot (any read started after the latest event).
+function hasLiveHintRequest(except = null) {
+  for (const request of activeHintRequests) {
+    if (request === except) continue;
+    if (request.mutation || request.seq > hintsInvalidatedThrough) return true;
+  }
+  return false;
+}
+
 function startHintRequest({mutation = false, reconcile = false} = {}) {
-  const overlappedAtStart = activeHintRequests > 0;
-  activeHintRequests += 1;
+  const overlappedAtStart = hasLiveHintRequest();
   if (!reconcile) reconcileStreak = 0;
-  return {
+  const token = {
     seq: ++hintSeq,
     overlappedAtStart,
     seenApply: hintApplyCount,
     mutation,
   };
+  activeHintRequests.add(token);
+  return token;
 }
 
-function finishHintRequest() {
-  activeHintRequests = Math.max(0, activeHintRequests - 1);
-  if (activeHintRequests === 0 && pendingHintReconcile) {
+function finishHintRequest(token) {
+  if (token) activeHintRequests.delete(token);
+  if (!hasLiveHintRequest() && pendingHintReconcile) {
     pendingHintReconcile = false;
     if (settling === null && reconcileStreak < 3) {
       reconcileStreak += 1;
@@ -731,18 +743,23 @@ function installHintSnapshot(hints, timeline, revision) {
 // Returns true when installed, false when a stale or ambiguous reply is
 // ignored or deferred pending confirmation.
 function acceptHintSnapshot(hints, timeline, revision, token) {
-  const predatesChange = token.seq <= hintsInvalidatedThrough;
-  if (predatesChange && !token.mutation) return false;
   const versioned = revision !== null && revision >= 1 && timeline !== null;
   const seed = revision === 0 && timeline === null;
   const nextTimeline = versioned ? timeline : null;
   const nextRevision = versioned || seed ? revision : null;
-  const hadApplySinceStart = token.seenApply < hintApplyCount;
-  const strictlyFresh =
-    !predatesChange && !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
-
   const sameTimeline = versioned && timeline === hintTimeline;
   if (sameTimeline && revision <= hintRevision) return false;
+
+  const predatesChange = token.seq <= hintsInvalidatedThrough;
+  if (predatesChange) {
+    if (token.mutation && settling === null) pendingHintReconcile = true;
+    return false;
+  }
+
+  const hadApplySinceStart = token.seenApply < hintApplyCount;
+  const strictlyFresh =
+    !token.overlappedAtStart && !hadApplySinceStart && token.seq === hintSeq;
+
   // Let a fresh snapshot settle overlapping replies before releasing a pick.
   if (!strictlyFresh &&
       (pendingHintReconcile || (app.hint !== null && !hints.includes(app.hint)))) {
@@ -750,13 +767,14 @@ function acceptHintSnapshot(hints, timeline, revision, token) {
     return false;
   }
   if (!hintInstalled || sameTimeline || strictlyFresh) {
+    if (strictlyFresh) pendingHintReconcile = false;
     return installHintSnapshot(hints, nextTimeline, nextRevision);
   }
   if (token.mutation && !hadApplySinceStart) {
     return installHintSnapshot(hints, nextTimeline, nextRevision);
   }
   if (
-    activeHintRequests > 1 ||
+    hasLiveHintRequest(token) ||
     !sameHints(hints, app.settings.hints) ||
     nextTimeline !== hintTimeline ||
     nextRevision !== hintRevision
@@ -790,7 +808,7 @@ async function refreshSettings({reconcile = false} = {}) {
   } catch {
     // Offline: the last settings seen stay in use.
   } finally {
-    finishHintRequest();
+    finishHintRequest(token);
   }
   if (!app.settings.hints.includes(app.hint)) app.hint = null;
   render();
@@ -805,10 +823,11 @@ function keepHints(hints) {
   render();
 }
 
-// Coalesce store notifications while marking older settings requests stale
-// as soon as the event arrives.
+// Coalesce store notifications while marking earlier requests pre-event as
+// soon as the event arrives.
 function changed() {
   hintsInvalidatedThrough = hintSeq;
+  pendingHintReconcile = false;
   settling ??= setTimeout(() => {
     settling = null;
     renderRecent();
@@ -850,7 +869,7 @@ async function changeHints(action, body) {
     }
     return {ok: false, hints: null, error: answer?.error ?? `HTTP ${response.status}`};
   } finally {
-    finishHintRequest();
+    finishHintRequest(token);
   }
 }
 

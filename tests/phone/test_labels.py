@@ -122,7 +122,7 @@ function harness(initial = ["General", "Straße"]) {
     },
   };
   vm.runInNewContext(
-    snippet + "\nthis.__api = {changed, startHintRequest, finishHintRequest, acceptHintSnapshot, getState: () => ({hintTimeline, hintRevision})};",
+    snippet + "\nthis.__api = {changed, startHintRequest, finishHintRequest, acceptHintSnapshot, clearSettling: () => { settling = null; }, getState: () => ({hintTimeline, hintRevision})};",
     ctx,
   );
   return {
@@ -130,6 +130,10 @@ function harness(initial = ["General", "Straße"]) {
     api: ctx.__api,
     cache: () => JSON.parse(storage["tray.settings"]).hints,
     calls: () => calls,
+    clearScheduled() {
+      scheduled = null;
+      ctx.__api.clearSettling();
+    },
     runScheduled() {
       const callback = scheduled;
       scheduled = null;
@@ -150,17 +154,17 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     const post = h.api.startHintRequest({mutation: true});
     const get = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Picked"], null, null, post);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(post);
     h.app.hint = "Picked";
     h.queueOk({hints: ["General", "Straße", "Picked"]});
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, get);
     assert.strictEqual(h.app.hint, "Picked");
     assert.deepStrictEqual(h.cache(), ["General", "Straße", "Picked"]);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(get);
     await settle();
     assert.strictEqual(h.calls(), 1);
     assert.strictEqual(h.app.hint, "Picked");
@@ -172,15 +176,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     const post = h.api.startHintRequest({mutation: true});
     const get = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Picked"], null, null, post);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(post);
     h.app.hint = "Picked";
     h.queueFail();
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, get);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(get);
     await settle();
     assert.strictEqual(h.calls(), 1);
     assert.strictEqual(h.app.hint, "Picked");
@@ -192,16 +196,16 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     const post = h.api.startHintRequest({mutation: true});
     const get = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Picked"], null, null, post);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(post);
     h.app.hint = "Picked";
     h.queueOk({hints: ["General", "Straße"]});
     h.api.acceptHintSnapshot(["General", "Straße"], null, null, get);
     assert.strictEqual(h.app.hint, "Picked");
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(get);
     await settle();
     assert.strictEqual(h.calls(), 1);
     assert.strictEqual(h.app.hint, null);
@@ -213,21 +217,21 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["One", "Two"], "aaaa000000000001", 2, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     h.app.hint = "Two";
     const gOld = h.api.startHintRequest();
     const gLegacy = h.api.startHintRequest();
     h.queueOk({hints: ["One", "Old"]});
     if (legacyFirst) {
       h.api.acceptHintSnapshot(["One", "Old"], null, null, gLegacy);
-      h.api.finishHintRequest();
+      h.api.finishHintRequest(gLegacy);
       h.api.acceptHintSnapshot(["One", "Two", "Old"], "aaaa000000000001", 3, gOld);
-      h.api.finishHintRequest();
+      h.api.finishHintRequest(gOld);
     } else {
       h.api.acceptHintSnapshot(["One", "Two", "Old"], "aaaa000000000001", 3, gOld);
-      h.api.finishHintRequest();
+      h.api.finishHintRequest(gOld);
       h.api.acceptHintSnapshot(["One", "Old"], null, null, gLegacy);
-      h.api.finishHintRequest();
+      h.api.finishHintRequest(gLegacy);
     }
     await settle();
     assert.strictEqual(h.calls(), 1);
@@ -240,19 +244,19 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["One", "Two"], "aaaa000000000001", 2, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     h.app.hint = "Two";
     const rec = h.api.startHintRequest({reconcile: true});
     const newer = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["One", "Old", "After"], "bbbb000000000002", 1, newer);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(newer);
     h.queueOk({
       hints: ["One", "Old", "After"],
       hints_revision: 1,
       hints_timeline: "bbbb000000000002",
     });
     h.api.acceptHintSnapshot(["One", "Old"], null, null, rec);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(rec);
     await settle();
     assert.strictEqual(h.calls(), 1);
     assert.strictEqual(h.app.hint, null);
@@ -266,15 +270,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Extra"], "aaaa000000000001", 3, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     h.app.hint = "Extra";
     const g1 = h.api.startHintRequest();
     const g2 = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße", "Extra"], "aaaa000000000001", 3, g1);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(g1);
     h.queueOk({hints: ["General", "Straße"], hints_revision: 0});
     h.api.acceptHintSnapshot(["General", "Straße"], null, 0, g2);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(g2);
     await settle();
     assert.strictEqual(h.calls(), 1);
     assert.strictEqual(h.app.hint, null);
@@ -289,8 +293,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
       const h = harness();
       const current = ["One", "Restored"];
       const timeline = "aaaa000000000001";
-      h.api.acceptHintSnapshot(current, timeline, 2, h.api.startHintRequest());
-      h.api.finishHintRequest();
+      const init = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(current, timeline, 2, init);
+      h.api.finishHintRequest(init);
       h.app.hint = "Restored";
       const removal = [["One"], timeline, 3, h.api.startHintRequest()];
       const restoration = [current, null, null, h.api.startHintRequest()];
@@ -300,7 +305,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
         h.api.acceptHintSnapshot(...reply);
         assert.strictEqual(h.app.hint, "Restored");
         assert.deepStrictEqual(h.cache(), current);
-        h.api.finishHintRequest();
+        h.api.finishHintRequest(reply[3]);
       }
       await settle();
       assert.strictEqual(h.calls(), 1);
@@ -320,14 +325,15 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     const h = harness();
     const timeline = "aaaa000000000001";
     const initial = ["One", "Restored"];
-    h.api.acceptHintSnapshot(initial, timeline, 2, h.api.startHintRequest());
-    h.api.finishHintRequest();
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(initial, timeline, 2, init);
+    h.api.finishHintRequest(init);
     const old = h.api.startHintRequest();
     h.api.changed();
     h.api.changed();
     h.app.hint = pick;
     h.api.acceptHintSnapshot(["One"], timeline, 3, old);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(old);
     assert.strictEqual(h.calls(), 0);
     assert.strictEqual(h.app.hint, pick);
     assert.deepStrictEqual(h.cache(), initial);
@@ -340,19 +346,162 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
     assert.deepStrictEqual(h.cache(), current ?? initial);
   }
 
-  // Same-timeline stale reply drops immediately with zero reconcile calls.
+  // Pre-event Add (versioned or legacy) must not expose a removed label before
+  // a post-event read confirms it, even when that post-event read fails.
+  for (const [tl, rev, nextBody] of [
+    ["aaaa000000000001", 2, {hints: ["One"], hints_timeline: "aaaa000000000001", hints_revision: 3}],
+    [null, null, {hints: ["One"]}],
+    [null, null, null],
+  ]) {
+    const h = harness();
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["One"], tl, tl ? 1 : null, init);
+    h.api.finishHintRequest(init);
+    const post = h.api.startHintRequest({mutation: true});
+    const oldGet = h.api.startHintRequest();
+    h.api.changed();
+    assert.strictEqual(h.api.acceptHintSnapshot(["One", "Ghost"], tl, rev, post), false);
+    h.api.finishHintRequest(post);
+    assert.deepStrictEqual(h.cache(), ["One"]);
+    assert.strictEqual(h.calls(), 0);
+    assert.strictEqual(h.api.acceptHintSnapshot(["One", "Ghost"], tl, rev, oldGet), false);
+    h.api.finishHintRequest(oldGet);
+    if (nextBody) h.queueOk(nextBody);
+    else h.queueFail();
+    h.runScheduled();
+    await settle();
+    assert.strictEqual(h.calls(), 1);
+    assert.deepStrictEqual(h.cache(), ["One"]);
+  }
+
+  // Inverse case: a mutation started before a store notice commits after the
+  // post-event GET read the old list. Both arrival orders converge to the new
+  // label once settled, for both versioned and unversioned services.
+  for (const versioned of [true, false]) {
+    for (const postFirst of [true, false]) {
+      const h = harness();
+      const tl = versioned ? "aaaa000000000001" : null;
+      const init = h.api.startHintRequest();
+      h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, init);
+      h.api.finishHintRequest(init);
+      const post = h.api.startHintRequest({mutation: true});
+      h.api.changed();
+      const afterNotice = h.api.startHintRequest();
+      // Clear scheduled handle as if the timer had already started afterNotice.
+      h.clearScheduled();
+      h.queueOk(
+        versioned
+          ? {hints: ["One", "Added"], hints_timeline: tl, hints_revision: 2}
+          : {hints: ["One", "Added"]},
+      );
+      if (postFirst) {
+        assert.strictEqual(
+          h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post),
+          false,
+        );
+        h.api.finishHintRequest(post);
+        assert.deepStrictEqual(h.cache(), ["One"]);
+        h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
+        h.api.finishHintRequest(afterNotice);
+      } else {
+        h.api.acceptHintSnapshot(["One"], tl, versioned ? 1 : null, afterNotice);
+        h.api.finishHintRequest(afterNotice);
+        assert.strictEqual(
+          h.api.acceptHintSnapshot(["One", "Added"], tl, versioned ? 2 : null, post),
+          false,
+        );
+        h.api.finishHintRequest(post);
+      }
+      await settle();
+      assert.strictEqual(h.calls(), 1);
+      assert.deepStrictEqual(h.cache(), ["One", "Added"]);
+    }
+  }
+
+  // An already-invalidated reader does not block an authoritative post-event
+  // removal (versioned or legacy) and triggers zero redundant fetches.
+  for (const [nextTl, nextRev] of [
+    ["aaaa000000000001", 3],
+    [null, null],
+  ]) {
+    const h = harness();
+    const tl = "aaaa000000000001";
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["One", "Target"], tl, 1, init);
+    h.api.finishHintRequest(init);
+    h.app.hint = "Target";
+    const older = h.api.startHintRequest();
+    h.api.changed();
+    h.clearScheduled();
+    const newest = h.api.startHintRequest();
+    assert.strictEqual(
+      h.api.acceptHintSnapshot(["One", "Another"], nextTl, nextRev, newest),
+      true,
+    );
+    h.api.finishHintRequest(newest);
+    assert.strictEqual(h.app.hint, null);
+    assert.deepStrictEqual(h.cache(), ["One", "Another"]);
+    assert.strictEqual(
+      h.api.acceptHintSnapshot(["One", "Target", "Another"], tl, 2, older),
+      false,
+    );
+    h.api.finishHintRequest(older);
+    await settle();
+    assert.strictEqual(h.calls(), 0);
+    assert.strictEqual(h.app.hint, null);
+    assert.deepStrictEqual(h.cache(), ["One", "Another"]);
+  }
+
+  // A live in-flight mutation still counts as overlap for a post-event GET
+  // removing the current pick, deferring clearance until settled confirmation.
+  {
+    const h = harness();
+    const tl = "aaaa000000000001";
+    const init = h.api.startHintRequest();
+    h.api.acceptHintSnapshot(["One", "Target"], tl, 1, init);
+    h.api.finishHintRequest(init);
+    h.app.hint = "Target";
+    const liveMutation = h.api.startHintRequest({mutation: true});
+    h.api.changed();
+    h.clearScheduled();
+    const postEventGet = h.api.startHintRequest();
+    assert.strictEqual(
+      h.api.acceptHintSnapshot(["One"], tl, 2, postEventGet),
+      false,
+    );
+    h.api.finishHintRequest(postEventGet);
+    assert.strictEqual(h.app.hint, "Target");
+    assert.deepStrictEqual(h.cache(), ["One", "Target"]);
+    h.queueOk({hints: ["One", "Target"], hints_timeline: tl, hints_revision: 3});
+    assert.strictEqual(
+      h.api.acceptHintSnapshot(["One", "Target"], tl, 3, liveMutation),
+      false,
+    );
+    h.api.finishHintRequest(liveMutation);
+    await settle();
+    assert.strictEqual(h.calls(), 1);
+    assert.strictEqual(h.app.hint, "Target");
+    assert.deepStrictEqual(h.cache(), ["One", "Target"]);
+  }
+
+  // Same-timeline stale reply (read or pre-event mutation) drops with zero fetches.
   {
     const h = harness();
     const init = h.api.startHintRequest();
     h.api.acceptHintSnapshot(["General", "Straße"], null, 0, init);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(init);
     const g1 = h.api.startHintRequest();
     const p1 = h.api.startHintRequest({mutation: true});
     h.api.acceptHintSnapshot(["General", "Straße", "Picked"], "aaaa000000000001", 2, p1);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(p1);
     h.app.hint = "Picked";
     h.api.acceptHintSnapshot(["General", "Straße"], "aaaa000000000001", 1, g1);
-    h.api.finishHintRequest();
+    h.api.finishHintRequest(g1);
+    const oldPost = h.api.startHintRequest({mutation: true});
+    h.api.changed();
+    h.clearScheduled();
+    h.api.acceptHintSnapshot(["General", "Straße", "Picked"], "aaaa000000000001", 2, oldPost);
+    h.api.finishHintRequest(oldPost);
     await settle();
     assert.strictEqual(h.calls(), 0);
     assert.strictEqual(h.app.hint, "Picked");
@@ -490,8 +639,9 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     service's list, and closes the field. Picking a label leaves the row's
     order as it is. Then, on the same live page, overlapping legacy hints.json
     removals reconcile and clear the removed pick, reversed unversioned
-    start/commit order preserves a valid pick across failed confirmation, and
-    an equal-text reopen keeps the native Add field open and submittable."""
+    start/commit order converges without letting an invalidated GET clear the
+    pick, and an equal-text reopen keeps the native Add field open and
+    submittable."""
     p = phone(hints=SEED)
     opened(p)
     assert p.browser.evaluate(
@@ -545,8 +695,8 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     )
     assert p.browser.evaluate(CACHE) == after_legacy_rm
 
-    # 2. Unversioned service with reversed start/commit order keeps a valid pick
-    #    and cache across a failed confirmation GET.
+    # 2. Unversioned service with reversed start/commit order converges to the
+    #    committed label via the post-event read and ignores the invalidated GET.
     p.browser.evaluate("window.__probe.stripVersion = true")
     post_entered = threading.Event()
     get_done = threading.Event()
@@ -593,14 +743,10 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     wait_status(p, "LegacyPick added")
     shows(p, with_legacy_pick)
     pick(p, "LegacyPick")
-    before_confirm = p.browser.evaluate("window.__probe.settingsCount")
+    before_release = p.browser.evaluate("window.__probe.settingsCount")
     p.browser.evaluate("window.__probe.failNextSettings = true")
     release(p, "stale_unver")
-    p.browser.wait_for(
-        f"window.__probe.settingsCount > {before_confirm}",
-        what="failed confirmation GET",
-    )
-    p.browser.evaluate(FRAME)
+    assert p.browser.evaluate("window.__probe.settingsCount") == before_release
     assert (
         p.browser.evaluate(f"{control('LegacyPick')}.getAttribute('aria-pressed')")
         == "true"
@@ -608,6 +754,7 @@ def test_add_opens_a_field_that_adds_a_label_at_the_rows_end(phone, monkeypatch)
     assert (
         labels(p) == with_legacy_pick and p.browser.evaluate(CACHE) == with_legacy_pick
     )
+    p.browser.evaluate("window.__probe.failNextSettings = false")
     monkeypatch.undo()
     p.browser.evaluate("window.__probe.stripVersion = false")
 
