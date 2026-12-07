@@ -1,108 +1,145 @@
-/* The scene: Clay's arenas and text measurement, the two layouts (the
- * content, a column of sections laid out each on its own and kept, and the
- * dock), the emitter that turns Clay's render commands into the kit's
- * commands, and the tree, the field rects and the progress lines the host
- * places over the canvases. kit.h describes the contract.
- *
- * The measurement cache and one-line fitting follow mahaf's gui/cbits/scene.c
- * (revision 7d1ad4778). */
+/* Freestanding scene layer: gishur layout arenas, text measurement and
+ * wrapping, section caching, command emission, and accessibility tree. */
 
-#define CLAY_IMPLEMENTATION
+#ifdef __clang__
+#pragma STDC FP_CONTRACT OFF
+#endif
+
+#ifdef __FAST_MATH__
+#error "scene requires IEEE-754 floating-point arithmetic; disable -ffast-math"
+#endif
+
 #include "kit.h"
+
+#include <stdalign.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gishur.h"
 
 enum {
     MAX_ELEMENTS = 4096,
     DOCK_ELEMENTS = 512,
-    MAX_COMMANDS = 4096, /* as many as Clay's render commands for MAX_ELEMENTS */
+    MAX_ATTACH = 256,
+    DOCK_ATTACH = 64,
+    MAX_DEPTH = 64,
+    MAX_COMMANDS = 4096,
     DOCK_COMMANDS = 512,
     MAX_NODES = 512,
     DOCK_NODES = 64,
     SCRATCH = 131072,
     DOCK_SCRATCH = 8192,
-    MEASURES = 4096, /* a power of two */
+    MEASURES = 4096,
     SIZES = 128,
     MAX_LINES = 1024,
-    MEASURE_WINDOW = 64, /* bytes of a paragraph a word is measured with */
+    MAX_TEXTS = 1024,
+    MAX_WORDS = 16384,
+    MAX_WRAPPED = 4096,
+    MAX_EDGES = 128,
+    MAX_OVERLAYS = MAX_ATTACH + MAX_EDGES,
+    ID_MAP_CAP = 8192,
+    MEASURE_WINDOW = 64,
     MAX_SECTIONS = 160,
-    TEXT_STORE = 1 << 18, /* the bytes of the content's texts and names */
+    TEXT_STORE = 1 << 18,
     LAYOUT_HEIGHT = 1 << 20,
-    ARENA = 6 << 20,
-    DOCK_ARENA = 1 << 20,
+    ARENA = 3 << 20,
+    DOCK_ARENA = 512 << 10,
 };
 
 static tray_state state;
 
-/* Clay's memory for each layout; start checks it is enough. */
-static _Alignas(16) uint8_t arena[ARENA];
-static _Alignas(16) uint8_t dock_arena[DOCK_ARENA];
+static _Alignas(16) unsigned char arena[ARENA];
+static _Alignas(16) unsigned char dock_arena[DOCK_ARENA];
 
-/* What one layout leaves: its commands, its strings, and its tree nodes
- * with their elements and actions. */
 typedef struct part {
-    Clay_Context *clay;
-    kit_frame_header *header; /* the commands follow it */
+    gishur_ctx *layout;
+    uint32_t max_elements;
+    uint32_t max_attach;
+    kit_frame_header *header;
     kit_command *commands;
     uint32_t max_commands;
-    char *scratch; /* the layout's strings */
+    char *scratch;
     uint32_t scratch_size;
     uint32_t used;
-    uint32_t kept; /* the strings before it, which the tree names */
+    uint32_t kept;
     kit_node *nodes;
-    Clay_ElementId *ids;
+    scene_id *ids;
     uint32_t *actions;
     uint32_t max_nodes;
     uint32_t count;
-    uint32_t layouts; /* the header's generation */
+    uint32_t layouts;
 } part;
 
 static struct {
     kit_frame_header header;
     kit_command commands[MAX_COMMANDS];
 } content_frame;
+
 static struct {
     kit_frame_header header;
     kit_command commands[DOCK_COMMANDS];
 } dock_frame;
-static char content_scratch[SCRATCH], dock_scratch[DOCK_SCRATCH];
-static kit_node content_nodes[MAX_NODES], dock_nodes[DOCK_NODES];
-static Clay_ElementId content_ids[MAX_NODES], dock_ids[DOCK_NODES];
-static uint32_t content_actions[MAX_NODES], dock_actions[DOCK_NODES];
 
-static part content = {.header = &content_frame.header, .commands = content_frame.commands,
-                       .max_commands = MAX_COMMANDS,
-                       .scratch = content_scratch, .scratch_size = SCRATCH,
-                       .nodes = content_nodes, .ids = content_ids, .actions = content_actions,
-                       .max_nodes = MAX_NODES};
-static part dock = {.header = &dock_frame.header, .commands = dock_frame.commands,
-                    .max_commands = DOCK_COMMANDS,
-                    .scratch = dock_scratch, .scratch_size = DOCK_SCRATCH,
-                    .nodes = dock_nodes, .ids = dock_ids, .actions = dock_actions,
-                    .max_nodes = DOCK_NODES};
+static char content_scratch[SCRATCH];
+static char dock_scratch[DOCK_SCRATCH];
+static kit_node content_nodes[MAX_NODES];
+static kit_node dock_nodes[DOCK_NODES];
+static scene_id content_ids[MAX_NODES];
+static scene_id dock_ids[DOCK_NODES];
+static uint32_t content_actions[MAX_NODES];
+static uint32_t dock_actions[DOCK_NODES];
 
-/* A dock's field that follows its content (scene_fit): the height it was
- * given, and the least and the most it may take; height 0 for a field that
- * does not. */
-typedef struct fit { float least, most, height; } fit;
+static part content = {
+    .max_elements = MAX_ELEMENTS,
+    .max_attach = MAX_ATTACH,
+    .header = &content_frame.header,
+    .commands = content_frame.commands,
+    .max_commands = MAX_COMMANDS,
+    .scratch = content_scratch,
+    .scratch_size = SCRATCH,
+    .nodes = content_nodes,
+    .ids = content_ids,
+    .actions = content_actions,
+    .max_nodes = MAX_NODES,
+};
 
-/* The content as laid out: its sections (lay_content below). */
+static part dock = {
+    .max_elements = DOCK_ELEMENTS,
+    .max_attach = DOCK_ATTACH,
+    .header = &dock_frame.header,
+    .commands = dock_frame.commands,
+    .max_commands = DOCK_COMMANDS,
+    .scratch = dock_scratch,
+    .scratch_size = DOCK_SCRATCH,
+    .nodes = dock_nodes,
+    .ids = dock_ids,
+    .actions = dock_actions,
+    .max_nodes = DOCK_NODES,
+};
+
+typedef struct fit {
+    float least, most, height;
+} fit;
+
 typedef struct section {
     uint64_t key;
     uint32_t row, position;
     float top, height;
-    uint32_t command, commands; /* its ranges in the store */
+    uint32_t command, commands;
     uint32_t node, nodes;
     uint32_t text, texts;
-    bool in_span; /* scene_in_span */
+    bool in_span;
     bool field[KIT_FIELDS];
-    float fields[KIT_FIELDS][4]; /* in the section */
+    float fields[KIT_FIELDS][4];
 } section;
 
 typedef struct store {
-    kit_frame_header header; /* the commands follow it */
+    kit_frame_header header;
     kit_command commands[MAX_COMMANDS];
-    uint32_t hashes[MAX_COMMANDS]; /* each command's hash in its section */
+    uint32_t hashes[MAX_COMMANDS];
     kit_node nodes[MAX_NODES];
-    int32_t parents[MAX_NODES]; /* in its section, -1, or KIT_SPAN */
+    int32_t parents[MAX_NODES];
     uint32_t actions[MAX_NODES];
     bool spans[MAX_NODES];
     char text[TEXT_STORE];
@@ -113,52 +150,150 @@ typedef struct store {
 } store;
 
 static store stores[2];
-static uint32_t shown_store; /* the store the host reads */
+static uint32_t shown_store;
 
-/* What a custom element draws: a scene_line's text on LINES lines, its
- * start that reaches past that many of the layout's width, or all of it,
- * and that start's width; or a scene_icon's icon, or a scene_image's
- * image, in SIZE and FONT. */
 typedef struct line_text {
-    uint32_t kind; /* KIT_TEXT, KIT_ICON or KIT_IMAGE */
-    Clay_String text;
+    uint32_t kind;
+    scene_str text;
     float width;
-    Clay_Color color;
+    scene_color color;
     uint16_t size, font;
-    uint32_t handle; /* the icon or the image, or a text's lines */
+    uint32_t handle;
     float radius;
 } line_text;
+
+typedef struct paint_node {
+    uint32_t bg;
+    uint32_t border_color;
+    float radius;
+    float border_width;
+    int32_t custom_idx;
+    int32_t text_idx;
+    uint32_t first_child;
+    uint32_t last_child;
+    uint32_t next_sibling;
+    bool is_popover;
+    bool has_clip;
+    bool scrolls;
+    bool clip_x;
+    bool clip_y;
+} paint_node;
+
+typedef struct edge_overlay {
+    uint32_t parent_idx;
+    float width;
+    uint32_t color;
+    uint32_t key_color;
+} edge_overlay;
+
+typedef enum overlay_kind {
+    OVERLAY_POPOVER = 0,
+    OVERLAY_EDGE,
+} overlay_kind;
+
+typedef struct overlay_entry {
+    overlay_kind kind;
+    uint32_t index;
+} overlay_entry;
+
+typedef struct id_entry {
+    uint32_t key;
+    uint32_t node_idx;
+    uint32_t gen;
+} id_entry;
+
+typedef struct measured_word {
+    uint32_t start;
+    uint32_t len;
+    float width;
+} measured_word;
+
+typedef struct wrapped_line {
+    const char *chars;
+    uint32_t len;
+    float width;
+    float height;
+} wrapped_line;
+
+typedef struct measured_para {
+    uint32_t line_start;
+    uint32_t line_count;
+} measured_para;
+
+typedef struct text_entry {
+    const char *chars;
+    uint32_t len;
+    uint32_t color;
+    uint16_t font;
+    uint16_t size;
+    uint16_t line_height;
+    scene_wrap wrap;
+    bool measured;
+    bool contains_newlines;
+    float space_w;
+    float unwrapped_w;
+    float min_w;
+    uint32_t word_start;
+    uint32_t word_count;
+} text_entry;
+
+static struct {
+    gishur_decl decls[MAX_ELEMENTS];
+    gishur_attach attachments[MAX_ATTACH];
+    paint_node paints[MAX_ELEMENTS];
+    edge_overlay edges[MAX_EDGES];
+    overlay_entry overlays[MAX_OVERLAYS];
+    id_entry id_map[ID_MAP_CAP];
+    text_entry texts[MAX_TEXTS];
+    measured_word words[MAX_WORDS];
+    wrapped_line wrapped[MAX_WRAPPED];
+    measured_para paras[MAX_TEXTS];
+    uint32_t open_stack[MAX_DEPTH];
+    uint32_t open_depth;
+    uint32_t decl_count;
+    uint32_t attach_count;
+    uint32_t edge_count;
+    uint32_t overlay_count;
+    uint32_t text_count;
+    uint32_t word_count;
+    uint32_t wrapped_count;
+    uint32_t para_count;
+    uint32_t max_nodes;
+    uint32_t max_attach;
+    uint32_t id_gen;
+    gishur_frame frame;
+} build;
 
 static struct {
     bool ready;
     uint32_t error;
-    part *at;             /* the layout being declared */
-    float width;          /* the last kit_layout's */
-    bool in_span;         /* the section being declared called scene_in_span */
-    bool spans[MAX_NODES]; /* the section's nodes made by scene_span */
+    part *at;
+    float width;
+    bool in_span;
+    bool spans[MAX_NODES];
     struct {
         kit_tree_header header;
         kit_node nodes[MAX_NODES + DOCK_NODES];
-    } tree;               /* the content's nodes with the dock's among them */
+    } tree;
     uint32_t actions[MAX_NODES + DOCK_NODES];
     bool docked[MAX_NODES + DOCK_NODES];
     uint32_t string_start;
-    Clay_ElementId field_ids[KIT_FIELDS];
-    bool field_shown[KIT_FIELDS]; /* by the section or the dock being declared */
-    float fields[KIT_FIELDS][4];  /* the content's */
-    bool field_docked[KIT_FIELDS]; /* the dock's last layout shows the field */
+    scene_id field_ids[KIT_FIELDS];
+    bool field_shown[KIT_FIELDS];
+    float fields[KIT_FIELDS][4];
+    bool field_docked[KIT_FIELDS];
     float dock_fields[KIT_FIELDS][4];
-    float content[KIT_FIELDS]; /* kit_field_content's heights */
-    fit fits[KIT_FIELDS];      /* the dock's last layout's */
+    float content[KIT_FIELDS];
+    fit fits[KIT_FIELDS];
     uint32_t pressed;
-    float room;            /* the width of the layout being declared */
-    line_text lines[MAX_LINES]; /* the layout's scene_line texts */
+    float room;
+    line_text lines[MAX_LINES];
     uint32_t line_count;
     struct {
         kit_lines_header header;
         kit_line lines[KIT_LINES];
-    } progress;           /* the dock's last layout's progress lines */
-    Clay_ElementId progress_ids[KIT_LINES];
+    } progress;
+    scene_id progress_ids[KIT_LINES];
 } scene;
 
 static void fail(uint32_t code) {
@@ -167,43 +302,32 @@ static void fail(uint32_t code) {
     }
 }
 
-static void layout_error(Clay_ErrorData error) {
-    switch (error.errorType) {
-    case CLAY_ERROR_TYPE_ARENA_CAPACITY_EXCEEDED:
-        fail(KIT_ERROR_ARENA);
-        break;
-    case CLAY_ERROR_TYPE_ELEMENTS_CAPACITY_EXCEEDED:
-        fail(KIT_ERROR_ELEMENTS);
-        break;
-    case CLAY_ERROR_TYPE_TEXT_MEASUREMENT_CAPACITY_EXCEEDED:
-        fail(KIT_ERROR_TEXT);
-        break;
-    case CLAY_ERROR_TYPE_DUPLICATE_ID:
-        fail(KIT_ERROR_DUPLICATE_ID);
-        break;
-    default:
-        fail(KIT_ERROR_LAYOUT);
-        break;
-    }
+static uint32_t rgba(scene_color c) {
+    return (uint32_t)c.r << 24 | (uint32_t)c.g << 16 | (uint32_t)c.b << 8 | (uint32_t)c.a;
 }
 
-/* Measurements kept ------------------------------------------------------
- *
- * Each crossing to the host costs a call and a canvas measurement, so a
- * width is measured once and kept under its text's bytes, size and weight
- * while frames keep using it. */
+scene_id scene_hash_id(scene_str label, uint32_t index) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < label.length; i++) {
+        h = (h ^ (uint8_t)label.chars[i]) * 16777619u;
+    }
+    h = (h ^ index) * 16777619u;
+    return (scene_id){.value = h != 0U ? h : 1U};
+}
+
+/* Measurement cache keyed by exact text bytes, size, weight, and salt. */
 
 typedef struct measure {
-    uint64_t key; /* 0 for an empty slot */
+    uint64_t key;
     float width;
-    uint32_t frame; /* the last frame that used it */
+    uint32_t frame;
 } measure;
 
 static struct {
     measure slots[MEASURES];
     uint32_t count;
     uint32_t frame;
-    float line[SIZES]; /* line_height by size, 0 until asked */
+    float line[SIZES];
 } measures;
 
 static uint64_t measure_key(const char *chars, uint32_t length, uint32_t size, uint32_t weight, uint32_t salt) {
@@ -215,9 +339,6 @@ static uint64_t measure_key(const char *chars, uint32_t length, uint32_t size, u
     return h == 0 ? 1 : h;
 }
 
-/* The slot a measurement is kept in, or the empty slot it would take; NULL
- * once the table holds seven eighths of its slots, so a search always ends
- * at an empty one. */
 static measure *measure_slot(uint64_t key) {
     for (uint32_t i = (uint32_t)key & (MEASURES - 1);; i = (i + 1) & (MEASURES - 1)) {
         if (measures.slots[i].key == key) {
@@ -229,9 +350,6 @@ static measure *measure_slot(uint64_t key) {
     }
 }
 
-/* Starts a content layout's measuring: once the kept measurements fill most
- * of their table, only those the last content layout and the dock's layouts
- * since then used stay. */
 static void measures_begin(void) {
     measures.frame++;
     if (measures.count < MEASURES / 4 * 3) {
@@ -250,7 +368,9 @@ static void measures_begin(void) {
     }
 }
 
-static uint32_t weight_of(uint16_t font) { return font == KIT_BOLD ? 700 : 400; }
+static uint32_t weight_of(uint16_t font) {
+    return font == KIT_BOLD ? 700 : 400;
+}
 
 static float line_of(uint32_t size) {
     if (size >= SIZES) {
@@ -262,7 +382,6 @@ static float line_of(uint32_t size) {
     return measures.line[size];
 }
 
-/* The width of LENGTH bytes at CHARS, from the host once while it is kept. */
 static float width_of(const char *chars, uint32_t length, uint32_t size, uint32_t weight, uint32_t salt) {
     uint64_t key = measure_key(chars, length, size, weight, salt);
     measure *m = measure_slot(key);
@@ -278,37 +397,269 @@ static float width_of(const char *chars, uint32_t length, uint32_t size, uint32_
     return m->width;
 }
 
-/* Clay's measurement of a text. Layout sizes a text from its words and the
- * spaces after them, each measured on its own, and a line shaped whole can
- * measure wider than that sum, so a line drawn at the width layout gave it
- * would overrun it. A word after a space therefore measures as its
- * paragraph up to the word's end, less its paragraph up to that space and
- * less a space: a paragraph's words and spaces then sum to its own measure.
- * Shaping reaches only a few characters back, so the paragraph is taken
- * from at most MEASURE_WINDOW bytes before the word, which keeps a long
- * paragraph's measuring linear in its length and leaves any paragraph
- * shorter than the window exact. */
-static Clay_Dimensions clay_measure(Clay_StringSlice text, Clay_TextElementConfig *config, void *user) {
-    (void)user;
-    uint32_t size = config->fontSize, weight = weight_of(config->fontId);
-    float height = config->lineHeight > 0 ? config->lineHeight : line_of(size);
-    int32_t start = (int32_t)(text.chars - text.baseChars);
-    if (start == 0 || text.baseChars[start - 1] != ' ') {
-        return (Clay_Dimensions){width_of(text.chars, (uint32_t)text.length, size, weight, 0), height};
+/* Measure a word in context so shaped lines sum to their drawn width. */
+static float word_width(const char *base, uint32_t start, uint32_t length, uint32_t size, uint32_t weight) {
+    if (length == 0) {
+        return 0.0f;
     }
-    int32_t from = start - 1;
-    while (from > 0 && text.baseChars[from - 1] != '\n' && start - from < MEASURE_WINDOW) {
+    if (start == 0 || base[start - 1] != ' ') {
+        return width_of(base + start, length, size, weight, 0);
+    }
+    uint32_t from = start - 1;
+    while (from > 0 && base[from - 1] != '\n' && start - from < MEASURE_WINDOW) {
         from--;
     }
-    const char *paragraph = text.baseChars + from;
-    float through = width_of(paragraph, (uint32_t)(start - from + text.length), size, weight, 0);
-    float before = width_of(paragraph, (uint32_t)(start - from - 1), size, weight, 0);
+    const char *paragraph = base + from;
+    float through = width_of(paragraph, start - from + length, size, weight, 0);
+    float before = width_of(paragraph, start - from - 1, size, weight, 0);
     float space = width_of(" ", 1, size, weight, 0);
-    float width = through - before - space;
-    return (Clay_Dimensions){width > 0 ? width : 0, height};
+    float w = through - before - space;
+    return w > 0.0f ? w : 0.0f;
 }
 
-/* Strings ---------------------------------------------------------------- */
+static bool push_word(uint32_t start, uint32_t len, float width) {
+    if (build.word_count >= MAX_WORDS) {
+        fail(KIT_ERROR_TEXT);
+        return false;
+    }
+    build.words[build.word_count++] = (measured_word){.start = start, .len = len, .width = width};
+    return true;
+}
+
+static bool push_wrapped_line(const char *chars, uint32_t len, float width, float height) {
+    if (build.wrapped_count >= MAX_WRAPPED) {
+        fail(KIT_ERROR_TEXT);
+        return false;
+    }
+    build.wrapped[build.wrapped_count++] = (wrapped_line){
+        .chars = chars,
+        .len = len,
+        .width = width,
+        .height = height,
+    };
+    return true;
+}
+
+static bool tokenize_text(text_entry *te) {
+    te->measured = true;
+    te->word_start = build.word_count;
+    te->contains_newlines = false;
+    te->space_w = 0.0f;
+    te->unwrapped_w = 0.0f;
+    te->min_w = 0.0f;
+    te->word_count = 0;
+
+    if (te->len == 0) {
+        return true;
+    }
+    uint32_t weight = weight_of(te->font);
+    if (te->wrap == SCENE_WRAP_NONE) {
+        float w = width_of(te->chars, te->len, te->size, weight, 0);
+        te->unwrapped_w = w;
+        te->min_w = w;
+        return true;
+    }
+
+    bool has_break = false;
+    for (uint32_t i = 0; i < te->len; i++) {
+        if (te->chars[i] == ' ' || te->chars[i] == '\n') {
+            has_break = true;
+            break;
+        }
+    }
+    if (!has_break) {
+        float w = width_of(te->chars, te->len, te->size, weight, 0);
+        if (!push_word(0, te->len, w)) {
+            return false;
+        }
+        te->unwrapped_w = w;
+        te->min_w = w;
+        te->word_count = 1;
+        return true;
+    }
+
+    te->space_w = width_of(" ", 1, te->size, weight, 0);
+    uint32_t start = 0;
+    float line_w = 0.0f;
+    float max_line_w = 0.0f;
+    float min_w = 0.0f;
+
+    for (uint32_t end = 0; end < te->len; end++) {
+        char ch = te->chars[end];
+        if (ch != ' ' && ch != '\n') {
+            continue;
+        }
+        uint32_t wlen = end - start;
+        float w = wlen > 0 ? word_width(te->chars, start, wlen, te->size, weight) : 0.0f;
+        if (w > min_w) {
+            min_w = w;
+        }
+        if (ch == ' ') {
+            if (!push_word(start, wlen + 1, w + te->space_w)) {
+                return false;
+            }
+            line_w += w + te->space_w;
+        } else {
+            if (wlen > 0 && !push_word(start, wlen, w)) {
+                return false;
+            }
+            if (!push_word(end + 1, 0, 0.0f)) {
+                return false;
+            }
+            line_w += w;
+            if (line_w > max_line_w) {
+                max_line_w = line_w;
+            }
+            te->contains_newlines = true;
+            line_w = 0.0f;
+        }
+        start = end + 1;
+    }
+    if (te->len > start) {
+        uint32_t wlen = te->len - start;
+        float w = word_width(te->chars, start, wlen, te->size, weight);
+        if (!push_word(start, wlen, w)) {
+            return false;
+        }
+        line_w += w;
+        if (w > min_w) {
+            min_w = w;
+        }
+    }
+    if (line_w > max_line_w) {
+        max_line_w = line_w;
+    }
+    te->unwrapped_w = max_line_w;
+    te->min_w = min_w;
+    te->word_count = build.word_count - te->word_start;
+    return true;
+}
+
+static bool wrap_text_lines(const text_entry *te, float max_width, float line_h, float *out_max_w) {
+    if (te->wrap == SCENE_WRAP_NONE || (!te->contains_newlines && te->unwrapped_w <= max_width)) {
+        *out_max_w = te->unwrapped_w;
+        return push_wrapped_line(te->chars, te->len, te->unwrapped_w, line_h);
+    }
+
+    float max_w = 0.0f;
+    float line_w = 0.0f;
+    uint32_t line_len = 0;
+    uint32_t line_start = 0;
+    uint32_t wi = te->word_start;
+    uint32_t word_end = te->word_start + te->word_count;
+
+    while (wi < word_end) {
+        const measured_word *mw = &build.words[wi];
+        bool ends_space = mw->len > 0 && te->chars[mw->start + mw->len - 1] == ' ';
+        /* Trailing space hangs past the margin so wrapping tracks drawn width. */
+        float drawn_w = mw->width - (ends_space ? te->space_w : 0.0f);
+
+        if (line_len == 0 && line_w + drawn_w > max_width) {
+            if (!push_wrapped_line(te->chars + mw->start, mw->len, mw->width, line_h)) {
+                return false;
+            }
+            if (mw->width > max_w) {
+                max_w = mw->width;
+            }
+            wi++;
+            line_start = mw->start + mw->len;
+        } else if (mw->len == 0 || line_w + drawn_w > max_width) {
+            bool final_space = line_len > 0 && te->chars[line_start + line_len - 1] == ' ';
+            uint32_t out_len = final_space ? line_len - 1 : line_len;
+            float out_w = final_space ? line_w - te->space_w : line_w;
+            if (!push_wrapped_line(te->chars + line_start, out_len, out_w, line_h)) {
+                return false;
+            }
+            if (out_w > max_w) {
+                max_w = out_w;
+            }
+            if (line_len == 0 || mw->len == 0) {
+                wi++;
+            }
+            line_w = 0.0f;
+            line_len = 0;
+            line_start = mw->start;
+        } else {
+            line_w += mw->width;
+            line_len += mw->len;
+            wi++;
+        }
+    }
+    if (line_len > 0) {
+        if (!push_wrapped_line(te->chars + line_start, line_len, line_w, line_h)) {
+            return false;
+        }
+        if (line_w > max_w) {
+            max_w = line_w;
+        }
+    }
+    *out_max_w = max_w;
+    return true;
+}
+
+static gishur_status scene_measure_cb(void *user_data, gishur_id node_id, const gishur_text_spec *text,
+                                      const gishur_text_constraint *constraint, gishur_paragraph_result *out_result) {
+    (void)user_data;
+    (void)node_id;
+    if (text->style_id >= build.text_count) {
+        return GISHUR_ERR_TEXT_MEASURE;
+    }
+
+    text_entry *te = &build.texts[text->style_id];
+    float line_h = te->line_height > 0 ? (float)te->line_height : line_of(te->size);
+    if (!te->measured && !tokenize_text(te)) {
+        return GISHUR_ERR_TEXT_MEASURE;
+    }
+    if (te->len == 0) {
+        *out_result = (gishur_paragraph_result){
+            .width = 0.0f,
+            .height = line_h,
+            .first_baseline = line_h,
+            .last_baseline = line_h,
+        };
+        return GISHUR_OK;
+    }
+
+    if (constraint->max_width <= 0.0f) {
+        *out_result = (gishur_paragraph_result){
+            .width = te->unwrapped_w,
+            .height = line_h,
+            .first_baseline = line_h,
+            .last_baseline = line_h,
+            .min_content_width = te->min_w,
+            .max_content_width = te->unwrapped_w,
+            .line_count = 1U,
+        };
+        return GISHUR_OK;
+    }
+
+    if (build.para_count >= MAX_TEXTS) {
+        fail(KIT_ERROR_TEXT);
+        return GISHUR_ERR_TEXT_MEASURE;
+    }
+    uint32_t line_start = build.wrapped_count;
+    float max_w = 0.0f;
+    if (!wrap_text_lines(te, constraint->max_width, line_h, &max_w)) {
+        return GISHUR_ERR_TEXT_MEASURE;
+    }
+    uint32_t para_idx = build.para_count++;
+    uint32_t count = build.wrapped_count - line_start;
+    build.paras[para_idx] = (measured_para){.line_start = line_start, .line_count = count};
+
+    *out_result = (gishur_paragraph_result){
+        .token = {.handle = (uint64_t)para_idx + 1U, .version = 1U},
+        .width = max_w,
+        .height = (float)count * line_h,
+        .first_baseline = line_h,
+        .last_baseline = (float)count * line_h,
+        .min_content_width = te->min_w,
+        .max_content_width = te->unwrapped_w,
+        .line_count = count,
+    };
+    return GISHUR_OK;
+}
+
+/* Scratch strings for the active layout. */
 
 static char *scratch_take(uint32_t length) {
     part *p = scene.at;
@@ -321,7 +672,9 @@ static char *scratch_take(uint32_t length) {
     return at;
 }
 
-void scene_begin_string(void) { scene.string_start = scene.at->used; }
+void scene_begin_string(void) {
+    scene.string_start = scene.at->used;
+}
 
 void scene_append(const char *chars, uint32_t length) {
     char *to = scratch_take(length);
@@ -330,7 +683,9 @@ void scene_append(const char *chars, uint32_t length) {
     }
 }
 
-void scene_append_text(Clay_String text) { scene_append(text.chars, (uint32_t)text.length); }
+void scene_append_text(scene_str text) {
+    scene_append(text.chars, text.length);
+}
 
 void scene_append_uint(uint32_t value) {
     char digits[10];
@@ -345,86 +700,373 @@ void scene_append_uint(uint32_t value) {
     }
 }
 
-Clay_String scene_end_string(void) {
+scene_str scene_end_string(void) {
     part *p = scene.at;
-    return (Clay_String){.length = (int32_t)(p->used - scene.string_start), .chars = p->scratch + scene.string_start};
+    return (scene_str){.chars = p->scratch + scene.string_start, .length = p->used - scene.string_start};
 }
 
-Clay_String scene_string(const char *chars, uint32_t length) {
-    return (Clay_String){.length = (int32_t)length, .chars = chars};
+scene_str scene_string(const char *chars, uint32_t length) {
+    return (scene_str){.chars = chars, .length = length};
 }
 
-float scene_width(Clay_String text, uint16_t size, uint16_t font) {
-    return width_of(text.chars, (uint32_t)text.length, size, weight_of(font), 0);
+float scene_width(scene_str text, uint16_t size, uint16_t font) {
+    return width_of(text.chars, text.length, size, weight_of(font), 0);
 }
 
-/* A letter's width as a share of its type's size, near the average: a
- * line's start is first taken as the characters that fill the layout's
- * width at it, then twice as many until it reaches past that width. */
+/* Declarative layout tree builder backed by gishur. */
+
+static void id_map_insert(uint32_t key, uint32_t node_idx) {
+    for (uint32_t step = 0; step < ID_MAP_CAP; step++) {
+        uint32_t slot = (key + step) & (ID_MAP_CAP - 1U);
+        id_entry *e = &build.id_map[slot];
+        if (e->gen != build.id_gen) {
+            *e = (id_entry){.key = key, .node_idx = node_idx, .gen = build.id_gen};
+            return;
+        }
+        if (e->key == key) {
+            fail(KIT_ERROR_DUPLICATE_ID);
+            return;
+        }
+    }
+    fail(KIT_ERROR_ELEMENTS);
+}
+
+static bool find_box(scene_id id, gishur_box *out_box) {
+    if (id.value == 0U || build.frame.boxes == NULL) {
+        return false;
+    }
+    for (uint32_t step = 0; step < ID_MAP_CAP; step++) {
+        uint32_t slot = (id.value + step) & (ID_MAP_CAP - 1U);
+        const id_entry *e = &build.id_map[slot];
+        if (e->gen != build.id_gen) {
+            return false;
+        }
+        if (e->key == id.value) {
+            if (e->node_idx < build.frame.node_count) {
+                *out_box = build.frame.boxes[e->node_idx];
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+static gishur_align map_align(scene_align align) {
+    switch (align) {
+    case SCENE_ALIGN_CENTER:
+        return GISHUR_ALIGN_CENTER;
+    case SCENE_ALIGN_END:
+        return GISHUR_ALIGN_END;
+    case SCENE_ALIGN_START:
+        return GISHUR_ALIGN_START;
+    }
+    return GISHUR_ALIGN_START;
+}
+
+static gishur_axis_sizing map_axis(scene_axis axis) {
+    switch (axis.kind) {
+    case SCENE_SIZE_FIXED:
+        return gishur_size_fixed(axis.min);
+    case SCENE_SIZE_GROW:
+        return gishur_size_grow(axis.min, axis.max);
+    case SCENE_SIZE_FIT:
+        return gishur_size_fit(axis.min, axis.max);
+    }
+    return gishur_size_fit(0.0f, 0.0f);
+}
+
+static gishur_anchor_point map_anchor(scene_anchor anchor) {
+    static const gishur_anchor_point table[] = {
+        [SCENE_ANCHOR_LEFT_TOP] = GISHUR_ANCHOR_LEFT_TOP,
+        [SCENE_ANCHOR_LEFT_CENTER] = GISHUR_ANCHOR_LEFT_CENTER,
+        [SCENE_ANCHOR_LEFT_BOTTOM] = GISHUR_ANCHOR_LEFT_BOTTOM,
+        [SCENE_ANCHOR_CENTER_TOP] = GISHUR_ANCHOR_CENTER_TOP,
+        [SCENE_ANCHOR_CENTER_CENTER] = GISHUR_ANCHOR_CENTER_CENTER,
+        [SCENE_ANCHOR_CENTER_BOTTOM] = GISHUR_ANCHOR_CENTER_BOTTOM,
+        [SCENE_ANCHOR_RIGHT_TOP] = GISHUR_ANCHOR_RIGHT_TOP,
+        [SCENE_ANCHOR_RIGHT_CENTER] = GISHUR_ANCHOR_RIGHT_CENTER,
+        [SCENE_ANCHOR_RIGHT_BOTTOM] = GISHUR_ANCHOR_RIGHT_BOTTOM,
+    };
+    return table[anchor];
+}
+
+static void link_child(uint32_t parent_idx, uint32_t child_idx) {
+    paint_node *parent = &build.paints[parent_idx];
+    if (parent->first_child == UINT32_MAX) {
+        parent->first_child = child_idx;
+        parent->last_child = child_idx;
+    } else {
+        build.paints[parent->last_child].next_sibling = child_idx;
+        parent->last_child = child_idx;
+    }
+}
+
+static uint32_t open_node_raw(scene_box_spec spec, int32_t custom_idx) {
+    if (build.open_depth >= MAX_DEPTH) {
+        fail(KIT_ERROR_LAYOUT);
+        return UINT32_MAX;
+    }
+    bool parent_invalid = build.open_depth > 0 && build.open_stack[build.open_depth - 1] == UINT32_MAX;
+    if (parent_invalid || build.decl_count >= build.max_nodes) {
+        if (!parent_invalid) {
+            fail(KIT_ERROR_ELEMENTS);
+        }
+        build.open_stack[build.open_depth++] = UINT32_MAX;
+        return UINT32_MAX;
+    }
+
+    uint32_t idx = build.decl_count++;
+    gishur_node_idx parent =
+        build.open_depth > 0 ? gishur_node_idx_make(build.open_stack[build.open_depth - 1]) : gishur_node_idx_invalid();
+    if (spec.id.value != 0U) {
+        id_map_insert(spec.id.value, idx);
+    }
+
+    gishur_id gid = gishur_id_make(spec.id.value != 0U ? (uint64_t)spec.id.value : (UINT64_C(1) << 32) | (uint64_t)idx);
+    gishur_decl d = gishur_decl_default(gid, parent);
+    d.axis = spec.layout.dir == SCENE_COLUMN ? GISHUR_AXIS_VERTICAL : GISHUR_AXIS_HORIZONTAL;
+    if (spec.layout.dir == SCENE_COLUMN) {
+        d.main_align = map_align(spec.layout.align.y);
+        d.cross_align = map_align(spec.layout.align.x);
+    } else {
+        d.main_align = map_align(spec.layout.align.x);
+        d.cross_align = map_align(spec.layout.align.y);
+    }
+    d.width = map_axis(spec.layout.sizing.width);
+    d.height = map_axis(spec.layout.sizing.height);
+    d.padding = gishur_edges_make((float)spec.layout.padding.left, (float)spec.layout.padding.right,
+                                  (float)spec.layout.padding.top, (float)spec.layout.padding.bottom);
+    d.gap = (float)spec.layout.gap;
+
+    paint_node pn = {
+        .bg = rgba(spec.background),
+        .border_color = rgba(spec.border.color),
+        .radius = spec.radius,
+        .border_width = (float)spec.border.width,
+        .custom_idx = custom_idx,
+        .text_idx = -1,
+        .first_child = UINT32_MAX,
+        .last_child = UINT32_MAX,
+        .next_sibling = UINT32_MAX,
+    };
+
+    if (gishur_node_idx_is_valid(parent) && !spec.overlay.to_parent) {
+        const paint_node *pp = &build.paints[parent.value];
+        /* Preserve full content extent on axes clipped by the parent container. */
+        if (pp->clip_x) {
+            d.flags |= GISHUR_DECL_MIN_WHOLE_X;
+        }
+        if (pp->clip_y) {
+            d.flags |= GISHUR_DECL_MIN_WHOLE_Y;
+        }
+    }
+
+    if (spec.overlay.to_parent) {
+        if (build.attach_count >= build.max_attach || build.overlay_count >= MAX_OVERLAYS) {
+            fail(KIT_ERROR_ELEMENTS);
+        } else {
+            uint32_t ai = build.attach_count++;
+            build.attachments[ai] = (gishur_attach){
+                .kind = GISHUR_ATTACH_POPOVER,
+                .topology = gishur_topology_empty(),
+                .data.popover =
+                    {
+                        .offset_x = spec.overlay.offset_x,
+                        .offset_y = spec.overlay.offset_y,
+                        .element_point = map_anchor(spec.overlay.element),
+                        .target_point = map_anchor(spec.overlay.parent),
+                    },
+            };
+            d.attach = gishur_attach_idx_make(ai);
+            pn.is_popover = true;
+            build.overlays[build.overlay_count++] = (overlay_entry){.kind = OVERLAY_POPOVER, .index = idx};
+        }
+    } else if (spec.clip.horizontal || spec.clip.vertical) {
+        if (build.attach_count >= build.max_attach) {
+            fail(KIT_ERROR_ELEMENTS);
+        } else {
+            uint32_t ai = build.attach_count++;
+            uint32_t cflags =
+                (spec.clip.horizontal ? GISHUR_SCROLL_CLIP_X : 0U) | (spec.clip.vertical ? GISHUR_SCROLL_CLIP_Y : 0U);
+            build.attachments[ai] = (gishur_attach){
+                .kind = GISHUR_ATTACH_CLIP_SCROLL,
+                .flags = cflags,
+                .topology = gishur_topology_empty(),
+                .data.scroll =
+                    {
+                        .scroll_x = -spec.clip.offset_x,
+                        .scroll_y = -spec.clip.offset_y,
+                    },
+            };
+            d.attach = gishur_attach_idx_make(ai);
+            pn.has_clip = true;
+            pn.scrolls = spec.clip.scrolls;
+            pn.clip_x = spec.clip.horizontal;
+            pn.clip_y = spec.clip.vertical;
+        }
+    }
+
+    build.decls[idx] = d;
+    build.paints[idx] = pn;
+    if (gishur_node_idx_is_valid(parent) && !pn.is_popover) {
+        link_child(parent.value, idx);
+    }
+    build.open_stack[build.open_depth++] = idx;
+    return idx;
+}
+
+void scene_open(scene_box_spec spec) {
+    (void)open_node_raw(spec, -1);
+}
+
+void scene_close(void) {
+    if (build.open_depth > 0) {
+        build.open_depth--;
+    }
+}
+
+void scene_text(scene_str text, scene_text_style style) {
+    if (build.open_depth == 0 || build.open_stack[build.open_depth - 1] == UINT32_MAX) {
+        return;
+    }
+    if (build.decl_count >= build.max_nodes) {
+        fail(KIT_ERROR_ELEMENTS);
+        return;
+    }
+    if (build.text_count >= MAX_TEXTS) {
+        fail(KIT_ERROR_TEXT);
+        return;
+    }
+
+    uint32_t parent_idx = build.open_stack[build.open_depth - 1];
+    uint32_t ti = build.text_count++;
+    uint32_t idx = build.decl_count++;
+
+    gishur_decl d = gishur_decl_default(gishur_id_make((UINT64_C(1) << 32) | (uint64_t)idx),
+                                        gishur_node_idx_make(parent_idx));
+    d.flags = GISHUR_DECL_HAS_TEXT;
+    const paint_node *pp = &build.paints[parent_idx];
+    if (pp->clip_x) {
+        d.flags |= GISHUR_DECL_MIN_WHOLE_X;
+    }
+    if (pp->clip_y) {
+        d.flags |= GISHUR_DECL_MIN_WHOLE_Y;
+    }
+    d.text = (gishur_text_spec){
+        .utf8 = text.length > 0 ? text.chars : "",
+        .len = text.length,
+        .style_id = ti,
+        .flags = (uint32_t)style.wrap,
+    };
+
+    build.texts[ti] = (text_entry){
+        .chars = text.length > 0 ? text.chars : "",
+        .len = text.length,
+        .color = rgba(style.color),
+        .font = style.font,
+        .size = style.size,
+        .line_height = style.line_height,
+        .wrap = style.wrap,
+    };
+    build.decls[idx] = d;
+    build.paints[idx] = (paint_node){
+        .custom_idx = -1,
+        .text_idx = (int32_t)ti,
+        .first_child = UINT32_MAX,
+        .last_child = UINT32_MAX,
+        .next_sibling = UINT32_MAX,
+    };
+    link_child(parent_idx, idx);
+}
+
+void scene_edge(float width, scene_color color, scene_color key) {
+    if (build.open_depth == 0 || build.open_stack[build.open_depth - 1] == UINT32_MAX) {
+        return;
+    }
+    if (build.edge_count >= MAX_EDGES || build.overlay_count >= MAX_OVERLAYS) {
+        fail(KIT_ERROR_ELEMENTS);
+        return;
+    }
+    uint32_t ei = build.edge_count++;
+    build.edges[ei] = (edge_overlay){
+        .parent_idx = build.open_stack[build.open_depth - 1],
+        .width = width,
+        .color = rgba(color),
+        .key_color = rgba(key),
+    };
+    build.overlays[build.overlay_count++] = (overlay_entry){.kind = OVERLAY_EDGE, .index = ei};
+}
+
 #define LINE_ADVANCE 0.4f
 
-/* A box that sizes like the text and gives way to nothing, the text drawn
- * from the box's command and cut to its width, so the text's own width
- * never holds its row open. Layout measures the text once, whole, rather
- * than word by word, and only its start that reaches past LINES of the
- * layout's width, which no box is wider than: a long text costs what its
- * lines do. */
-void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow, uint32_t lines) {
-    float height = config.lineHeight > 0 ? config.lineHeight : line_of(config.fontSize);
+void scene_line(scene_str text, scene_text_style style, bool grow, uint32_t lines) {
+    float height = style.line_height > 0 ? (float)style.line_height : line_of(style.size);
     if (scene.line_count == MAX_LINES) {
         fail(KIT_ERROR_TREE);
         return;
     }
-    uint32_t weight = weight_of(config.fontId);
-    float room = scene.room * lines;
-    uint32_t want = (uint32_t)(room / (config.fontSize * LINE_ADVANCE)) + 1;
+    uint32_t weight = weight_of(style.font);
+    float room = scene.room * (float)lines;
+    uint32_t want = (uint32_t)(room / ((float)style.size * LINE_ADVANCE)) + 1;
     uint32_t end = 0;
     float width = 0;
     for (;;) {
-        for (uint32_t count = 0; end < (uint32_t)text.length; end++) {
+        for (uint32_t count = 0; end < text.length; end++) {
             if (((uint8_t)text.chars[end] & 0xc0) != 0x80 && count++ == want) {
                 break;
             }
         }
-        width = width_of(text.chars, end, config.fontSize, weight, 0);
-        if (end == (uint32_t)text.length || width >= room) {
+        width = width_of(text.chars, end, style.size, weight, 0);
+        if (end == text.length || width >= room) {
             break;
         }
         want *= 2;
         end = 0;
     }
-    line_text *l = &scene.lines[scene.line_count++];
-    *l = (line_text){KIT_TEXT, scene_string(text.chars, end), width, config.textColor, config.fontSize, config.fontId,
-                     lines};
-    CLAY({.layout = {.sizing = {grow ? CLAY_SIZING_GROW(0) : CLAY_SIZING_GROW(0, width), CLAY_SIZING_FIXED(height * lines)}},
-          .custom = {.customData = l}}) {}
+    int32_t custom_idx = (int32_t)scene.line_count;
+    scene.lines[scene.line_count++] = (line_text){
+        .kind = KIT_TEXT,
+        .text = scene_string(text.chars, end),
+        .width = width,
+        .color = style.color,
+        .size = style.size,
+        .font = style.font,
+        .handle = lines,
+    };
+    scene_axis w_axis = grow ? scene_size_grow(0) : (width > 0.0f ? scene_size_grow_max(0, width) : scene_size_fixed(0));
+    scene_box_spec spec = {
+        .layout = {.sizing = {w_axis, scene_size_fixed(height * (float)lines)}},
+    };
+    (void)open_node_raw(spec, custom_idx);
+    scene_close();
 }
 
-/* A custom element W by H drawing what L says. */
 static void drawn_box(line_text l, float w, float h) {
     if (scene.line_count == MAX_LINES) {
         fail(KIT_ERROR_TREE);
         return;
     }
-    line_text *at = &scene.lines[scene.line_count++];
-    *at = l;
-    CLAY({.layout = {.sizing = {CLAY_SIZING_FIXED(w), CLAY_SIZING_FIXED(h)}}, .custom = {.customData = at}}) {}
+    int32_t custom_idx = (int32_t)scene.line_count;
+    scene.lines[scene.line_count++] = l;
+    scene_box_spec spec = {
+        .layout = {.sizing = {scene_size_fixed(w), scene_size_fixed(h)}},
+    };
+    (void)open_node_raw(spec, custom_idx);
+    scene_close();
 }
 
-void scene_icon(uint32_t icon, float size, Clay_Color color) {
+void scene_icon(uint32_t icon, float size, scene_color color) {
     drawn_box((line_text){.kind = KIT_ICON, .color = color, .handle = icon}, size, size);
 }
 
-void scene_image(uint32_t handle, float w, float h, float radius, Clay_Color color) {
+void scene_image(uint32_t handle, float w, float h, float radius, scene_color color) {
     drawn_box((line_text){.kind = KIT_IMAGE, .color = color, .handle = handle, .radius = radius}, w, h);
 }
 
-static uint32_t rgba(Clay_Color c);
+/* Accessibility tree, native fields, and progress lines. */
 
-/* The tree and the fields --------------------------------------------------- */
-
-int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
-                   Clay_ElementId id) {
+int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, scene_str name, scene_id id) {
     part *p = scene.at;
     uint32_t n = p->count;
     if (n == p->max_nodes) {
@@ -432,36 +1074,46 @@ int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t actio
         return parent;
     }
     p->count = n + 1;
-    p->nodes[n] = (kit_node){.role = role,
-                             .flags = flags,
-                             .parent = parent,
-                             .key = id.id,
-                             .name = (uint32_t)(uintptr_t)name.chars,
-                             .length = (uint32_t)name.length};
+    p->nodes[n] = (kit_node){
+        .role = role,
+        .flags = flags,
+        .parent = parent,
+        .key = id.value,
+        .name = (uint32_t)(uintptr_t)name.chars,
+        .length = name.length,
+    };
     p->ids[n] = id;
     p->actions[n] = action;
     return (int32_t)n;
 }
 
-void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id) {
+void scene_field(uint32_t field, int32_t parent, scene_str name, scene_id id) {
     if (field < KIT_FIELDS) {
         scene.field_ids[field] = id;
         scene.field_shown[field] = true;
         int32_t node = scene_node(KIT_ROLE_FIELD, 0, parent, 0, name, id);
-        scene.at->nodes[node].key = field;
+        if (node >= 0 && (uint32_t)node < scene.at->count) {
+            scene.at->nodes[node].key = field;
+        }
     }
 }
 
-void scene_progress(Clay_ElementId id, Clay_Color color, Clay_Color track, float from, float to, double at,
-                    float span) {
+void scene_progress(scene_id id, scene_color color, scene_color track, float from, float to, double at, float span) {
     uint32_t n = scene.progress.header.count;
     if (scene.at != &dock || n == KIT_LINES) {
         return;
     }
     scene.progress.header.count = n + 1;
     scene.progress_ids[n] = id;
-    scene.progress.lines[n] = (kit_line){.at = at, .color = rgba(color), .track = rgba(track), .from = from,
-                                         .to = to, .span = span, .key = id.id};
+    scene.progress.lines[n] = (kit_line){
+        .at = at,
+        .color = rgba(color),
+        .track = rgba(track),
+        .from = from,
+        .to = to,
+        .span = span,
+        .key = id.value,
+    };
 }
 
 static float held(float height, float least, float most) {
@@ -477,8 +1129,6 @@ float scene_fit(uint32_t field, float least, float most) {
     return height;
 }
 
-/* Whether the dock laid out again would give a field that follows its
- * content another height. */
 static bool refits(void) {
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
         const fit *x = &scene.fits[f];
@@ -489,7 +1139,7 @@ static bool refits(void) {
     return false;
 }
 
-int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id) {
+int32_t scene_span(uint32_t role, scene_str name, scene_id id) {
     int32_t n = scene_node(role, 0, -1, 0, name, id);
     if (n >= 0 && (uint32_t)n < MAX_NODES && scene.at == &content) {
         scene.spans[n] = true;
@@ -497,7 +1147,9 @@ int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id) {
     return n;
 }
 
-void scene_in_span(void) { scene.in_span = true; }
+void scene_in_span(void) {
+    scene.in_span = true;
+}
 
 void scene_position(int32_t node, uint32_t position) {
     if (node >= 0 && (uint32_t)node < scene.at->count) {
@@ -513,15 +1165,16 @@ uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length) {
     return (key ^ length) * 1099511628211ULL;
 }
 
-uint32_t scene_pressed(void) { return scene.pressed; }
+uint32_t scene_pressed(void) {
+    return scene.pressed;
+}
 
 static uint32_t node_hash(const kit_node *n);
 
-/* The tree: the dock's nodes, then the content's, each content node's
- * parent renumbered to match. */
 static void tree_merge(void) {
     const store *shown = &stores[shown_store];
-    uint32_t count = shown->node_count, n = 0;
+    uint32_t count = shown->node_count;
+    uint32_t n = 0;
     uint32_t h = 2166136261u;
     for (uint32_t i = 0; i < count + dock.count; i++) {
         bool docked = i < dock.count;
@@ -547,83 +1200,81 @@ static void tree_merge(void) {
     scene.tree.header.hash = h;
 }
 
-/* The emitter -------------------------------------------------------------- */
+/* Command emitter walking solved gishur boxes in paint order. */
 
-static uint32_t rgba(Clay_Color c) {
-    return (uint32_t)c.r << 24 | (uint32_t)c.g << 16 | (uint32_t)c.b << 8 | (uint32_t)c.a;
-}
-
-static kit_command *emit(uint32_t kind, Clay_BoundingBox box) {
+static kit_command *emit(uint32_t kind, float x, float y, float w, float h) {
     part *p = scene.at;
-    kit_frame_header *h = p->header;
-    if (h->count == p->max_commands) {
+    kit_frame_header *hdr = p->header;
+    if (hdr->count == p->max_commands) {
         fail(KIT_ERROR_COMMANDS);
         return NULL;
     }
-    kit_command *c = &p->commands[h->count++];
-    *c = (kit_command){.kind = kind, .x = box.x, .y = box.y, .w = box.width, .h = box.height};
+    kit_command *c = &p->commands[hdr->count++];
+    *c = (kit_command){.kind = kind, .x = x, .y = y, .w = w, .h = h};
     return c;
 }
 
-/* A text at BOX; with LINES, a text WIDTH wide on its own line, cut to the
- * box's width on at most LINES lines where it is wider (KIT_TEXT's cut),
- * which the drawing does, off the page's main thread, and else on the
- * box's first line. */
-static void emit_text(Clay_BoundingBox box, Clay_StringSlice text, Clay_Color color, uint32_t size,
-                      uint32_t weight, float width, uint32_t lines) {
-    uint32_t cut = width > box.width + 0.5f ? lines : 0;
-    if (!cut && width < box.width) {
-        box.width = width;
+static void emit_text(float x, float y, float w, float h, const char *chars, uint32_t len, uint32_t color,
+                      uint32_t size, uint32_t weight, float natural_width, uint32_t lines) {
+    uint32_t cut = natural_width > w + 0.5f ? lines : 0;
+    if (!cut && natural_width < w) {
+        w = natural_width;
     }
     if (!cut && lines > 1) {
-        box.height /= lines;
+        h /= (float)lines;
     }
-    kit_command *c = emit(KIT_TEXT, box);
+    kit_command *c = emit(KIT_TEXT, x, y, w, h);
     if (c != NULL) {
-        c->color = rgba(color);
+        c->color = color;
         c->cut = cut;
-        c->size = size;
+        c->size = (float)size;
         c->weight = weight;
-        c->text = (uint32_t)(uintptr_t)text.chars;
-        c->length = (uint32_t)text.length;
+        c->text = (uint32_t)(uintptr_t)chars;
+        c->length = len;
     }
 }
 
-static void emit_all(Clay_RenderCommandArray commands) {
-    for (int32_t i = 0; i < commands.length; i++) {
-        Clay_RenderCommand *r = Clay_RenderCommandArray_Get(&commands, i);
-        Clay_BoundingBox box = r->boundingBox;
-        switch (r->commandType) {
-        case CLAY_RENDER_COMMAND_TYPE_RECTANGLE: {
-            kit_command *c = emit(KIT_RECT, box);
-            if (c != NULL) {
-                c->color = rgba(r->renderData.rectangle.backgroundColor);
-                c->radius = r->renderData.rectangle.cornerRadius.topLeft;
-            }
-            break;
+static void emit_text_node(uint32_t idx, const gishur_box *box, const text_entry *te) {
+    if (te->len == 0) {
+        return;
+    }
+    gishur_paragraph_result pr = {0};
+    if (!gishur_frame_find_paragraph(&build.frame, gishur_node_idx_make(idx), &pr)) {
+        return;
+    }
+    if (pr.token.handle == 0U || pr.token.handle > (uint64_t)build.para_count) {
+        return;
+    }
+    const measured_para *para = &build.paras[pr.token.handle - 1U];
+    uint32_t weight = weight_of(te->font);
+    float y = box->y;
+    for (uint32_t i = 0; i < para->line_count; i++) {
+        const wrapped_line *wl = &build.wrapped[para->line_start + i];
+        if (wl->len > 0) {
+            emit_text(box->x, y, wl->width, wl->height, wl->chars, wl->len, te->color, te->size, weight, wl->width, 0);
         }
-        case CLAY_RENDER_COMMAND_TYPE_BORDER: {
-            kit_command *c = emit(KIT_BORDER, box);
-            if (c != NULL) {
-                c->color = rgba(r->renderData.border.color);
-                c->radius = r->renderData.border.cornerRadius.topLeft;
-                c->size = r->renderData.border.width.left;
-            }
-            break;
+        y += wl->height;
+    }
+}
+
+static void emit_node(uint32_t idx) {
+    const gishur_box *box = &build.frame.boxes[idx];
+    const paint_node *pn = &build.paints[idx];
+
+    if (pn->has_clip) {
+        kit_command *c = emit(KIT_CLIP, box->x, box->y, box->width, box->height);
+        if (c != NULL) {
+            c->scrolls = pn->scrolls ? 1U : 0U;
         }
-        case CLAY_RENDER_COMMAND_TYPE_TEXT: {
-            Clay_TextRenderData *t = &r->renderData.text;
-            emit_text(box, t->stringContents, t->textColor, t->fontSize, weight_of(t->fontId), box.width, 0);
-            break;
-        }
-        case CLAY_RENDER_COMMAND_TYPE_CUSTOM: {
-            const line_text *l = r->renderData.custom.customData;
-            if (l->kind == KIT_TEXT) {
-                Clay_StringSlice text = {.length = l->text.length, .chars = l->text.chars};
-                emit_text(box, text, l->color, l->size, weight_of(l->font), l->width, l->handle);
-                break;
-            }
-            kit_command *c = emit(l->kind, box);
+    }
+
+    if (pn->custom_idx >= 0) {
+        const line_text *l = &scene.lines[pn->custom_idx];
+        if (l->kind == KIT_TEXT) {
+            emit_text(box->x, box->y, box->width, box->height, l->text.chars, l->text.length, rgba(l->color), l->size,
+                      weight_of(l->font), l->width, l->handle);
+        } else {
+            kit_command *c = emit(l->kind, box->x, box->y, box->width, box->height);
             if (c != NULL && l->kind == KIT_ICON) {
                 c->color = rgba(l->color);
                 c->icon = l->handle;
@@ -632,27 +1283,69 @@ static void emit_all(Clay_RenderCommandArray commands) {
                 c->radius = l->radius;
                 c->image = l->handle;
             }
-            break;
         }
-        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_START: {
-            /* A clip whose element carries user data scrolls sideways. */
-            kit_command *c = emit(KIT_CLIP, box);
-            if (c != NULL) {
-                c->scrolls = r->userData != NULL;
+    } else if (pn->text_idx >= 0) {
+        emit_text_node(idx, box, &build.texts[pn->text_idx]);
+    } else if ((pn->bg & 0xffU) != 0U) {
+        kit_command *c = emit(KIT_RECT, box->x, box->y, box->width, box->height);
+        if (c != NULL) {
+            c->color = pn->bg;
+            c->radius = pn->radius;
+        }
+    }
+
+    for (uint32_t child = pn->first_child; child != UINT32_MAX; child = build.paints[child].next_sibling) {
+        emit_node(child);
+    }
+
+    if (pn->border_width > 0.0f && (pn->border_color & 0xffU) != 0U) {
+        kit_command *c = emit(KIT_BORDER, box->x, box->y, box->width, box->height);
+        if (c != NULL) {
+            c->color = pn->border_color;
+            c->radius = pn->radius;
+            c->size = pn->border_width;
+        }
+    }
+
+    if (pn->has_clip) {
+        emit(KIT_UNCLIP, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+}
+
+static void emit_all(void) {
+    for (uint32_t i = 0; i < build.frame.node_count; i++) {
+        if (!gishur_node_idx_is_valid(build.decls[i].parent) && !build.paints[i].is_popover) {
+            emit_node(i);
+        }
+    }
+    for (uint32_t i = 0; i < build.overlay_count; i++) {
+        overlay_entry ov = build.overlays[i];
+        if (ov.kind == OVERLAY_POPOVER) {
+            if (ov.index < build.frame.node_count) {
+                emit_node(ov.index);
             }
-            break;
+            continue;
         }
-        case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:
-            emit(KIT_UNCLIP, (Clay_BoundingBox){0});
-            break;
-        default:
-            break;
+        const edge_overlay *e = &build.edges[ov.index];
+        if (e->parent_idx >= build.frame.node_count) {
+            continue;
+        }
+        const gishur_box *pb = &build.frame.boxes[e->parent_idx];
+        if ((e->color & 0xffU) != 0U) {
+            kit_command *c = emit(KIT_RECT, pb->x, pb->y, e->width, pb->height);
+            if (c != NULL) {
+                c->color = e->color;
+            }
+        }
+        if ((e->key_color & 0xffU) != 0U) {
+            kit_command *c = emit(KIT_RECT, pb->x + e->width, pb->y, 1.0f, pb->height);
+            if (c != NULL) {
+                c->color = e->key_color;
+            }
         }
     }
 }
 
-/* Gives each of P's commands its hash: of its words but the text's
- * address, of the text's bytes, and of an image's handle. */
 static void seal(part *p) {
     for (uint32_t n = 0; n < p->header->count; n++) {
         kit_command *c = &p->commands[n];
@@ -670,77 +1363,124 @@ static void seal(part *p) {
     }
 }
 
-/* Exports ------------------------------------------------------------------ */
+/* Exports and layout lifecycle. */
 
-KIT_EXPORT(kit_state) tray_state *kit_state(void) { return &state; }
+KIT_EXPORT(kit_state) tray_state *kit_state(void) {
+    return &state;
+}
 
-KIT_EXPORT(kit_error) uint32_t kit_error(void) { return scene.error; }
+KIT_EXPORT(kit_error) uint32_t kit_error(void) {
+    return scene.error;
+}
 
-/* A Clay context of its own for a layout of at most ELEMENTS elements in
- * MEMORY, or NULL when SIZE bytes are too few. */
-static Clay_Context *context(int32_t elements, uint8_t *memory, uint32_t size) {
-    Clay_SetCurrentContext(NULL);
-    Clay_SetMaxElementCount(elements);
-    Clay_SetMaxMeasureTextCacheWordCount(elements * 4);
-    uint32_t needed = Clay_MinMemorySize();
-    if (needed > size) {
+static gishur_ctx *make_context(uint32_t elements, uint32_t attachments, unsigned char *memory, size_t size) {
+    gishur_limits lim = {
+        .max_nodes = elements,
+        .max_attachments = attachments,
+        .max_depth = MAX_DEPTH,
+        .max_evals = elements * 16U,
+        .max_text_calls = elements * 2U,
+        .max_cache_entries = 0U,
+    };
+    size_t needed = gishur_required_memory(&lim);
+    if (needed == 0U || needed > size) {
         fail(KIT_ERROR_ARENA);
         return NULL;
     }
-    Clay_Context *made = Clay_Initialize(Clay_CreateArenaWithCapacityAndMemory(needed, memory),
-                                         (Clay_Dimensions){0, LAYOUT_HEIGHT},
-                                         (Clay_ErrorHandler){.errorHandlerFunction = layout_error});
-    Clay_SetMeasureTextFunction(clay_measure, NULL);
-    Clay_SetCullingEnabled(false);
+    gishur_mem_desc mem = {
+        .data = memory,
+        .size = size,
+        .alignment = 16U,
+        .kind = GISHUR_STORAGE_RAW_BYTES,
+    };
+    gishur_ctx *made = NULL;
+    if (gishur_init(mem, &lim, &made) != GISHUR_OK) {
+        fail(KIT_ERROR_ARENA);
+        return NULL;
+    }
     return made;
 }
 
 static bool start(void) {
-    content.clay = context(MAX_ELEMENTS, arena, ARENA);
-    dock.clay = context(DOCK_ELEMENTS, dock_arena, DOCK_ARENA);
-    return content.clay != NULL && dock.clay != NULL;
+    content.layout = make_context(MAX_ELEMENTS, MAX_ATTACH, arena, ARENA);
+    dock.layout = make_context(DOCK_ELEMENTS, DOCK_ATTACH, dock_arena, DOCK_ARENA);
+    return content.layout != NULL && dock.layout != NULL;
 }
 
-/* Begins a layout of P, WIDTH wide, as tall as its content: a layout as tall
- * as the viewport would squeeze it to fit, wrapped text and all. */
 static void begin(part *p, float width) {
     scene.at = p;
-    Clay_SetCurrentContext(p->clay);
-    /* Forgets the clipping elements the last layout closed: Clay keeps ten. */
-    Clay_UpdateScrollContainers(false, (Clay_Vector2){0, 0}, 0);
     p->used = p->kept;
     p->count = 0;
     p->header->count = 0;
     scene.line_count = 0;
     scene.room = width;
-    Clay_SetLayoutDimensions((Clay_Dimensions){width, LAYOUT_HEIGHT});
-    Clay_BeginLayout();
+
+    build.open_depth = 0;
+    build.decl_count = 0;
+    build.attach_count = 0;
+    build.edge_count = 0;
+    build.overlay_count = 0;
+    build.text_count = 0;
+    build.word_count = 0;
+    build.wrapped_count = 0;
+    build.para_count = 0;
+    build.max_nodes = p->max_elements;
+    build.max_attach = p->max_attach;
+    build.frame = (gishur_frame){0};
+    if (++build.id_gen == 0U) {
+        __builtin_memset(build.id_map, 0, sizeof build.id_map);
+        build.id_gen = 1U;
+    }
 }
 
-/* Ends the layout begun: places its nodes, measures ROOT and emits its
- * commands. */
-static void end(Clay_ElementId root) {
+static void record_solve_error(gishur_status status) {
+    switch (status) {
+    case GISHUR_OK:
+        break;
+    case GISHUR_ERR_NO_CAPACITY:
+        fail(KIT_ERROR_ELEMENTS);
+        break;
+    case GISHUR_ERR_TEXT_MEASURE:
+        fail(KIT_ERROR_TEXT);
+        break;
+    default:
+        fail(KIT_ERROR_LAYOUT);
+        break;
+    }
+}
+
+static void end(scene_id root) {
     part *p = scene.at;
-    Clay_RenderCommandArray commands = Clay_EndLayout();
-    Clay_ElementData data = Clay_GetElementData(root);
-    p->header->height = data.found ? data.boundingBox.height : 0;
+    gishur_solve_config cfg = {
+        .viewport_width = scene.room,
+        .viewport_height = (float)LAYOUT_HEIGHT,
+        .env_rev = gishur_rev_make(1U),
+        .mode_flags = GISHUR_MODE_CORE | GISHUR_MODE_POPOVER,
+        .text_host = {.measure = scene_measure_cb, .user_data = NULL},
+    };
+    gishur_status status = gishur_solve_decls(p->layout, &cfg, build.decls, build.decl_count, build.attachments,
+                                              build.attach_count, &build.frame);
+    if (status != GISHUR_OK) {
+        record_solve_error(status);
+        build.frame = (gishur_frame){0};
+    }
+
+    gishur_box root_box = {0};
+    p->header->height = find_box(root, &root_box) ? root_box.height : 0.0f;
     p->header->background = ui_palette(&state)[KIT_PAPER];
     for (uint32_t n = 0; n < p->count; n++) {
-        Clay_BoundingBox b = Clay_GetElementData(p->ids[n]).boundingBox;
+        gishur_box b = {0};
+        (void)find_box(p->ids[n], &b);
         p->nodes[n].x = b.x;
         p->nodes[n].y = b.y;
         p->nodes[n].w = b.width;
         p->nodes[n].h = b.height;
     }
-    emit_all(commands);
+    emit_all();
     seal(p);
     p->header->generation = ++p->layouts;
 }
 
-/* Lays the dock out, and keeps the rects of the fields it shows and the
- * heights it gave those that follow their content. Its strings from
- * kit_layout's layout of it stay, for the tree to name, while kit_dock lays
- * it out again after them. */
 static void lay_dock(bool tree) {
     if (tree) {
         dock.kept = 0;
@@ -750,9 +1490,10 @@ static void lay_dock(bool tree) {
     scene.progress.header.count = 0;
     begin(&dock, scene.width);
     ui_dock(&state, scene.width);
-    end(CLAY_ID("dock"));
+    end(SCENE_ID("dock"));
     for (uint32_t n = 0; n < scene.progress.header.count; n++) {
-        Clay_BoundingBox b = Clay_GetElementData(scene.progress_ids[n]).boundingBox;
+        gishur_box b = {0};
+        (void)find_box(scene.progress_ids[n], &b);
         kit_line *l = &scene.progress.lines[n];
         l->x = b.x;
         l->y = b.y;
@@ -760,8 +1501,10 @@ static void lay_dock(bool tree) {
         l->h = b.height;
     }
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
-        Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
-                                                  : (Clay_BoundingBox){0};
+        gishur_box b = {0};
+        if (scene.field_shown[f]) {
+            (void)find_box(scene.field_ids[f], &b);
+        }
         scene.field_docked[f] = scene.field_shown[f];
         scene.dock_fields[f][0] = b.x;
         scene.dock_fields[f][1] = b.y;
@@ -773,15 +1516,7 @@ static void lay_dock(bool tree) {
     }
 }
 
-/* The content's sections ---------------------------------------------------
- *
- * Each layout of the content builds a store: its sections' commands, nodes
- * and the bytes of their texts and names, each section's a range of each.
- * A section whose key is one of the last store's is copied from it, moved
- * to its new place; any other is laid out and its texts copied in, so a
- * store owns every byte it names. The two stores take turns: the host
- * reads the last one while the next is built. */
-
+/* Section cache and double-buffered content store. */
 
 static uint32_t float_bits(float f) {
     uint32_t u;
@@ -789,12 +1524,10 @@ static uint32_t float_bits(float f) {
     return u;
 }
 
-/* A command's hash in the content: its hash in its section and its
- * section's place. */
-static uint32_t placed(uint32_t hash, float top) { return (hash ^ float_bits(top)) * 16777619u; }
+static uint32_t placed(uint32_t hash, float top) {
+    return (hash ^ float_bits(top)) * 16777619u;
+}
 
-/* LENGTH bytes at CHARS copied into TO's texts; their new address, or NULL
- * when the store is full. */
 static char *keep_text(store *to, const char *chars, uint32_t length) {
     if (to->text_used + length > TEXT_STORE) {
         fail(KIT_ERROR_COMMANDS);
@@ -819,7 +1552,6 @@ static uint32_t node_hash(const kit_node *n) {
     return h;
 }
 
-/* Section I laid out, KEY and ROW, at TOP of TO. */
 static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
     if (to->count == MAX_SECTIONS) {
         fail(KIT_ERROR_TREE);
@@ -830,14 +1562,24 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
     __builtin_memset(scene.spans, 0, sizeof scene.spans);
     begin(&content, to->width);
     ui_section(i);
-    end(CLAY_ID("section"));
+    end(SCENE_ID("section"));
     section *d = &to->sections[to->count++];
-    *d = (section){.key = key.key, .row = key.row, .position = key.position, .top = top,
-                   .height = content.header->height, .command = to->header.count,
-                   .node = to->node_count, .text = to->text_used, .in_span = scene.in_span};
+    *d = (section){
+        .key = key.key,
+        .row = key.row,
+        .position = key.position,
+        .top = top,
+        .height = content.header->height,
+        .command = to->header.count,
+        .node = to->node_count,
+        .text = to->text_used,
+        .in_span = scene.in_span,
+    };
     for (uint32_t f = 0; f < KIT_FIELDS; f++) {
-        Clay_BoundingBox b = scene.field_shown[f] ? Clay_GetElementData(scene.field_ids[f]).boundingBox
-                                                  : (Clay_BoundingBox){0};
+        gishur_box b = {0};
+        if (scene.field_shown[f]) {
+            (void)find_box(scene.field_ids[f], &b);
+        }
         d->field[f] = scene.field_shown[f];
         d->fields[f][0] = b.x;
         d->fields[f][1] = b.y;
@@ -882,8 +1624,6 @@ static section *lay_section(store *to, uint32_t i, kit_section key, float top) {
     return d;
 }
 
-/* Section S of FROM copied to TO at TOP, its actions renamed for ROW and
- * its nodes' positions moved to count from POSITION. */
 static section *move_section(store *to, const store *from, const section *s, float top, uint32_t row,
                              uint32_t position) {
     if (to->count == MAX_SECTIONS || to->header.count + s->commands > MAX_COMMANDS ||
@@ -936,11 +1676,9 @@ static section *move_section(store *to, const store *from, const section *s, flo
     return d;
 }
 
-/* The content's nodes' parents in the content, and each span's box the
- * smallest that holds its nodes' and the sections that lie in it. */
 static void join_nodes(store *to) {
     int32_t span = -1;
-    static int32_t holder[MAX_SECTIONS]; /* the span each section lies in, or -1 */
+    static int32_t holder[MAX_SECTIONS];
     for (uint32_t i = 0; i < to->count; i++) {
         const section *d = &to->sections[i];
         holder[i] = d->in_span ? span : -1;
@@ -992,11 +1730,9 @@ static void join_nodes(store *to) {
     }
 }
 
-/* Lays the content out: its sections, each laid out again only when its
- * key is not one the last layout kept. Leaves the last store shown, its
- * generation and all, when every section is as and where it was. */
 static void lay_content(float width) {
-    store *last = &stores[shown_store], *next = &stores[!shown_store];
+    store *last = &stores[shown_store];
+    store *next = &stores[!shown_store];
     const uint32_t *palette = ui_palette(&state);
     uint32_t count = ui_sections(&state, width, dock.header->height);
     count = count < MAX_SECTIONS ? count : MAX_SECTIONS;
@@ -1004,8 +1740,7 @@ static void lay_content(float width) {
     static int32_t found[MAX_SECTIONS];
     static bool taken[MAX_SECTIONS];
     __builtin_memset(taken, 0, sizeof taken);
-    bool same = last->header.generation > 0 && count == last->count && width == last->width &&
-                palette == last->palette;
+    bool same = last->header.generation > 0 && count == last->count && width == last->width && palette == last->palette;
     for (uint32_t i = 0; i < count; i++) {
         keys[i] = ui_section_key(i);
         uint64_t k = keys[i].key;
@@ -1079,7 +1814,9 @@ KIT_EXPORT(kit_dock) const kit_frame_header *kit_dock(void) {
     return dock.header;
 }
 
-KIT_EXPORT(kit_tree) const kit_tree_header *kit_tree(void) { return &scene.tree.header; }
+KIT_EXPORT(kit_tree) const kit_tree_header *kit_tree(void) {
+    return &scene.tree.header;
+}
 
 static struct {
     kit_sections_header header;
@@ -1101,7 +1838,9 @@ KIT_EXPORT(kit_field_rect) const float *kit_field_rect(uint32_t field) {
     return field >= KIT_FIELDS ? none : scene.field_docked[field] ? scene.dock_fields[field] : scene.fields[field];
 }
 
-KIT_EXPORT(kit_lines) const kit_lines_header *kit_lines(void) { return &scene.progress.header; }
+KIT_EXPORT(kit_lines) const kit_lines_header *kit_lines(void) {
+    return &scene.progress.header;
+}
 
 KIT_EXPORT(kit_field_content) uint32_t kit_field_content(uint32_t field, float height) {
     if (field >= KIT_FIELDS) {
@@ -1122,8 +1861,6 @@ KIT_EXPORT(kit_action) uint32_t kit_action(uint32_t node) {
     return node < scene.tree.header.count ? scene.actions[node] : 0;
 }
 
-/* KIT_SHOWN_CONTENT or KIT_SHOWN_DOCK for the part ACTION's control is
- * in, or 0 for none. */
 static uint32_t shown_in(uint32_t action) {
     for (uint32_t n = 0; action != 0 && n < scene.tree.header.count; n++) {
         if (scene.actions[n] == action) {
@@ -1143,6 +1880,10 @@ KIT_EXPORT(kit_press) uint32_t kit_press(uint32_t node, uint32_t down) {
     return changed;
 }
 
-KIT_EXPORT(kit_wake) double kit_wake(void) { return ui_wake(&state); }
+KIT_EXPORT(kit_wake) double kit_wake(void) {
+    return ui_wake(&state);
+}
 
-KIT_EXPORT(kit_palette) const uint32_t *kit_palette(void) { return ui_palette(&state); }
+KIT_EXPORT(kit_palette) const uint32_t *kit_palette(void) {
+    return ui_palette(&state);
+}

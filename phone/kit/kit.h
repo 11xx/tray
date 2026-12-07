@@ -1,8 +1,8 @@
 /* The kit's host contract: what the WebAssembly module imports from its
  * host, what it exports to it, and the memory layouts the two share.
  *
- * The module is freestanding: no libc, no WASI. Clay lays the screen out;
- * scene.c turns Clay's render commands into the command buffers below and
+ * The module is freestanding: no libc, no WASI. gishur lays the screen out;
+ * scene.c turns solved layout trees into the command buffers below and
  * keeps the accessibility tree and the native fields' rects; ui/tray.c
  * declares the screen. JavaScript owns the data and every effect. It writes
  * what the screen shows into the state block, asks for layouts, draws their
@@ -27,6 +27,7 @@
 #ifndef KIT_H
 #define KIT_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -600,11 +601,157 @@ _Static_assert(sizeof(kit_recording) == 16, "kit_recording size");
 
 /* The scene, for the screen's C (scene.c) ------------------------------- */
 
-#include "clay.h"
-
-/* Font ids in Clay's text configs, by weight. */
+/* Font ids in scene text styles, by weight. */
 enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
 
+typedef struct scene_str {
+    const char *chars;
+    uint32_t length;
+} scene_str;
+
+#define SCENE_STR_CONST(lit) {lit, (uint32_t)(sizeof(lit) - 1)}
+#define SCENE_STR(lit) ((scene_str)SCENE_STR_CONST(lit))
+
+typedef struct scene_color {
+    float r, g, b, a;
+} scene_color;
+
+typedef struct scene_id {
+    uint32_t value;
+} scene_id;
+
+scene_id scene_hash_id(scene_str label, uint32_t index);
+
+#define SCENE_ID(lit) scene_hash_id(SCENE_STR(lit), 0U)
+#define SCENE_IDI(lit, idx) scene_hash_id(SCENE_STR(lit), (uint32_t)(idx))
+#define SCENE_SID(str) scene_hash_id((str), 0U)
+#define SCENE_SIDI(str, idx) scene_hash_id((str), (uint32_t)(idx))
+
+typedef enum scene_size_kind {
+    SCENE_SIZE_FIT = 0,
+    SCENE_SIZE_GROW,
+    SCENE_SIZE_FIXED,
+} scene_size_kind;
+
+typedef struct scene_axis {
+    scene_size_kind kind;
+    float min;
+    float max;
+} scene_axis;
+
+typedef struct scene_sizing {
+    scene_axis width;
+    scene_axis height;
+} scene_sizing;
+
+static inline scene_axis scene_size_fit(float min_val) {
+    return (scene_axis){.kind = SCENE_SIZE_FIT, .min = min_val, .max = 0.0f};
+}
+
+static inline scene_axis scene_size_grow(float min_val) {
+    return (scene_axis){.kind = SCENE_SIZE_GROW, .min = min_val, .max = 0.0f};
+}
+
+static inline scene_axis scene_size_grow_max(float min_val, float max_val) {
+    return (scene_axis){.kind = SCENE_SIZE_GROW, .min = min_val, .max = max_val};
+}
+
+static inline scene_axis scene_size_fixed(float value) {
+    return (scene_axis){.kind = SCENE_SIZE_FIXED, .min = value, .max = value};
+}
+
+typedef enum scene_dir {
+    SCENE_ROW = 0,
+    SCENE_COLUMN,
+} scene_dir;
+
+typedef enum scene_align {
+    SCENE_ALIGN_START = 0,
+    SCENE_ALIGN_CENTER,
+    SCENE_ALIGN_END,
+} scene_align;
+
+typedef enum scene_anchor {
+    SCENE_ANCHOR_LEFT_TOP = 0,
+    SCENE_ANCHOR_LEFT_CENTER,
+    SCENE_ANCHOR_LEFT_BOTTOM,
+    SCENE_ANCHOR_CENTER_TOP,
+    SCENE_ANCHOR_CENTER_CENTER,
+    SCENE_ANCHOR_CENTER_BOTTOM,
+    SCENE_ANCHOR_RIGHT_TOP,
+    SCENE_ANCHOR_RIGHT_CENTER,
+    SCENE_ANCHOR_RIGHT_BOTTOM,
+} scene_anchor;
+
+typedef struct scene_padding {
+    uint16_t left, right, top, bottom;
+} scene_padding;
+
+typedef struct scene_alignment {
+    scene_align x, y;
+} scene_alignment;
+
+typedef struct scene_layout {
+    scene_sizing sizing;
+    scene_padding padding;
+    uint16_t gap;
+    scene_alignment align;
+    scene_dir dir;
+} scene_layout;
+
+typedef struct scene_border {
+    scene_color color;
+    uint16_t width;
+} scene_border;
+
+typedef struct scene_clip {
+    bool horizontal;
+    bool vertical;
+    bool scrolls;
+    float offset_x;
+    float offset_y;
+} scene_clip;
+
+typedef struct scene_overlay {
+    bool to_parent;
+    float offset_x;
+    float offset_y;
+    scene_anchor element;
+    scene_anchor parent;
+} scene_overlay;
+
+typedef struct scene_box_spec {
+    scene_id id;
+    scene_layout layout;
+    scene_color background;
+    float radius;
+    scene_border border;
+    scene_clip clip;
+    scene_overlay overlay;
+} scene_box_spec;
+
+typedef enum scene_wrap {
+    SCENE_WRAP_WORDS = 0,
+    SCENE_WRAP_NONE,
+} scene_wrap;
+
+typedef struct scene_text_style {
+    scene_color color;
+    uint16_t font;
+    uint16_t size;
+    uint16_t line_height;
+    scene_wrap wrap;
+} scene_text_style;
+
+void scene_open(scene_box_spec spec);
+void scene_close(void);
+
+#define SCENE_CAT_RAW_(a, b) a##b
+#define SCENE_CAT_(a, b) SCENE_CAT_RAW_(a, b)
+#define SCENE_SPEC(spec)                                                                           \
+    for (int SCENE_CAT_(scene_once_, __LINE__) = (scene_open((spec)), 1);                          \
+         SCENE_CAT_(scene_once_, __LINE__); SCENE_CAT_(scene_once_, __LINE__) = 0, scene_close())
+#define SCENE_BOX(...) SCENE_SPEC(((scene_box_spec)__VA_ARGS__))
 
 /* The content for a viewport WIDTH wide is a column of sections, top to
  * bottom, each the viewport's width and as tall as it is. ui_sections
@@ -615,8 +762,8 @@ enum { KIT_REGULAR = 0, KIT_BOLD = 1 };
  * one of the last layout's is moved there instead of laid out again. Its
  * row is the recent row its actions name in their low byte, or KIT_NO_ROW;
  * a section moved to another row has its actions renamed to match. Each
- * section is declared into a layout Clay has open, as one element with the
- * id "section". A section's position is the list
+ * section is declared into an open layout as one element with the id
+ * "section". A section's position is the list
  * place its nodes' positions count from, or 0: a section moved to another
  * place has its nodes' positions moved with it, so a row's key need not
  * hold its place in the list. */
@@ -637,14 +784,14 @@ const uint32_t *ui_palette(const tray_state *state);
 /* A tree node for the element ID, placed once layout has run; answers its
  * index for children to name as parent. ACTION is what activating it does,
  * or 0. PARENT is a node of the same section, -1 for none, or KIT_SPAN. */
-int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, Clay_String name,
-                   Clay_ElementId id);
+int32_t scene_node(uint32_t role, uint32_t flags, int32_t parent, uint32_t action, scene_str name,
+                   scene_id id);
 /* A node, keyed by ID, that holds nodes of the sections after its own:
  * those that name KIT_SPAN as their parent, up to the next span. Its box
  * is the smallest that holds theirs and the sections that call
  * scene_in_span. Answers its index. */
 enum { KIT_SPAN = -2 };
-int32_t scene_span(uint32_t role, Clay_String name, Clay_ElementId id);
+int32_t scene_span(uint32_t role, scene_str name, scene_id id);
 /* The section being declared lies in the open span, which holds it whole,
  * as it holds rows the section stands in for. */
 void scene_in_span(void);
@@ -655,7 +802,7 @@ uint64_t scene_key(uint64_t key, const void *bytes, uint32_t length);
 /* The native field FIELD, labelled NAME, is at element ID of the part being
  * declared, the content or the dock: a tree node, so it takes its place in
  * the reading and focus order, and kit_field_rect's answer. */
-void scene_field(uint32_t field, int32_t parent, Clay_String name, Clay_ElementId id);
+void scene_field(uint32_t field, int32_t parent, scene_str name, scene_id id);
 /* The height of the dock's native field FIELD that follows its content: the
  * height kit_field_content last reported, LEAST until it reports one, held
  * between LEAST and MOST, for the field's element to take, so a field
@@ -665,32 +812,37 @@ float scene_fit(uint32_t field, float least, float most);
 /* The element ID of the dock being declared is a progress line, keyed by
  * ID (kit_line): its run in COLOR over its track in TRACK, from the share
  * FROM at the clock's AT to TO SPAN ms later. Its element draws nothing. */
-void scene_progress(Clay_ElementId id, Clay_Color color, Clay_Color track, float from, float to, double at,
+void scene_progress(scene_id id, scene_color color, scene_color track, float from, float to, double at,
                     float span);
 /* The action of the control a pressed pointer is on, or 0. */
 uint32_t scene_pressed(void);
 
 /* A layout's strings, kept until it is laid out again: begin one, append
- * to it, and end it to get the Clay_String. */
+ * to it, and end it to get the scene_str. */
 void scene_begin_string(void);
 void scene_append(const char *chars, uint32_t length);
-void scene_append_text(Clay_String text);
+void scene_append_text(scene_str text);
 void scene_append_uint(uint32_t value);
-Clay_String scene_end_string(void);
-/* LENGTH bytes at CHARS, as a Clay_String. */
-Clay_String scene_string(const char *chars, uint32_t length);
-/* TEXT in CONFIG's type on at most LINES lines, that gives way when its
+scene_str scene_end_string(void);
+/* LENGTH bytes at CHARS, as a scene_str. */
+scene_str scene_string(const char *chars, uint32_t length);
+/* TEXT laid out as a wrapped or single-line text leaf inside the open box. */
+void scene_text(scene_str text, scene_text_style style);
+/* TEXT in STYLE's type on at most LINES lines, that gives way when its
  * row is short of room, drawn cut with an ellipsis on its last line
  * (KIT_TEXT's cut). Its box is LINES lines tall, its text on the first of
  * them when it fits one, and takes the text's own width, or with GROW all
  * the room its row leaves. */
-void scene_line(Clay_String text, Clay_TextElementConfig config, bool grow, uint32_t lines);
+void scene_line(scene_str text, scene_text_style style, bool grow, uint32_t lines);
+/* A vertical state edge WIDTH wide in COLOR down the open box's left side,
+ * with a 1 px inner keyline in KEY when KEY is non-transparent. */
+void scene_edge(float width, scene_color color, scene_color key);
 /* TEXT's width at SIZE in font FONT (KIT_REGULAR or KIT_BOLD). */
-float scene_width(Clay_String text, uint16_t size, uint16_t font);
+float scene_width(scene_str text, uint16_t size, uint16_t font);
 /* The icon ICON (kit_icon) in a box SIZE square, stroked in COLOR. */
-void scene_icon(uint32_t icon, float size, Clay_Color color);
+void scene_icon(uint32_t icon, float size, scene_color color);
 /* The image HANDLE cropped to fill a box W by H, its corners rounded by
  * RADIUS, over COLOR until the host holds it (KIT_IMAGE). */
-void scene_image(uint32_t handle, float w, float h, float radius, Clay_Color color);
+void scene_image(uint32_t handle, float w, float h, float radius, scene_color color);
 
 #endif

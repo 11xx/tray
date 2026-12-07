@@ -65,7 +65,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8740
 
 ## The phone app's screen
 
-The phone app's screen is a C module laid out by [Clay](https://github.com/nicbarker/clay) and
+The phone app's screen is a C module laid out by `gishur` and
 drawn on canvases by a worker, off the page's main thread: the content in tiles that the browser
 scrolls natively, and the dock, with the text box in it, on a layer fixed over it. The recent list is
 built only near the viewport, however long it grows. JavaScript keeps the data and does the

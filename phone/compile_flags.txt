@@ -2,10 +2,13 @@
 -nostdlib
 -ffreestanding
 -std=c11
+-ffp-contract=off
 -mbulk-memory
 -Wall
 -Wextra
 -Wno-unused-parameter
 -Wno-missing-field-initializers
--DCLAY_DISABLE_DEBUG_VIEW
+-DGISHUR_BASE_PREFIX=tray_gishur_base_
 -Ikit
+-Ikit/gishur/include
+-Ikit/gishur
