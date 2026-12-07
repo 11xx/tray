@@ -1,4 +1,17 @@
-// VERSION: 0.14, altered for tray: line wrapping lets a word's trailing space hang past the line's end.
+// VERSION: 0.14 (modified for tray; see notice below)
+
+/*
+    MODIFIED SOURCE NOTICE (zlib license clause 2):
+    This file is an altered version of Clay 0.14. Local modifications:
+    1. Optional compile-time debug-view exclusion via CLAY_DISABLE_DEBUG_VIEW.
+    2. Configurable scroll-container capacity (Clay_Get/SetMaxScrollContainerCount)
+       and ID-checked scroll-container tracking across ephemeral arena resets.
+    3. Bounded measured-word cache allocation consulting the free list with
+       failure-path reclamation and hash-bucket bounds checking.
+    4. Exact key-equality verification on text measurement cache lookups and
+       asymmetric, length-mixed hashing in Clay__HashData.
+    5. Line wrapping lets a word's trailing space hang past the line's end.
+*/
 
 /*
     NOTE: In order to use this library you must define
@@ -909,6 +922,11 @@ CLAY_DLL_EXPORT int32_t Clay_GetMaxMeasureTextCacheWordCount(void);
 // Modifies the maximum number of measured "words" (whitespace seperated runs of characters) that Clay can store in its internal text measurement cache.
 // This may require reallocating additional memory, and re-calling Clay_Initialize();
 CLAY_DLL_EXPORT void Clay_SetMaxMeasureTextCacheWordCount(int32_t maxMeasureTextCacheWordCount);
+// Returns the maximum number of scroll/clip containers supported by Clay's current configuration.
+CLAY_DLL_EXPORT int32_t Clay_GetMaxScrollContainerCount(void);
+// Modifies the maximum number of scroll/clip containers supported by Clay's current configuration.
+// This may require reallocating additional memory, and re-calling Clay_Initialize();
+CLAY_DLL_EXPORT void Clay_SetMaxScrollContainerCount(int32_t maxScrollContainerCount);
 // Resets Clay's internal text measurement cache. Useful if font mappings have changed or fonts have been reloaded.
 CLAY_DLL_EXPORT void Clay_ResetMeasureTextCache(void);
 
@@ -923,8 +941,10 @@ CLAY_DLL_EXPORT void Clay__OpenTextElement(Clay_String text, Clay_TextElementCon
 CLAY_DLL_EXPORT Clay_TextElementConfig *Clay__StoreTextElementConfig(Clay_TextElementConfig config);
 CLAY_DLL_EXPORT uint32_t Clay__GetParentElementId(void);
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 extern Clay_Color Clay__debugViewHighlightColor;
 extern uint32_t Clay__debugViewWidth;
+#endif
 
 #ifdef __cplusplus
 }
@@ -1015,9 +1035,14 @@ typedef struct                                      \
                                                     \
 CLAY__ARRAY_DEFINE_FUNCTIONS(typeName, arrayName)   \
 
+#ifndef CLAY_DEFAULT_MAX_SCROLL_CONTAINER_COUNT
+#define CLAY_DEFAULT_MAX_SCROLL_CONTAINER_COUNT 100
+#endif
+
 Clay_Context *Clay__currentContext;
 int32_t Clay__defaultMaxElementCount = 8192;
 int32_t Clay__defaultMaxMeasureTextWordCacheCount = 16384;
+int32_t Clay__defaultMaxScrollContainerCount = CLAY_DEFAULT_MAX_SCROLL_CONTAINER_COUNT;
 
 void Clay__ErrorHandlerFunctionDefault(Clay_ErrorData errorText) {
     (void) errorText;
@@ -1033,6 +1058,7 @@ typedef struct {
     bool textMeasurementFunctionNotSet;
 } Clay_BooleanWarnings;
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 typedef struct {
     Clay_String baseMessage;
     Clay_String dynamicMessage;
@@ -1045,6 +1071,7 @@ typedef struct {
     int32_t length;
     Clay__Warning *internalArray;
 } Clay__WarningArray;
+#endif
 
 typedef struct {
     Clay_Color backgroundColor;
@@ -1054,15 +1081,19 @@ typedef struct {
 
 CLAY__WRAPPER_STRUCT(Clay_SharedElementConfig);
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 Clay__WarningArray Clay__WarningArray_Allocate_Arena(int32_t capacity, Clay_Arena *arena);
 Clay__Warning *Clay__WarningArray_Add(Clay__WarningArray *array, Clay__Warning item);
+#endif
 void* Clay__Array_Allocate_Arena(int32_t capacity, uint32_t itemSize, Clay_Arena *arena);
 bool Clay__Array_RangeCheck(int32_t index, int32_t length);
 bool Clay__Array_AddCapacityCheck(int32_t length, int32_t capacity);
 
 CLAY__ARRAY_DEFINE(bool, Clay__boolArray)
 CLAY__ARRAY_DEFINE(int32_t, Clay__int32_tArray)
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 CLAY__ARRAY_DEFINE(char, Clay__charArray)
+#endif
 CLAY__ARRAY_DEFINE_FUNCTIONS(Clay_ElementId, Clay_ElementIdArray)
 CLAY__ARRAY_DEFINE(Clay_LayoutConfig, Clay__LayoutConfigArray)
 CLAY__ARRAY_DEFINE(Clay_TextElementConfig, Clay__TextElementConfigArray)
@@ -1072,7 +1103,9 @@ CLAY__ARRAY_DEFINE(Clay_FloatingElementConfig, Clay__FloatingElementConfigArray)
 CLAY__ARRAY_DEFINE(Clay_CustomElementConfig, Clay__CustomElementConfigArray)
 CLAY__ARRAY_DEFINE(Clay_ClipElementConfig, Clay__ClipElementConfigArray)
 CLAY__ARRAY_DEFINE(Clay_BorderElementConfig, Clay__BorderElementConfigArray)
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 CLAY__ARRAY_DEFINE(Clay_String, Clay__StringArray)
+#endif
 CLAY__ARRAY_DEFINE(Clay_SharedElementConfig, Clay__SharedElementConfigArray)
 CLAY__ARRAY_DEFINE_FUNCTIONS(Clay_RenderCommand, Clay_RenderCommandArray)
 
@@ -1158,12 +1191,14 @@ typedef struct {
 
 CLAY__ARRAY_DEFINE(Clay__ScrollContainerDataInternal, Clay__ScrollContainerDataInternalArray)
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 typedef struct {
     bool collision;
     bool collapsed;
 } Clay__DebugElementData;
 
 CLAY__ARRAY_DEFINE(Clay__DebugElementData, Clay__DebugElementDataArray)
+#endif
 
 typedef struct { // todo get this struct into a single cache line
     Clay_BoundingBox boundingBox;
@@ -1174,7 +1209,9 @@ typedef struct { // todo get this struct into a single cache line
     int32_t nextIndex;
     uint32_t generation;
     uint32_t idAlias;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__DebugElementData *debugData;
+#endif
 } Clay_LayoutElementHashMapItem;
 
 CLAY__ARRAY_DEFINE(Clay_LayoutElementHashMapItem, Clay__LayoutElementHashMapItemArray)
@@ -1188,6 +1225,15 @@ typedef struct {
 
 CLAY__ARRAY_DEFINE(Clay__MeasuredWord, Clay__MeasuredWordArray)
 
+#define CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE 28
+
+typedef struct {
+    char chars[CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE];
+    int32_t next;
+} Clay__MeasureTextKeyChunk;
+
+CLAY__ARRAY_DEFINE(Clay__MeasureTextKeyChunk, Clay__MeasureTextKeyChunkArray)
+
 typedef struct {
     Clay_Dimensions unwrappedDimensions;
     int32_t measuredWordsStartIndex;
@@ -1197,6 +1243,16 @@ typedef struct {
     uint32_t id;
     int32_t nextIndex;
     uint32_t generation;
+    // Key equality data
+    const char *staticChars;
+    int32_t textLength;
+    int32_t keyChunkStartIndex;
+    uint16_t fontId;
+    uint16_t fontSize;
+    uint16_t letterSpacing;
+    uint16_t lineHeight;
+    bool isStaticText;
+    bool keyIsEphemeral;
 } Clay__MeasureTextCacheItem;
 
 CLAY__ARRAY_DEFINE(Clay__MeasureTextCacheItem, Clay__MeasureTextCacheItemArray)
@@ -1222,23 +1278,34 @@ CLAY__ARRAY_DEFINE(Clay__LayoutElementTreeRoot, Clay__LayoutElementTreeRootArray
 struct Clay_Context {
     int32_t maxElementCount;
     int32_t maxMeasureTextCacheWordCount;
+    int32_t maxScrollContainerCount;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     bool warningsEnabled;
+#endif
     Clay_ErrorHandler errorHandler;
     Clay_BooleanWarnings booleanWarnings;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__WarningArray warnings;
+#endif
 
     Clay_PointerData pointerInfo;
     Clay_Dimensions layoutDimensions;
     Clay_ElementId dynamicElementIndexBaseHash;
     uint32_t dynamicElementIndex;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     bool debugModeEnabled;
+#endif
     bool disableCulling;
     bool externalScrollHandlingEnabled;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     uint32_t debugSelectedElementId;
+#endif
     uint32_t generation;
     uintptr_t arenaResetOffset;
     void *measureTextUserData;
     void *queryScrollOffsetUserData;
+    int32_t scrollOffsetQueryElementIndex;
+    Clay_Vector2 scrollOffsetQueryResult;
     Clay_Arena internalArena;
     // Layout Elements / Render Commands
     Clay_LayoutElementArray layoutElements;
@@ -1248,7 +1315,9 @@ struct Clay_Context {
     Clay__int32_tArray layoutElementChildrenBuffer;
     Clay__TextElementDataArray textElementData;
     Clay__int32_tArray aspectRatioElementIndexes;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__int32_tArray reusableElementIndexBuffer;
+#endif
     Clay__int32_tArray layoutElementClipElementIds;
     // Configs
     Clay__LayoutConfigArray layoutConfigs;
@@ -1262,7 +1331,9 @@ struct Clay_Context {
     Clay__BorderElementConfigArray borderElementConfigs;
     Clay__SharedElementConfigArray sharedElementConfigs;
     // Misc Data Structures
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__StringArray layoutElementIdStrings;
+#endif
     Clay__WrappedTextLineArray wrappedTextLines;
     Clay__LayoutElementTreeNodeArray layoutElementTreeNodeArray1;
     Clay__LayoutElementTreeRootArray layoutElementTreeRoots;
@@ -1273,12 +1344,16 @@ struct Clay_Context {
     Clay__int32_tArray measureTextHashMap;
     Clay__MeasuredWordArray measuredWords;
     Clay__int32_tArray measuredWordsFreeList;
+    Clay__MeasureTextKeyChunkArray measureTextKeyChunks;
+    Clay__int32_tArray measureTextKeyChunksFreeList;
     Clay__int32_tArray openClipElementStack;
     Clay_ElementIdArray pointerOverIds;
     Clay__ScrollContainerDataInternalArray scrollContainerDatas;
     Clay__boolArray treeNodeVisited;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__charArray dynamicStringData;
     Clay__DebugElementDataArray debugElementData;
+#endif
 };
 
 Clay_Context* Clay__Context_Allocate_Arena(Clay_Arena *arena) {
@@ -1294,6 +1369,7 @@ Clay_Context* Clay__Context_Allocate_Arena(Clay_Arena *arena) {
     return (Clay_Context*)(memoryAddress + nextAllocOffset);
 }
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 Clay_String Clay__WriteStringToCharBuffer(Clay__charArray *buffer, Clay_String string) {
     for (int32_t i = 0; i < string.length; i++) {
         buffer->internalArray[buffer->length + i] = string.chars[i];
@@ -1301,6 +1377,7 @@ Clay_String Clay__WriteStringToCharBuffer(Clay__charArray *buffer, Clay_String s
     buffer->length += string.length;
     return CLAY__INIT(Clay_String) { .length = string.length, .chars = (const char *)(buffer->internalArray + buffer->length - string.length) };
 }
+#endif
 
 #ifdef CLAY_WASM
     __attribute__((import_module("clay"), import_name("measureTextFunction"))) Clay_Dimensions Clay__MeasureText(Clay_StringSlice text, Clay_TextElementConfig *config, void *userData);
@@ -1396,11 +1473,15 @@ static inline void Clay__SIMDARXMix(__m128i* a, __m128i* b) {
 }
 
 uint64_t Clay__HashData(const uint8_t* data, size_t length) {
-    // Pinched these constants from the BLAKE implementation
-    __m128i v0 = _mm_set1_epi64x(0x6a09e667f3bcc908ULL);
-    __m128i v1 = _mm_set1_epi64x(0xbb67ae8584caa73bULL);
-    __m128i v2 = _mm_set1_epi64x(0x3c6ef372fe94f82bULL);
-    __m128i v3 = _mm_set1_epi64x(0xa54ff53a5f1d36f1ULL);
+    // Distinct per-lane IVs (BLAKE2b / SHA-512 constants) prevent lane symmetry cancellation.
+    __m128i v0 = _mm_set_epi64x((long long)0x510e527fade682d1ULL, (long long)0x6a09e667f3bcc908ULL);
+    __m128i v1 = _mm_set_epi64x((long long)0x9b05688c2b3e6c1fULL, (long long)0xbb67ae8584caa73bULL);
+    __m128i v2 = _mm_set_epi64x((long long)0x1f83d9abfb41bd6bULL, (long long)0x3c6ef372fe94f82bULL);
+    __m128i v3 = _mm_set_epi64x((long long)0x5be0cd19137e2179ULL, (long long)0xa54ff53a5f1d36f1ULL);
+
+    size_t totalLength = length;
+    __m128i lenVec = _mm_set_epi64x((long long)(uint64_t)totalLength, (long long)((uint64_t)totalLength * 0x9e3779b97f4a7c15ULL));
+    v3 = _mm_xor_si128(v3, lenVec);
 
     uint8_t overflowBuffer[16] = { 0 };  // Temporary buffer for small inputs
 
@@ -1422,21 +1503,26 @@ uint64_t Clay__HashData(const uint8_t* data, size_t length) {
         v0 = _mm_xor_si128(v0, msg);
         Clay__SIMDARXMix(&v0, &v1);
         Clay__SIMDARXMix(&v2, &v3);
+        v2 = _mm_shuffle_epi32(v2, _MM_SHUFFLE(1, 0, 3, 2));
 
         v0 = _mm_add_epi64(v0, v2);
         v1 = _mm_add_epi64(v1, v3);
     }
 
+    v0 = _mm_xor_si128(v0, lenVec);
     Clay__SIMDARXMix(&v0, &v1);
     Clay__SIMDARXMix(&v2, &v3);
+    v2 = _mm_shuffle_epi32(v2, _MM_SHUFFLE(1, 0, 3, 2));
+    v3 = _mm_shuffle_epi32(v3, _MM_SHUFFLE(1, 0, 3, 2));
     v0 = _mm_add_epi64(v0, v2);
     v1 = _mm_add_epi64(v1, v3);
+    Clay__SIMDARXMix(&v0, &v1);
     v0 = _mm_add_epi64(v0, v1);
 
     uint64_t result[2];
     _mm_storeu_si128((__m128i*)result, v0);
 
-    return result[0] ^ result[1];
+    return result[0] ^ ((result[1] << 13) | (result[1] >> 51));
 }
 #elif !defined(CLAY_DISABLE_SIMD) && defined(__aarch64__)
 static inline void Clay__SIMDARXMix(uint64x2_t* a, uint64x2_t* b) {
@@ -1445,77 +1531,97 @@ static inline void Clay__SIMDARXMix(uint64x2_t* a, uint64x2_t* b) {
 }
 
 uint64_t Clay__HashData(const uint8_t* data, size_t length) {
-    // Pinched these constants from the BLAKE implementation
-    uint64x2_t v0 = vdupq_n_u64(0x6a09e667f3bcc908ULL);
-    uint64x2_t v1 = vdupq_n_u64(0xbb67ae8584caa73bULL);
-    uint64x2_t v2 = vdupq_n_u64(0x3c6ef372fe94f82bULL);
-    uint64x2_t v3 = vdupq_n_u64(0xa54ff53a5f1d36f1ULL);
+    // Distinct per-lane IVs (BLAKE2b / SHA-512 constants) prevent lane symmetry cancellation.
+    const uint64_t iv0[2] = { 0x6a09e667f3bcc908ULL, 0x510e527fade682d1ULL };
+    const uint64_t iv1[2] = { 0xbb67ae8584caa73bULL, 0x9b05688c2b3e6c1fULL };
+    const uint64_t iv2[2] = { 0x3c6ef372fe94f82bULL, 0x1f83d9abfb41bd6bULL };
+    const uint64_t iv3[2] = { 0xa54ff53a5f1d36f1ULL, 0x5be0cd19137e2179ULL };
+    uint64x2_t v0 = vld1q_u64(iv0);
+    uint64x2_t v1 = vld1q_u64(iv1);
+    uint64x2_t v2 = vld1q_u64(iv2);
+    uint64x2_t v3 = vld1q_u64(iv3);
 
-    uint8_t overflowBuffer[8] = { 0 };
+    size_t totalLength = length;
+    const uint64_t lenInit[2] = { (uint64_t)totalLength * 0x9e3779b97f4a7c15ULL, (uint64_t)totalLength };
+    uint64x2_t lenVec = vld1q_u64(lenInit);
+    v3 = veorq_u64(v3, lenVec);
+
+    uint8_t overflowBuffer[16] = { 0 };
 
     while (length > 0) {
         uint64x2_t msg;
-        if (length > 16) {
-            msg = vld1q_u64((const uint64_t*)data);
+        if (length >= 16) {
+            msg = vreinterpretq_u64_u8(vld1q_u8(data));
             data += 16;
             length -= 16;
-        }
-        else if (length > 8) {
-            msg = vcombine_u64(vld1_u64((const uint64_t*)data), vdup_n_u64(0));
-            data += 8;
-            length -= 8;
         }
         else {
             for (size_t i = 0; i < length; i++) {
                 overflowBuffer[i] = data[i];
             }
-            uint8x8_t lower = vld1_u8(overflowBuffer);
-            msg = vreinterpretq_u64_u8(vcombine_u8(lower, vdup_n_u8(0)));
+            msg = vreinterpretq_u64_u8(vld1q_u8(overflowBuffer));
             length = 0;
         }
         v0 = veorq_u64(v0, msg);
         Clay__SIMDARXMix(&v0, &v1);
         Clay__SIMDARXMix(&v2, &v3);
+        v2 = vextq_u64(v2, v2, 1);
 
         v0 = vaddq_u64(v0, v2);
         v1 = vaddq_u64(v1, v3);
     }
 
+    v0 = veorq_u64(v0, lenVec);
     Clay__SIMDARXMix(&v0, &v1);
     Clay__SIMDARXMix(&v2, &v3);
+    v2 = vextq_u64(v2, v2, 1);
+    v3 = vextq_u64(v3, v3, 1);
     v0 = vaddq_u64(v0, v2);
     v1 = vaddq_u64(v1, v3);
+    Clay__SIMDARXMix(&v0, &v1);
     v0 = vaddq_u64(v0, v1);
 
     uint64_t result[2];
     vst1q_u64(result, v0);
 
-    return result[0] ^ result[1];
+    return result[0] ^ ((result[1] << 13) | (result[1] >> 51));
 }
 #else
 uint64_t Clay__HashData(const uint8_t* data, size_t length) {
-    uint64_t hash = 0;
+    uint64_t hash = 0x6a09e667f3bcc908ULL ^ (uint64_t)length;
 
     for (size_t i = 0; i < length; i++) {
         hash += data[i];
         hash += (hash << 10);
         hash ^= (hash >> 6);
     }
+    hash += (uint64_t)length;
+    hash += (hash << 10);
+    hash ^= (hash >> 6);
+    hash += (hash << 3);
+    hash ^= (hash >> 11);
+    hash += (hash << 15);
     return hash;
 }
 #endif
 
 uint32_t Clay__HashStringContentsWithConfig(Clay_String *text, Clay_TextElementConfig *config) {
     uint32_t hash = 0;
+    uint32_t length = text->length > 0 ? (uint32_t)text->length : 0;
     if (text->isStaticallyAllocated) {
-        hash += (uintptr_t)text->chars;
+        uint64_t addr = (uint64_t)(uintptr_t)text->chars;
+        hash += (uint32_t)(addr ^ (addr >> 32));
         hash += (hash << 10);
         hash ^= (hash >> 6);
-        hash += text->length;
+        hash += length;
         hash += (hash << 10);
         hash ^= (hash >> 6);
     } else {
-        hash = Clay__HashData((const uint8_t *)text->chars, text->length) % UINT32_MAX;
+        uint64_t dataHash = Clay__HashData((const uint8_t *)text->chars, (size_t)length);
+        hash = (uint32_t)(dataHash ^ (dataHash >> 32));
+        hash += length;
+        hash += (hash << 10);
+        hash ^= (hash >> 6);
     }
 
     hash += config->fontId;
@@ -1530,24 +1636,139 @@ uint32_t Clay__HashStringContentsWithConfig(Clay_String *text, Clay_TextElementC
     hash += (hash << 10);
     hash ^= (hash >> 6);
 
+    hash += config->lineHeight;
+    hash += (hash << 10);
+    hash ^= (hash >> 6);
+
     hash += (hash << 3);
     hash ^= (hash >> 11);
     hash += (hash << 15);
-    return hash + 1; // Reserve the hash result of zero as "null id"
+    return (hash + 1) == 0 ? 1 : (hash + 1); // Reserve the hash result of zero as "null id"
+}
+
+bool Clay__MemCmp(const char *s1, const char *s2, int32_t length);
+
+static void Clay__FreeMeasureTextKeyChunks(Clay_Context *context, int32_t chunkIndex) {
+    while (chunkIndex != -1) {
+        Clay__MeasureTextKeyChunk *chunk = Clay__MeasureTextKeyChunkArray_Get(&context->measureTextKeyChunks, chunkIndex);
+        int32_t nextIndex = chunk->next;
+        chunk->next = -1;
+        if (context->measureTextKeyChunksFreeList.length < context->measureTextKeyChunksFreeList.capacity) {
+            Clay__int32_tArray_Add(&context->measureTextKeyChunksFreeList, chunkIndex);
+        }
+        chunkIndex = nextIndex;
+    }
+}
+
+static bool Clay__AllocateMeasureTextKeyChunks(Clay_Context *context, const char *chars, int32_t length, int32_t *outStartIndex) {
+    *outStartIndex = -1;
+    if (length <= 0) {
+        return true;
+    }
+    if (!chars) {
+        return false;
+    }
+    int32_t neededChunks = (length - 1) / CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE + 1;
+    int32_t availableChunks = (context->measureTextKeyChunks.capacity - context->measureTextKeyChunks.length) + context->measureTextKeyChunksFreeList.length;
+    if (availableChunks < neededChunks) {
+        return false;
+    }
+    int32_t headIndex = -1;
+    int32_t tailIndex = -1;
+    int32_t offset = 0;
+    while (offset < length) {
+        int32_t chunkLen = length - offset;
+        if (chunkLen > CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE) {
+            chunkLen = CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE;
+        }
+        Clay__MeasureTextKeyChunk chunk = CLAY__DEFAULT_STRUCT;
+        chunk.next = -1;
+        for (int32_t i = 0; i < chunkLen; i++) {
+            chunk.chars[i] = chars[offset + i];
+        }
+        int32_t chunkIndex = -1;
+        if (context->measureTextKeyChunksFreeList.length > 0) {
+            chunkIndex = Clay__int32_tArray_GetValue(&context->measureTextKeyChunksFreeList, context->measureTextKeyChunksFreeList.length - 1);
+            context->measureTextKeyChunksFreeList.length--;
+            Clay__MeasureTextKeyChunkArray_Set(&context->measureTextKeyChunks, chunkIndex, chunk);
+        } else {
+            chunkIndex = context->measureTextKeyChunks.length;
+            Clay__MeasureTextKeyChunkArray_Add(&context->measureTextKeyChunks, chunk);
+        }
+        if (headIndex == -1) {
+            headIndex = chunkIndex;
+        } else {
+            Clay__MeasureTextKeyChunkArray_Get(&context->measureTextKeyChunks, tailIndex)->next = chunkIndex;
+        }
+        tailIndex = chunkIndex;
+        offset += chunkLen;
+    }
+    *outStartIndex = headIndex;
+    return true;
+}
+
+static bool Clay__MeasureTextKeyEquals(Clay_Context *context, const Clay__MeasureTextCacheItem *entry, const Clay_String *text, const Clay_TextElementConfig *config) {
+    if (entry->textLength != text->length
+        || entry->fontId != config->fontId
+        || entry->fontSize != config->fontSize
+        || entry->letterSpacing != config->letterSpacing
+        || entry->lineHeight != config->lineHeight) {
+        return false;
+    }
+    if (entry->keyIsEphemeral && entry->generation != context->generation) {
+        return false;
+    }
+    if (text->length <= 0) {
+        return true;
+    }
+    if (entry->isStaticText || entry->keyIsEphemeral) {
+        if (entry->staticChars == text->chars) {
+            return true;
+        }
+        if (!entry->staticChars || !text->chars) {
+            return false;
+        }
+        return Clay__MemCmp(entry->staticChars, text->chars, text->length);
+    }
+    if (!text->chars) {
+        return false;
+    }
+    int32_t chunkIndex = entry->keyChunkStartIndex;
+    int32_t offset = 0;
+    while (offset < text->length) {
+        if (chunkIndex == -1) {
+            return false;
+        }
+        Clay__MeasureTextKeyChunk *chunk = Clay__MeasureTextKeyChunkArray_Get(&context->measureTextKeyChunks, chunkIndex);
+        int32_t chunkLen = text->length - offset;
+        if (chunkLen > CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE) {
+            chunkLen = CLAY__MEASURE_TEXT_KEY_CHUNK_SIZE;
+        }
+        if (!Clay__MemCmp(chunk->chars, text->chars + offset, chunkLen)) {
+            return false;
+        }
+        offset += chunkLen;
+        chunkIndex = chunk->next;
+    }
+    return chunkIndex == -1;
 }
 
 Clay__MeasuredWord *Clay__AddMeasuredWord(Clay__MeasuredWord word, Clay__MeasuredWord *previousWord) {
     Clay_Context* context = Clay_GetCurrentContext();
     if (context->measuredWordsFreeList.length > 0) {
-        uint32_t newItemIndex = Clay__int32_tArray_GetValue(&context->measuredWordsFreeList, (int)context->measuredWordsFreeList.length - 1);
+        int32_t newItemIndex = Clay__int32_tArray_GetValue(&context->measuredWordsFreeList, (int)context->measuredWordsFreeList.length - 1);
         context->measuredWordsFreeList.length--;
-        Clay__MeasuredWordArray_Set(&context->measuredWords, (int)newItemIndex, word);
-        previousWord->next = (int32_t)newItemIndex;
-        return Clay__MeasuredWordArray_Get(&context->measuredWords, (int)newItemIndex);
-    } else {
-        previousWord->next = (int32_t)context->measuredWords.length;
-        return Clay__MeasuredWordArray_Add(&context->measuredWords, word);
+        Clay__MeasuredWordArray_Set(&context->measuredWords, newItemIndex, word);
+        previousWord->next = newItemIndex;
+        return Clay__MeasuredWordArray_Get(&context->measuredWords, newItemIndex);
     }
+    if (context->measuredWords.length < context->measuredWords.capacity) {
+        int32_t newItemIndex = context->measuredWords.length;
+        Clay__MeasuredWord *added = Clay__MeasuredWordArray_Add(&context->measuredWords, word);
+        previousWord->next = newItemIndex;
+        return added;
+    }
+    return CLAY__NULL;
 }
 
 Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_TextElementConfig *config) {
@@ -1561,32 +1782,48 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
                     .errorText = CLAY_STRING("Clay's internal MeasureText function is null. You may have forgotten to call Clay_SetMeasureTextFunction(), or passed a NULL function pointer by mistake."),
                     .userData = context->errorHandler.userData });
         }
+        Clay__MeasureTextCacheItem_DEFAULT = CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 };
         return &Clay__MeasureTextCacheItem_DEFAULT;
     }
     #endif
     uint32_t id = Clay__HashStringContentsWithConfig(text, config);
-    uint32_t hashBucket = id % (context->maxMeasureTextCacheWordCount / 32);
+    int32_t bucketCount = context->measureTextHashMap.capacity;
+    if (bucketCount <= 0) {
+        Clay__MeasureTextCacheItem_DEFAULT = CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 };
+        return &Clay__MeasureTextCacheItem_DEFAULT;
+    }
+    uint32_t hashBucket = id % (uint32_t)bucketCount;
     int32_t elementIndexPrevious = 0;
     int32_t elementIndex = context->measureTextHashMap.internalArray[hashBucket];
     while (elementIndex != 0) {
         Clay__MeasureTextCacheItem *hashEntry = Clay__MeasureTextCacheItemArray_Get(&context->measureTextHashMapInternal, elementIndex);
-        if (hashEntry->id == id) {
+        if (hashEntry->id == id && Clay__MeasureTextKeyEquals(context, hashEntry, text, config)) {
             hashEntry->generation = context->generation;
             return hashEntry;
         }
-        // This element hasn't been seen in a few frames, delete the hash map item
-        if (context->generation - hashEntry->generation > 2) {
+        // Evict stale entries; ephemeral entries are only valid within their declaring generation.
+        bool expired = hashEntry->keyIsEphemeral
+            ? (context->generation != hashEntry->generation)
+            : (context->generation - hashEntry->generation > 2);
+        if (expired) {
             // Add all the measured words that were included in this measurement to the freelist
             int32_t nextWordIndex = hashEntry->measuredWordsStartIndex;
             while (nextWordIndex != -1) {
                 Clay__MeasuredWord *measuredWord = Clay__MeasuredWordArray_Get(&context->measuredWords, nextWordIndex);
-                Clay__int32_tArray_Add(&context->measuredWordsFreeList, nextWordIndex);
-                nextWordIndex = measuredWord->next;
+                int32_t nextWord = measuredWord->next;
+                measuredWord->next = -1;
+                if (context->measuredWordsFreeList.length < context->measuredWordsFreeList.capacity) {
+                    Clay__int32_tArray_Add(&context->measuredWordsFreeList, nextWordIndex);
+                }
+                nextWordIndex = nextWord;
             }
+            Clay__FreeMeasureTextKeyChunks(context, hashEntry->keyChunkStartIndex);
 
             int32_t nextIndex = hashEntry->nextIndex;
-            Clay__MeasureTextCacheItemArray_Set(&context->measureTextHashMapInternal, elementIndex, CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1 });
-            Clay__int32_tArray_Add(&context->measureTextHashMapInternalFreeList, elementIndex);
+            Clay__MeasureTextCacheItemArray_Set(&context->measureTextHashMapInternal, elementIndex, CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 });
+            if (context->measureTextHashMapInternalFreeList.length < context->measureTextHashMapInternalFreeList.capacity) {
+                Clay__int32_tArray_Add(&context->measureTextHashMapInternalFreeList, elementIndex);
+            }
             if (elementIndexPrevious == 0) {
                 context->measureTextHashMap.internalArray[hashBucket] = nextIndex;
             } else {
@@ -1601,7 +1838,18 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
     }
 
     int32_t newItemIndex = 0;
-    Clay__MeasureTextCacheItem newCacheItem = { .measuredWordsStartIndex = -1, .id = id, .generation = context->generation };
+    Clay__MeasureTextCacheItem newCacheItem = {
+        .measuredWordsStartIndex = -1,
+        .keyChunkStartIndex = -1,
+        .id = id,
+        .generation = context->generation,
+        .textLength = text->length,
+        .fontId = config->fontId,
+        .fontSize = config->fontSize,
+        .letterSpacing = config->letterSpacing,
+        .lineHeight = config->lineHeight,
+        .isStaticText = text->isStaticallyAllocated,
+    };
     Clay__MeasureTextCacheItem *measured = NULL;
     if (context->measureTextHashMapInternalFreeList.length > 0) {
         newItemIndex = Clay__int32_tArray_GetValue(&context->measureTextHashMapInternalFreeList, context->measureTextHashMapInternalFreeList.length - 1);
@@ -1609,7 +1857,7 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
         Clay__MeasureTextCacheItemArray_Set(&context->measureTextHashMapInternal, newItemIndex, newCacheItem);
         measured = Clay__MeasureTextCacheItemArray_Get(&context->measureTextHashMapInternal, newItemIndex);
     } else {
-        if (context->measureTextHashMapInternal.length == context->measureTextHashMapInternal.capacity - 1) {
+        if (context->measureTextHashMapInternal.length >= context->measureTextHashMapInternal.capacity) {
             if (!context->booleanWarnings.maxTextMeasureCacheExceeded) {
                 context->errorHandler.errorHandlerFunction(CLAY__INIT(Clay_ErrorData) {
                         .errorType = CLAY_ERROR_TYPE_ELEMENTS_CAPACITY_EXCEEDED,
@@ -1617,10 +1865,20 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
                         .userData = context->errorHandler.userData });
                 context->booleanWarnings.maxTextMeasureCacheExceeded = true;
             }
+            Clay__MeasureTextCacheItem_DEFAULT = CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 };
             return &Clay__MeasureTextCacheItem_DEFAULT;
         }
         measured = Clay__MeasureTextCacheItemArray_Add(&context->measureTextHashMapInternal, newCacheItem);
         newItemIndex = context->measureTextHashMapInternal.length - 1;
+    }
+
+    if (text->isStaticallyAllocated) {
+        measured->staticChars = text->chars;
+    } else if (text->length > 0) {
+        if (!Clay__AllocateMeasureTextKeyChunks(context, text->chars, text->length, &measured->keyChunkStartIndex)) {
+            measured->staticChars = text->chars;
+            measured->keyIsEphemeral = true;
+        }
     }
 
     int32_t start = 0;
@@ -1632,15 +1890,8 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
     Clay__MeasuredWord tempWord = { .next = -1 };
     Clay__MeasuredWord *previousWord = &tempWord;
     while (end < text->length) {
-        if (context->measuredWords.length == context->measuredWords.capacity - 1) {
-            if (!context->booleanWarnings.maxTextMeasureCacheExceeded) {
-                context->errorHandler.errorHandlerFunction(CLAY__INIT(Clay_ErrorData) {
-                    .errorType = CLAY_ERROR_TYPE_TEXT_MEASUREMENT_CAPACITY_EXCEEDED,
-                    .errorText = CLAY_STRING("Clay has run out of space in it's internal text measurement cache. Try using Clay_SetMaxMeasureTextCacheWordCount() (default 16384, with 1 unit storing 1 measured word)."),
-                    .userData = context->errorHandler.userData });
-                context->booleanWarnings.maxTextMeasureCacheExceeded = true;
-            }
-            return &Clay__MeasureTextCacheItem_DEFAULT;
+        if (context->measuredWordsFreeList.length == 0 && context->measuredWords.length >= context->measuredWords.capacity) {
+            goto measure_words_capacity_exceeded;
         }
         char current = text->chars[end];
         if (current == ' ' || current == '\n') {
@@ -1651,13 +1902,22 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
             if (current == ' ') {
                 dimensions.width += spaceWidth;
                 previousWord = Clay__AddMeasuredWord(CLAY__INIT(Clay__MeasuredWord) { .startOffset = start, .length = length + 1, .width = dimensions.width, .next = -1 }, previousWord);
+                if (!previousWord) {
+                    goto measure_words_capacity_exceeded;
+                }
                 lineWidth += dimensions.width;
             }
             if (current == '\n') {
                 if (length > 0) {
                     previousWord = Clay__AddMeasuredWord(CLAY__INIT(Clay__MeasuredWord) { .startOffset = start, .length = length, .width = dimensions.width, .next = -1 }, previousWord);
+                    if (!previousWord) {
+                        goto measure_words_capacity_exceeded;
+                    }
                 }
                 previousWord = Clay__AddMeasuredWord(CLAY__INIT(Clay__MeasuredWord) { .startOffset = end + 1, .length = 0, .width = 0, .next = -1 }, previousWord);
+                if (!previousWord) {
+                    goto measure_words_capacity_exceeded;
+                }
                 lineWidth += dimensions.width;
                 measuredWidth = CLAY__MAX(lineWidth, measuredWidth);
                 measured->containsNewlines = true;
@@ -1668,8 +1928,13 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
         end++;
     }
     if (end - start > 0) {
+        if (context->measuredWordsFreeList.length == 0 && context->measuredWords.length >= context->measuredWords.capacity) {
+            goto measure_words_capacity_exceeded;
+        }
         Clay_Dimensions dimensions = Clay__MeasureText(CLAY__INIT(Clay_StringSlice) { .length = end - start, .chars = &text->chars[start], .baseChars = text->chars }, config, context->measureTextUserData);
-        Clay__AddMeasuredWord(CLAY__INIT(Clay__MeasuredWord) { .startOffset = start, .length = end - start, .width = dimensions.width, .next = -1 }, previousWord);
+        if (!Clay__AddMeasuredWord(CLAY__INIT(Clay__MeasuredWord) { .startOffset = start, .length = end - start, .width = dimensions.width, .next = -1 }, previousWord)) {
+            goto measure_words_capacity_exceeded;
+        }
         lineWidth += dimensions.width;
         measuredHeight = CLAY__MAX(measuredHeight, dimensions.height);
         measured->minWidth = CLAY__MAX(dimensions.width, measured->minWidth);
@@ -1686,6 +1951,32 @@ Clay__MeasureTextCacheItem *Clay__MeasureTextCached(Clay_String *text, Clay_Text
         context->measureTextHashMap.internalArray[hashBucket] = newItemIndex;
     }
     return measured;
+
+measure_words_capacity_exceeded:;
+    int32_t cleanupWordIndex = tempWord.next;
+    while (cleanupWordIndex != -1) {
+        Clay__MeasuredWord *cleanupWord = Clay__MeasuredWordArray_Get(&context->measuredWords, cleanupWordIndex);
+        int32_t nextCleanupIndex = cleanupWord->next;
+        cleanupWord->next = -1;
+        if (context->measuredWordsFreeList.length < context->measuredWordsFreeList.capacity) {
+            Clay__int32_tArray_Add(&context->measuredWordsFreeList, cleanupWordIndex);
+        }
+        cleanupWordIndex = nextCleanupIndex;
+    }
+    Clay__FreeMeasureTextKeyChunks(context, measured->keyChunkStartIndex);
+    Clay__MeasureTextCacheItemArray_Set(&context->measureTextHashMapInternal, newItemIndex, CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 });
+    if (context->measureTextHashMapInternalFreeList.length < context->measureTextHashMapInternalFreeList.capacity) {
+        Clay__int32_tArray_Add(&context->measureTextHashMapInternalFreeList, newItemIndex);
+    }
+    if (!context->booleanWarnings.maxTextMeasureCacheExceeded) {
+        context->errorHandler.errorHandlerFunction(CLAY__INIT(Clay_ErrorData) {
+            .errorType = CLAY_ERROR_TYPE_TEXT_MEASUREMENT_CAPACITY_EXCEEDED,
+            .errorText = CLAY_STRING("Clay has run out of space in it's internal text measurement cache. Try using Clay_SetMaxMeasureTextCacheWordCount() (default 16384, with 1 unit storing 1 measured word)."),
+            .userData = context->errorHandler.userData });
+        context->booleanWarnings.maxTextMeasureCacheExceeded = true;
+    }
+    Clay__MeasureTextCacheItem_DEFAULT = CLAY__INIT(Clay__MeasureTextCacheItem) { .measuredWordsStartIndex = -1, .keyChunkStartIndex = -1 };
+    return &Clay__MeasureTextCacheItem_DEFAULT;
 }
 
 bool Clay__PointIsInsideRect(Clay_Vector2 point, Clay_BoundingBox rect) {
@@ -1710,7 +2001,9 @@ Clay_LayoutElementHashMapItem* Clay__AddHashMapItem(Clay_ElementId elementId, Cl
                 hashItem->idAlias = idAlias;
                 hashItem->generation = context->generation + 1;
                 hashItem->layoutElement = layoutElement;
+#ifndef CLAY_DISABLE_DEBUG_VIEW
                 hashItem->debugData->collision = false;
+#endif
                 hashItem->onHoverFunction = NULL;
                 hashItem->hoverFunctionUserData = 0;
             } else { // Multiple collisions this frame - two elements have the same ID
@@ -1718,9 +2011,11 @@ Clay_LayoutElementHashMapItem* Clay__AddHashMapItem(Clay_ElementId elementId, Cl
                     .errorType = CLAY_ERROR_TYPE_DUPLICATE_ID,
                     .errorText = CLAY_STRING("An element with this ID was already previously declared during this layout."),
                     .userData = context->errorHandler.userData });
+#ifndef CLAY_DISABLE_DEBUG_VIEW
                 if (context->debugModeEnabled) {
                     hashItem->debugData->collision = true;
                 }
+#endif
             }
             return hashItem;
         }
@@ -1728,7 +2023,9 @@ Clay_LayoutElementHashMapItem* Clay__AddHashMapItem(Clay_ElementId elementId, Cl
         hashItemIndex = hashItem->nextIndex;
     }
     Clay_LayoutElementHashMapItem *hashItem = Clay__LayoutElementHashMapItemArray_Add(&context->layoutElementsHashMapInternal, item);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     hashItem->debugData = Clay__DebugElementDataArray_Add(&context->debugElementData, CLAY__INIT(Clay__DebugElementData) CLAY__DEFAULT_STRUCT);
+#endif
     if (hashItemPrevious != -1) {
         Clay__LayoutElementHashMapItemArray_Get(&context->layoutElementsHashMapInternal, hashItemPrevious)->nextIndex = (int32_t)context->layoutElementsHashMapInternal.length - 1;
     } else {
@@ -1757,7 +2054,9 @@ Clay_ElementId Clay__GenerateIdForAnonymousElement(Clay_LayoutElement *openLayou
     Clay_ElementId elementId = Clay__HashNumber(parentElement->childrenOrTextContent.children.length, parentElement->id);
     openLayoutElement->id = elementId.id;
     Clay__AddHashMapItem(elementId, openLayoutElement, 0);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__StringArray_Add(&context->layoutElementIdStrings, elementId.stringId);
+#endif
     return elementId;
 }
 
@@ -1912,12 +2211,13 @@ bool Clay__MemCmp(const char *s1, const char *s2, int32_t length);
         }
 
         // Handle remaining bytes
-        while (length--) {
+        while (length > 0) {
             if (*s1 != *s2) {
                 return false;
             }
             s1++;
             s2++;
+            length--;
         }
 
         return true;
@@ -1939,12 +2239,13 @@ bool Clay__MemCmp(const char *s1, const char *s2, int32_t length);
         }
 
         // Handle remaining bytes
-        while (length--) {
+        while (length > 0) {
             if (*s1 != *s2) {
                 return false;
             }
             s1++;
             s2++;
+            length--;
         }
 
         return true;
@@ -1997,7 +2298,9 @@ void Clay__OpenTextElement(Clay_String text, Clay_TextElementConfig *textConfig)
     Clay_ElementId elementId = Clay__HashNumber(parentElement->childrenOrTextContent.children.length, parentElement->id);
     textElement->id = elementId.id;
     Clay__AddHashMapItem(elementId, textElement, 0);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__StringArray_Add(&context->layoutElementIdStrings, elementId.stringId);
+#endif
     Clay_Dimensions textDimensions = { .width = textMeasured->unwrappedDimensions.width, .height = textConfig->lineHeight > 0 ? (float)textConfig->lineHeight : textMeasured->unwrappedDimensions.height };
     textElement->dimensions = textDimensions;
     textElement->minDimensions = CLAY__INIT(Clay_Dimensions) { .width = textMeasured->minWidth, .height = textDimensions.height };
@@ -2019,7 +2322,9 @@ Clay_ElementId Clay__AttachId(Clay_ElementId elementId) {
     uint32_t idAlias = openLayoutElement->id;
     openLayoutElement->id = elementId.id;
     Clay__AddHashMapItem(elementId, openLayoutElement, idAlias);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay__StringArray_Set(&context->layoutElementIdStrings, context->layoutElements.length - 1, elementId.stringId);
+#endif
     return elementId;
 }
 
@@ -2118,8 +2423,10 @@ void Clay__ConfigureOpenElementPtr(const Clay_ElementDeclaration *declaration) {
         openLayoutElementId = Clay__GenerateIdForAnonymousElement(openLayoutElement);
     }
 
+    int32_t currentElementIndex = Clay__int32_tArray_GetValue(&context->openLayoutElementStack, context->openLayoutElementStack.length - 1);
     if (declaration->clip.horizontal | declaration->clip.vertical) {
-        Clay__AttachElementConfig(CLAY__INIT(Clay_ElementConfigUnion) { .clipElementConfig = Clay__StoreClipElementConfig(declaration->clip) }, CLAY__ELEMENT_CONFIG_TYPE_CLIP);
+        Clay_ClipElementConfig *clipElementConfig = Clay__StoreClipElementConfig(declaration->clip);
+        Clay__AttachElementConfig(CLAY__INIT(Clay_ElementConfigUnion) { .clipElementConfig = clipElementConfig }, CLAY__ELEMENT_CONFIG_TYPE_CLIP);
         Clay__int32_tArray_Add(&context->openClipElementStack, (int)openLayoutElement->id);
         // Retrieve or create cached data to track scroll position across frames
         Clay__ScrollContainerDataInternal *scrollOffset = CLAY__NULL;
@@ -2129,14 +2436,25 @@ void Clay__ConfigureOpenElementPtr(const Clay_ElementDeclaration *declaration) {
                 scrollOffset = mapping;
                 scrollOffset->layoutElement = openLayoutElement;
                 scrollOffset->openThisFrame = true;
+                break;
             }
         }
         if (!scrollOffset) {
             scrollOffset = Clay__ScrollContainerDataInternalArray_Add(&context->scrollContainerDatas, CLAY__INIT(Clay__ScrollContainerDataInternal){.layoutElement = openLayoutElement, .scrollOrigin = {-1,-1}, .elementId = openLayoutElement->id, .openThisFrame = true});
         }
-        if (context->externalScrollHandlingEnabled) {
-            scrollOffset->scrollPosition = Clay__QueryScrollOffset(scrollOffset->elementId, context->queryScrollOffsetUserData);
+        if (scrollOffset != &Clay__ScrollContainerDataInternal_DEFAULT) {
+            if (context->externalScrollHandlingEnabled) {
+                scrollOffset->scrollPosition = Clay__QueryScrollOffset(scrollOffset->elementId, context->queryScrollOffsetUserData);
+            }
+            if (context->scrollOffsetQueryElementIndex == currentElementIndex
+                && declaration->clip.childOffset.x == context->scrollOffsetQueryResult.x
+                && declaration->clip.childOffset.y == context->scrollOffsetQueryResult.y) {
+                clipElementConfig->childOffset = scrollOffset->scrollPosition;
+            }
         }
+    }
+    if (context->scrollOffsetQueryElementIndex == currentElementIndex) {
+        context->scrollOffsetQueryElementIndex = -1;
     }
     if (!Clay__MemCmp((char *)(&declaration->border.width), (char *)(&Clay__BorderWidth_DEFAULT), sizeof(Clay_BorderWidth))) {
         Clay__AttachElementConfig(CLAY__INIT(Clay_ElementConfigUnion) { .borderElementConfig = Clay__StoreBorderElementConfig(declaration->border) }, CLAY__ELEMENT_CONFIG_TYPE_BORDER);
@@ -2152,10 +2470,14 @@ void Clay__InitializeEphemeralMemory(Clay_Context* context) {
     // Ephemeral Memory - reset every frame
     Clay_Arena *arena = &context->internalArena;
     arena->nextAllocation = context->arenaResetOffset;
+    context->scrollOffsetQueryElementIndex = -1;
+    context->scrollOffsetQueryResult = CLAY__INIT(Clay_Vector2) CLAY__DEFAULT_STRUCT;
 
     context->layoutElementChildrenBuffer = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
     context->layoutElements = Clay_LayoutElementArray_Allocate_Arena(maxElementCount, arena);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     context->warnings = Clay__WarningArray_Allocate_Arena(100, arena);
+#endif
 
     context->layoutConfigs = Clay__LayoutConfigArray_Allocate_Arena(maxElementCount, arena);
     context->elementConfigs = Clay__ElementConfigArray_Allocate_Arena(maxElementCount, arena);
@@ -2168,7 +2490,9 @@ void Clay__InitializeEphemeralMemory(Clay_Context* context) {
     context->borderElementConfigs = Clay__BorderElementConfigArray_Allocate_Arena(maxElementCount, arena);
     context->sharedElementConfigs = Clay__SharedElementConfigArray_Allocate_Arena(maxElementCount, arena);
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     context->layoutElementIdStrings = Clay__StringArray_Allocate_Arena(maxElementCount, arena);
+#endif
     context->wrappedTextLines = Clay__WrappedTextLineArray_Allocate_Arena(maxElementCount, arena);
     context->layoutElementTreeNodeArray1 = Clay__LayoutElementTreeNodeArray_Allocate_Arena(maxElementCount, arena);
     context->layoutElementTreeRoots = Clay__LayoutElementTreeRootArray_Allocate_Arena(maxElementCount, arena);
@@ -2180,18 +2504,24 @@ void Clay__InitializeEphemeralMemory(Clay_Context* context) {
     context->treeNodeVisited = Clay__boolArray_Allocate_Arena(maxElementCount, arena);
     context->treeNodeVisited.length = context->treeNodeVisited.capacity; // This array is accessed directly rather than behaving as a list
     context->openClipElementStack = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     context->reusableElementIndexBuffer = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
+#endif
     context->layoutElementClipElementIds = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     context->dynamicStringData = Clay__charArray_Allocate_Arena(maxElementCount, arena);
+#endif
 }
 
 void Clay__InitializePersistentMemory(Clay_Context* context) {
     // Persistent memory - initialized once and not reset
     int32_t maxElementCount = context->maxElementCount;
     int32_t maxMeasureTextCacheWordCount = context->maxMeasureTextCacheWordCount;
+    int32_t maxScrollContainerCount = context->maxScrollContainerCount > 0 ? context->maxScrollContainerCount : CLAY_DEFAULT_MAX_SCROLL_CONTAINER_COUNT;
+    int32_t measureTextKeyChunkCapacity = maxMeasureTextCacheWordCount > 0 ? ((maxMeasureTextCacheWordCount + 1) / 2) : 0;
     Clay_Arena *arena = &context->internalArena;
 
-    context->scrollContainerDatas = Clay__ScrollContainerDataInternalArray_Allocate_Arena(10, arena);
+    context->scrollContainerDatas = Clay__ScrollContainerDataInternalArray_Allocate_Arena(maxScrollContainerCount, arena);
     context->layoutElementsHashMapInternal = Clay__LayoutElementHashMapItemArray_Allocate_Arena(maxElementCount, arena);
     context->layoutElementsHashMap = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
     context->measureTextHashMapInternal = Clay__MeasureTextCacheItemArray_Allocate_Arena(maxElementCount, arena);
@@ -2199,8 +2529,12 @@ void Clay__InitializePersistentMemory(Clay_Context* context) {
     context->measuredWordsFreeList = Clay__int32_tArray_Allocate_Arena(maxMeasureTextCacheWordCount, arena);
     context->measureTextHashMap = Clay__int32_tArray_Allocate_Arena(maxElementCount, arena);
     context->measuredWords = Clay__MeasuredWordArray_Allocate_Arena(maxMeasureTextCacheWordCount, arena);
+    context->measureTextKeyChunks = Clay__MeasureTextKeyChunkArray_Allocate_Arena(measureTextKeyChunkCapacity, arena);
+    context->measureTextKeyChunksFreeList = Clay__int32_tArray_Allocate_Arena(measureTextKeyChunkCapacity, arena);
     context->pointerOverIds = Clay_ElementIdArray_Allocate_Arena(maxElementCount, arena);
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     context->debugElementData = Clay__DebugElementDataArray_Allocate_Arena(maxElementCount, arena);
+#endif
     context->arenaResetOffset = arena->nextAllocation;
 }
 
@@ -2416,6 +2750,7 @@ void Clay__SizeContainersAlongAxis(bool xAxis) {
     }
 }
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 Clay_String Clay__IntToString(int32_t integer) {
     if (integer == 0) {
         return CLAY__INIT(Clay_String) { .length = 1, .chars = "0" };
@@ -2446,6 +2781,7 @@ Clay_String Clay__IntToString(int32_t integer) {
     context->dynamicStringData.length += length;
     return CLAY__INIT(Clay_String) { .length = length, .chars = chars };
 }
+#endif
 
 void Clay__AddRenderCommand(Clay_RenderCommand renderCommand) {
     Clay_Context* context = Clay_GetCurrentContext();
@@ -2735,7 +3071,7 @@ void Clay__CalculateFinalLayout(void) {
                     // This linear scan could theoretically be slow under very strange conditions, but I can't imagine a real UI with more than a few 10's of scroll containers
                     for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
                         Clay__ScrollContainerDataInternal *mapping = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
-                        if (mapping->layoutElement == currentElement) {
+                        if (mapping->openThisFrame && mapping->elementId == currentElement->id && mapping->layoutElement == currentElement) {
                             scrollContainerData = mapping;
                             mapping->boundingBox = currentElementBoundingBox;
                             scrollOffset = clipConfig->childOffset;
@@ -2959,7 +3295,7 @@ void Clay__CalculateFinalLayout(void) {
                     closeClipElement = true;
                     for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
                         Clay__ScrollContainerDataInternal *mapping = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
-                        if (mapping->layoutElement == currentElement) {
+                        if (mapping->openThisFrame && mapping->elementId == currentElement->id && mapping->layoutElement == currentElement) {
                             scrollOffset = clipConfig->childOffset;
                             if (context->externalScrollHandlingEnabled) {
                                 scrollOffset = CLAY__INIT(Clay_Vector2) CLAY__DEFAULT_STRUCT;
@@ -3099,6 +3435,7 @@ CLAY_DLL_EXPORT Clay_ElementIdArray Clay_GetPointerOverIds(void) {
     return Clay_GetCurrentContext()->pointerOverIds;
 }
 
+#ifndef CLAY_DISABLE_DEBUG_VIEW
 #pragma region DebugTools
 Clay_Color CLAY__DEBUGVIEW_COLOR_1 = {58, 56, 52, 255};
 Clay_Color CLAY__DEBUGVIEW_COLOR_2 = {62, 60, 58, 255};
@@ -3817,6 +4154,7 @@ Clay__Warning *Clay__WarningArray_Add(Clay__WarningArray *array, Clay__Warning i
     }
     return &CLAY__WARNING_DEFAULT;
 }
+#endif // !CLAY_DISABLE_DEBUG_VIEW
 
 void* Clay__Array_Allocate_Arena(int32_t capacity, uint32_t itemSize, Clay_Arena *arena)
 {
@@ -3868,6 +4206,7 @@ uint32_t Clay_MinMemorySize(void) {
     Clay_Context fakeContext = {
         .maxElementCount = Clay__defaultMaxElementCount,
         .maxMeasureTextCacheWordCount = Clay__defaultMaxMeasureTextWordCacheCount,
+        .maxScrollContainerCount = Clay__defaultMaxScrollContainerCount,
         .internalArena = {
             .capacity = SIZE_MAX,
             .memory = NULL,
@@ -3877,6 +4216,7 @@ uint32_t Clay_MinMemorySize(void) {
     if (currentContext) {
         fakeContext.maxElementCount = currentContext->maxElementCount;
         fakeContext.maxMeasureTextCacheWordCount = currentContext->maxMeasureTextCacheWordCount;
+        fakeContext.maxScrollContainerCount = currentContext->maxScrollContainerCount;
     }
     // Reserve space in the arena for the context, important for calculating min memory size correctly
     Clay__Context_Allocate_Arena(&fakeContext.internalArena);
@@ -3996,6 +4336,7 @@ Clay_Context* Clay_Initialize(Clay_Arena arena, Clay_Dimensions layoutDimensions
     *context = CLAY__INIT(Clay_Context) {
         .maxElementCount = oldContext ? oldContext->maxElementCount : Clay__defaultMaxElementCount,
         .maxMeasureTextCacheWordCount = oldContext ? oldContext->maxMeasureTextCacheWordCount : Clay__defaultMaxMeasureTextWordCacheCount,
+        .maxScrollContainerCount = oldContext ? oldContext->maxScrollContainerCount : Clay__defaultMaxScrollContainerCount,
         .errorHandler = errorHandler.errorHandlerFunction ? errorHandler : CLAY__INIT(Clay_ErrorHandler) { Clay__ErrorHandlerFunctionDefault, 0 },
         .layoutDimensions = layoutDimensions,
         .internalArena = arena,
@@ -4030,18 +4371,23 @@ Clay_Vector2 Clay_GetScrollOffset(void) {
     if (context->booleanWarnings.maxElementsExceeded) {
         return CLAY__INIT(Clay_Vector2) CLAY__DEFAULT_STRUCT;
     }
-    Clay_LayoutElement *openLayoutElement = Clay__GetOpenLayoutElement();
+    int32_t openElementIndex = Clay__int32_tArray_GetValue(&context->openLayoutElementStack, context->openLayoutElementStack.length - 1);
+    Clay_LayoutElement *openLayoutElement = Clay_LayoutElementArray_Get(&context->layoutElements, openElementIndex);
     // If the element has no id attached at this point, we need to generate one
     if (openLayoutElement->id == 0) {
         Clay__GenerateIdForAnonymousElement(openLayoutElement);
     }
+    Clay_Vector2 result = CLAY__INIT(Clay_Vector2) CLAY__DEFAULT_STRUCT;
     for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
         Clay__ScrollContainerDataInternal *mapping = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
-        if (mapping->layoutElement == openLayoutElement) {
-            return mapping->scrollPosition;
+        if (mapping->elementId == openLayoutElement->id) {
+            result = mapping->scrollPosition;
+            break;
         }
     }
-    return CLAY__INIT(Clay_Vector2) CLAY__DEFAULT_STRUCT;
+    context->scrollOffsetQueryElementIndex = openElementIndex;
+    context->scrollOffsetQueryResult = result;
+    return result;
 }
 
 CLAY_WASM_EXPORT("Clay_UpdateScrollContainers")
@@ -4053,15 +4399,17 @@ void Clay_UpdateScrollContainers(bool enableDragScrolling, Clay_Vector2 scrollDe
     Clay__ScrollContainerDataInternal *highestPriorityScrollData = CLAY__NULL;
     for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
         Clay__ScrollContainerDataInternal *scrollData = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
-        if (!scrollData->openThisFrame) {
+        if (!scrollData->openThisFrame || scrollData->layoutElement == CLAY__NULL || scrollData->layoutElement->id != scrollData->elementId) {
             Clay__ScrollContainerDataInternalArray_RemoveSwapback(&context->scrollContainerDatas, i);
+            i--;
             continue;
         }
         scrollData->openThisFrame = false;
         Clay_LayoutElementHashMapItem *hashMapItem = Clay__GetHashMapItem(scrollData->elementId);
         // Element isn't rendered this frame but scroll offset has been retained
-        if (!hashMapItem) {
+        if (hashMapItem == &Clay_LayoutElementHashMapItem_DEFAULT) {
             Clay__ScrollContainerDataInternalArray_RemoveSwapback(&context->scrollContainerDatas, i);
+            i--;
             continue;
         }
 
@@ -4099,16 +4447,19 @@ void Clay_UpdateScrollContainers(bool enableDragScrolling, Clay_Vector2 scrollDe
         scrollData->scrollPosition.y = CLAY__MIN(CLAY__MAX(scrollData->scrollPosition.y, -(CLAY__MAX(scrollData->contentSize.height - scrollData->layoutElement->dimensions.height, 0))), 0);
 
         for (int32_t j = 0; j < context->pointerOverIds.length; ++j) { // TODO n & m are small here but this being n*m gives me the creeps
-            if (scrollData->layoutElement->id == Clay_ElementIdArray_Get(&context->pointerOverIds, j)->id) {
+            if (scrollData->elementId == Clay_ElementIdArray_Get(&context->pointerOverIds, j)->id) {
                 highestPriorityElementIndex = j;
                 highestPriorityScrollData = scrollData;
             }
         }
     }
 
-    if (highestPriorityElementIndex > -1 && highestPriorityScrollData) {
+    if (highestPriorityElementIndex > -1 && highestPriorityScrollData && highestPriorityScrollData->layoutElement != CLAY__NULL) {
         Clay_LayoutElement *scrollElement = highestPriorityScrollData->layoutElement;
         Clay_ClipElementConfig *clipConfig = Clay__FindElementConfigWithType(scrollElement, CLAY__ELEMENT_CONFIG_TYPE_CLIP).clipElementConfig;
+        if (!clipConfig) {
+            return;
+        }
         bool canScrollVertically = clipConfig->vertical && highestPriorityScrollData->contentSize.height > scrollElement->dimensions.height;
         bool canScrollHorizontally = clipConfig->horizontal && highestPriorityScrollData->contentSize.width > scrollElement->dimensions.width;
         // Handle wheel scroll
@@ -4162,13 +4513,20 @@ CLAY_WASM_EXPORT("Clay_BeginLayout")
 void Clay_BeginLayout(void) {
     Clay_Context* context = Clay_GetCurrentContext();
     Clay__InitializeEphemeralMemory(context);
+    for (int32_t i = 0; i < context->scrollContainerDatas.length; i++) {
+        Clay__ScrollContainerDataInternal *mapping = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
+        mapping->layoutElement = CLAY__NULL;
+        mapping->openThisFrame = false;
+    }
     context->generation++;
     context->dynamicElementIndex = 0;
     // Set up the root container that covers the entire window
     Clay_Dimensions rootDimensions = {context->layoutDimensions.width, context->layoutDimensions.height};
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     if (context->debugModeEnabled) {
         rootDimensions.width -= (float)Clay__debugViewWidth;
     }
+#endif
     context->booleanWarnings = CLAY__INIT(Clay_BooleanWarnings) CLAY__DEFAULT_STRUCT;
     Clay__OpenElement();
     Clay__ConfigureOpenElement(CLAY__INIT(Clay_ElementDeclaration) {
@@ -4183,19 +4541,21 @@ CLAY_WASM_EXPORT("Clay_EndLayout")
 Clay_RenderCommandArray Clay_EndLayout(void) {
     Clay_Context* context = Clay_GetCurrentContext();
     Clay__CloseElement();
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     bool elementsExceededBeforeDebugView = context->booleanWarnings.maxElementsExceeded;
     if (context->debugModeEnabled && !elementsExceededBeforeDebugView) {
         context->warningsEnabled = false;
         Clay__RenderDebugView();
         context->warningsEnabled = true;
     }
+#endif
     if (context->booleanWarnings.maxElementsExceeded) {
-        Clay_String message;
+        Clay_String message = CLAY_STRING("Clay Error: Layout elements exceeded Clay__maxElementCount");
+#ifndef CLAY_DISABLE_DEBUG_VIEW
         if (!elementsExceededBeforeDebugView) {
             message = CLAY_STRING("Clay Error: Layout elements exceeded Clay__maxElementCount after adding the debug-view to the layout.");
-        } else {
-            message = CLAY_STRING("Clay Error: Layout elements exceeded Clay__maxElementCount");
         }
+#endif
         Clay__AddRenderCommand(CLAY__INIT(Clay_RenderCommand ) {
             .boundingBox = { context->layoutDimensions.width / 2 - 59 * 4, context->layoutDimensions.height / 2, 0, 0 },
             .renderData = { .text = { .stringContents = CLAY__INIT(Clay_StringSlice) { .length = message.length, .chars = message.chars, .baseChars = message.chars }, .textColor = {255, 0, 0, 255}, .fontSize = 16 } },
@@ -4266,6 +4626,9 @@ Clay_ScrollContainerData Clay_GetScrollContainerData(Clay_ElementId id) {
     for (int32_t i = 0; i < context->scrollContainerDatas.length; ++i) {
         Clay__ScrollContainerDataInternal *scrollContainerData = Clay__ScrollContainerDataInternalArray_Get(&context->scrollContainerDatas, i);
         if (scrollContainerData->elementId == id.id) {
+            if (scrollContainerData->layoutElement == CLAY__NULL || scrollContainerData->layoutElement->id != scrollContainerData->elementId) {
+                return CLAY__INIT(Clay_ScrollContainerData) CLAY__DEFAULT_STRUCT;
+            }
             Clay_ClipElementConfig *clipElementConfig = Clay__FindElementConfigWithType(scrollContainerData->layoutElement, CLAY__ELEMENT_CONFIG_TYPE_CLIP).clipElementConfig;
             if (!clipElementConfig) { // This can happen on the first frame before a scroll container is declared
                 return CLAY__INIT(Clay_ScrollContainerData) CLAY__DEFAULT_STRUCT;
@@ -4297,14 +4660,22 @@ Clay_ElementData Clay_GetElementData(Clay_ElementId id){
 
 CLAY_WASM_EXPORT("Clay_SetDebugModeEnabled")
 void Clay_SetDebugModeEnabled(bool enabled) {
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay_Context* context = Clay_GetCurrentContext();
     context->debugModeEnabled = enabled;
+#else
+    (void)enabled;
+#endif
 }
 
 CLAY_WASM_EXPORT("Clay_IsDebugModeEnabled")
 bool Clay_IsDebugModeEnabled(void) {
+#ifndef CLAY_DISABLE_DEBUG_VIEW
     Clay_Context* context = Clay_GetCurrentContext();
     return context->debugModeEnabled;
+#else
+    return false;
+#endif
 }
 
 CLAY_WASM_EXPORT("Clay_SetCullingEnabled")
@@ -4352,6 +4723,25 @@ void Clay_SetMaxMeasureTextCacheWordCount(int32_t maxMeasureTextCacheWordCount) 
     }
 }
 
+CLAY_WASM_EXPORT("Clay_GetMaxScrollContainerCount")
+int32_t Clay_GetMaxScrollContainerCount(void) {
+    Clay_Context* context = Clay_GetCurrentContext();
+    return context ? context->maxScrollContainerCount : Clay__defaultMaxScrollContainerCount;
+}
+
+CLAY_WASM_EXPORT("Clay_SetMaxScrollContainerCount")
+void Clay_SetMaxScrollContainerCount(int32_t maxScrollContainerCount) {
+    if (maxScrollContainerCount <= 0) {
+        return;
+    }
+    Clay_Context* context = Clay_GetCurrentContext();
+    if (context) {
+        context->maxScrollContainerCount = maxScrollContainerCount;
+    } else {
+        Clay__defaultMaxScrollContainerCount = maxScrollContainerCount;
+    }
+}
+
 CLAY_WASM_EXPORT("Clay_ResetMeasureTextCache")
 void Clay_ResetMeasureTextCache(void) {
     Clay_Context* context = Clay_GetCurrentContext();
@@ -4360,6 +4750,8 @@ void Clay_ResetMeasureTextCache(void) {
     context->measureTextHashMap.length = 0;
     context->measuredWords.length = 0;
     context->measuredWordsFreeList.length = 0;
+    context->measureTextKeyChunks.length = 0;
+    context->measureTextKeyChunksFreeList.length = 0;
     
     for (int32_t i = 0; i < context->measureTextHashMap.capacity; ++i) {
         context->measureTextHashMap.internalArray[i] = 0;

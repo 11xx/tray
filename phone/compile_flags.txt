@@ -7,4 +7,5 @@
 -Wextra
 -Wno-unused-parameter
 -Wno-missing-field-initializers
+-DCLAY_DISABLE_DEBUG_VIEW
 -Ikit
