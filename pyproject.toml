@@ -2,6 +2,7 @@
 name = "tray"
 dynamic = ["version"]
 description = "Capture for people, triage for agents"
+license = "Unlicense"
 requires-python = ">=3.11"
 dependencies = []
 
